@@ -34,6 +34,9 @@ wikis:
   - id: decisions
     title: Decisions
     repo: ezp2p/website
+  - id: encryption
+    title: Encryption Explained
+    repo: ezp2p/website
   - id: puddle
     title: Puddle
     repo: ezp2p/puddle
