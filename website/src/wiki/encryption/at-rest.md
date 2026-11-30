@@ -58,7 +58,7 @@ This is the hard part. Whatever the scheme, something must unlock the data each 
 | Source | How it unlocks | Good | Bad |
 |---|---|---|---|
 | **Recovery phrase** | typed at every start | Nothing new to remember or lose | The phrase is meant to be written down once and kept away; typing it daily exposes the master secret (it can roll the keys). It changes at every roll. A headless Puddle can't start alone. |
-| **Passphrase** | typed at every start; Argon2id makes the key | Works everywhere, the same way; key never on disk | A Puddle on a server stops after every reboot until someone types it. A forgotten passphrase needs the phrase (below). People pick weak ones. |
+| **Passphrase** | typed at every start; scrypt makes the key | Works everywhere, the same way; key never on disk | A Puddle on a server stops after every reboot until someone types it. A forgotten passphrase needs the phrase (below). People pick weak ones. |
 | **OS keychain** | the Puddle asks the macOS Keychain, Windows (DPAPI / Credential Manager) or Linux Secret Service at start | Invisible: nothing to type; tied to the user's login | Not there on headless servers and in Docker. Linux Secret Service is often missing or locked without a desktop session. Anything running as the user can usually ask it too. |
 | **Hardware** (TPM, Secure Enclave, `systemd-creds` sealed to the TPM) | the chip releases the key to this machine | Disk alone is useless; nothing to type | Platform-specific code for each; a new motherboard or a firmware update can lock you out; rarely available in VPSes and containers. |
 | **A secret given to the container** (a Docker or Kubernetes secret, an environment variable, a key file mounted from elsewhere, a cloud KMS) | read at start | Fits how servers are already run; unattended | Only helps if the secret is stored apart from the data volume; easy to get wrong (secret in the same snapshot). |
@@ -67,6 +67,8 @@ This is the hard part. Whatever the scheme, something must unlock the data each 
 These aren't exclusive. The usual answer is to allow several (below).
 
 ## How it will work
+
+The exact bytes are in [Protocol: Storage at rest](/wiki/protocol/storage/).
 
 **The history key.** A random key, shared by all of a person's devices, encrypts everything they keep. It is
 separate from the keys used on the wire. It's never stored in the clear: each device keeps it *wrapped* (encrypted)
@@ -86,11 +88,11 @@ history key ───────┼─ wrapped by a passphrase                 
 - **A new device gets the history key** when it is linked, sealed to it, after the owner compares a check code on
   both screens.
 - **Changing a passphrase**, or adding or removing a way in, rewrites one small file, not the data.
-- **The construction already exists:** ChaCha20-Poly1305 in 64 KiB records, the last one marked, as for sealed
-  answers and backups.
+- **Little new cryptography:** ChaCha20-Poly1305 and HKDF, as sealing already uses, in frames of up to 64 KiB, each
+  with its own random nonce, so appending to a log never reuses one.
 
-**What gets encrypted:** everything. Keys (`identity/keys`) first, then the chat logs (each record on its own, so the
-append-only log and crash recovery still work), files and media (in records, so a `Range` read decrypts only what it
+**What gets encrypted:** everything. Keys (`identity/keys`) first, then the chat logs (each append a frame of its own, so the
+append-only log and crash recovery still work), files and media (in whole frames, so a `Range` read decrypts only what it
 needs), and the account log that replaces `state/`.
 
 **On a Nimbus**, records are stored as appended batches under a tag, `HMAC(history key, chat id)`, and a day. The
