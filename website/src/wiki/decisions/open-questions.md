@@ -18,6 +18,7 @@ questions" and "Not decided" sections of the design documents. The live list is
 
 ## Protocol
 
+- [Review Noise for device-to-device links](https://github.com/ezp2p/protocol/issues/12) (ezp2p/protocol#12)
 - [Version mismatch between Puddles](https://github.com/ezp2p/protocol/issues/10) (ezp2p/protocol#10)
 - [Version mismatch between a Puddle and a Pond](https://github.com/ezp2p/protocol/issues/11) (ezp2p/protocol#11)
 
@@ -38,6 +39,8 @@ questions" and "Not decided" sections of the design documents. The live list is
 - [Detect forked key chains after an old phrase leaks](https://github.com/ezp2p/puddle/issues/83) (ezp2p/puddle#83)
 - [A public profile shown before sending a friend request](https://github.com/ezp2p/puddle/issues/84) (ezp2p/puddle#84)
 - [Several identities in one Puddle](https://github.com/ezp2p/puddle/issues/91) (ezp2p/puddle#91)
+- [Phone history cache window](https://github.com/ezp2p/puddle/issues/133) (ezp2p/puddle#133)
+- [Search when only the Nimbus is available](https://github.com/ezp2p/puddle/issues/134) (ezp2p/puddle#134)
 - [A name for the phone client](https://github.com/ezp2p/puddle/issues/92) (ezp2p/puddle#92)
 - [Show each Pond the same key, or one derived for it?](https://github.com/ezp2p/puddle/issues/93) (ezp2p/puddle#93)
 - [Check history signed by retired keys](https://github.com/ezp2p/puddle/issues/94) (ezp2p/puddle#94)

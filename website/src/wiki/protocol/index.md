@@ -32,6 +32,7 @@ Where a part says MUST, it is a rule an implementation breaks at its peril.
 - [Calls](/wiki/protocol/calls/): live voice and video between friends, and in groups
 - [Sealing](/wiki/protocol/sealing/): bodies sealed to keys, so TLS is transport only
 - [Letters](/wiki/protocol/letters/): messages sealed from one Puddle to another and carried by a third, such as a Pond
+- [Storage at rest](/wiki/protocol/storage/): the history key, encrypted blobs and tags, which a person's devices and a Nimbus share
 
 Why the protocol is its own repository, and why it now has a shared library, is in
 [Decisions: Protocol](/wiki/decisions/protocol/).
