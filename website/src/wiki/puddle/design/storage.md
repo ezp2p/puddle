@@ -16,6 +16,28 @@ including the index below, can be thrown away and rebuilt by reading the logs.
 
 Identity, signing and encryption are in [identity.md](/wiki/puddle/design/identity/).
 
+## One storage layer
+
+Everything the Puddle keeps in its data folder goes through `src/storage/storage.h`: one interface with a driver
+behind it, so what is kept, and how, is decided in one place. That is the first step of
+[encryption at rest](/wiki/encryption/at-rest/) ([ezp2p/puddle#135](https://github.com/ezp2p/puddle/issues/135)):
+an encrypted driver replaces the files one without the rest of the Puddle changing.
+
+- **Blobs**: named files of any size, by a path inside the data folder (`identity/keys`, `ponds/<id>/1.jsonl`). They are
+  replaced whole, appended to, listed, moved (a folder in one step), removed, read from any offset (a **reader**, which is
+  how files are served with `Range`), and written a piece at a time (a **writer**, committed whole). A path is names
+  joined by `/`, so it can't leave the data folder.
+- **Records** (one document per key, in collections) and **secrets** (the owner token) are blobs at fixed paths, in
+  `state/` below.
+- **Drivers**: `files`, the layout below; `memory`, for tests. Opening the files driver makes nothing: folders are made
+  as something is kept.
+- The server opens one storage and hands it to every module, and the context carries it. A module that takes a data
+  directory instead opens the files driver for itself.
+- The chat logs (`store.cpp`) and chat files (`files.cpp`) are part of `storage/` and still keep their own paths inside
+  it, until the encrypted driver ([ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)) moves them onto these
+  primitives.
+- The `data_paths` test fails on code outside `storage/` that joins the data folder to a name.
+
 ## Layout
 
 What the owner configures is kept beside `puddle.yaml` (`~/.config/puddle/` by default): the settings, the TLS
