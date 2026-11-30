@@ -11,6 +11,7 @@ add_library(puddle_proto STATIC
   src/chain.cpp
   src/encoding.cpp
   src/hash.cpp
+  src/history.cpp
   src/json.cpp
   src/keys.cpp
   src/reqsig.cpp
