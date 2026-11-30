@@ -3,9 +3,10 @@ title: Encryption at rest
 nav_order: 30
 ---
 
-**Status: being discussed, nothing decided.** This page is the starting point for
-[ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42). What's decided moves to
-[Decisions](/wiki/decisions/) and the build plan to Puddle's design pages.
+**Status: decided, not built yet.** Everything is encrypted at rest, and history is kept on a **Nimbus** that can't
+read it. The decisions, with why and what else was considered, are on
+[Puddle, Nimbus and Levee](/wiki/decisions/architecture/); the discussion is
+[ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42). This page explains what that means for what's on disk.
 
 [End to end encryption](/wiki/encryption/end-to-end/) protects a message on its way. Once it arrives, a Puddle opens it
 and keeps it as plain text in its data folder. Encryption at rest is about that folder: making what's on disk useless
@@ -65,47 +66,40 @@ This is the hard part. Whatever the scheme, something must unlock the data each 
 
 These aren't exclusive. The usual answer is to allow several (below).
 
-## A shape it could take
+## How it will work
 
-Not a proposal yet; a sketch so the pros and cons below have something to point at.
-
-**Envelope encryption.** A random **data key** encrypts the folder. The data key is never stored in the clear; it's
-stored *wrapped* (encrypted) once for each way of unlocking:
+**The history key.** A random key, shared by all of a person's devices, encrypts everything they keep. It is
+separate from the keys used on the wire. It's never stored in the clear: each device keeps it *wrapped* (encrypted)
+for its own way of unlocking, and it is always also sealed to the identity's encryption key:
 
 ```
-                 ┌─ wrapped by the OS keychain  ─┐
-data key ────────┼─ wrapped by a passphrase      ├─▶ any one of them unlocks the Puddle
-(random, 32 B)   ├─ wrapped by a container secret┤
-                 └─ sealed to the Puddle's own   ┘   ← always there: the recovery phrase
-                    encryption key (HPKE)               re-makes that key, so the phrase
-                                                       can always get your data back
+                   ┌─ wrapped by the OS keychain or Keystore ─┐
+history key ───────┼─ wrapped by a passphrase                 ├─▶ any one of them unlocks this device
+(random, 32 B)     ├─ wrapped by a container secret           ┤
+                   └─ sealed to the identity's encryption key ┘   ← always there: the recovery phrase
+                      (HPKE)                                          re-makes that key, so the phrase
+                                                                      can always get history back
 ```
 
-- **The recovery phrase always works.** The data key is also sealed to the Puddle's own encryption key, exactly as a
-  backup is, and the phrase re-makes that key. A forgotten passphrase, a new computer or a reset keychain is then never
-  the end of your chats. At each key roll the data key is sealed again to the new key.
-- **Changing a passphrase**, adding the keychain, or removing a way in rewrites one small file, not the data.
-- **The construction already exists in Puddle:** ChaCha20-Poly1305 in 64 KiB records, the last one marked, as for
-  sealed answers and backups. The same code, a different key.
+- **The recovery phrase always works.** A forgotten passphrase, a new computer or a reset keychain is never the end
+  of anyone's history. At each key roll the history key is sealed again to the new key.
+- **A new device gets the history key** when it is linked, sealed to it, after the owner compares a check code on
+  both screens.
+- **Changing a passphrase**, or adding or removing a way in, rewrites one small file, not the data.
+- **The construction already exists:** ChaCha20-Poly1305 in 64 KiB records, the last one marked, as for sealed
+  answers and backups.
 
-**What gets encrypted**, roughly in order of value:
+**What gets encrypted:** everything. Keys (`identity/keys`) first, then the chat logs (each record on its own, so the
+append-only log and crash recovery still work), files and media (in records, so a `Range` read decrypts only what it
+needs), and the account log that replaces `state/`.
 
-1. `identity/keys`. The highest value for the least work: one small file.
-2. Chats: each log record encrypted on its own, so the append-only log, crash recovery (cut off the unfinished last
-   line) and "never delete on suspicion" still work.
-3. Files and media: in records, so a `Range` read decrypts only what it needs.
-4. `state/`: small files, rewritten whole.
+**On a Nimbus**, records are stored as appended batches under a tag, `HMAC(history key, chat id)`, and a day. The
+Nimbus never sees chat ids, who is in a chat, or what was said; it sees how much is stored and when. Deliveries that
+arrive while every device is off wait in its inbox, sealed as they came.
 
-**Names stay readable** unless we decide otherwise: chat ids, day-file names (`2026-11-25.jsonl`, so *when* you talked),
-file sizes and friends' user ids in `state/streams/<id>.json` would still show. Hiding them means an index of names,
-encrypted too, and a folder nobody can look into when something goes wrong.
+**The desktop's own storage is a Nimbus**, bundled in the app, so the same format is used on a laptop and on a server.
 
-**A locked Puddle.** A Puddle that started but hasn't been unlocked would answer nothing (the plain `404` everyone
-gets for an unknown path), and wait. The owner unlocks it from the desktop app, or from a paired phone, over the
-owner API. Behind a Levee, a locked Puddle simply hasn't attached, so the Levee spools for it as it does for one that's
-off; without one, friends' Puddles keep it in their outboxes and try again.
-
-## Pros
+## The case for, as discussed
 
 - **Keys stop being a file you can copy.** Today, anyone who gets `identity/keys` for a moment is you until you roll.
   This is the strongest single argument.
@@ -121,7 +115,7 @@ off; without one, friends' Puddles keep it in their outboxes and try again.
   ("crypto-shredding"), if chats get keys of their own.
 - **Little new cryptography.** HPKE, the record format and the vectors are built and tested.
 
-## Cons
+## The case against, as discussed
 
 - **It doesn't stop the attacks that matter most on a desktop.** Malware running as you, or a bug in the Puddle, sees
   everything the running Puddle sees. With disk encryption already on, the gain on a laptop is small.
@@ -138,38 +132,33 @@ off; without one, friends' Puddles keep it in their outboxes and try again.
   disk, once sealed to the friend), which costs CPU on large downloads.
 - **Names and sizes still leak** unless we also take on hiding them.
 
-## Decisions to make
+## Decided
 
-Each of these becomes an entry on [Decisions](/wiki/decisions/) once settled. A *leaning* is a starting point for the
-discussion, not a decision.
+| Question | Decision |
+|---|---|
+| Do it at all, or say "use disk encryption"? | Do it, everywhere. Disk encryption still matters on a laptop. |
+| Which threats? | Lost devices, a server's provider and snapshots, stray copies, and **whoever hosts a Nimbus**. Not malware running as the user or a compromised running Puddle: that's [Hardening](/wiki/puddle/design/hardening/). |
+| What's encrypted? | Everything, keys first. |
+| One key, or one per chat? | One history key per person, shared by their devices. |
+| Hide names? | Chat ids are hidden behind keyed tags on a Nimbus. The day of each chunk, and sizes, stay visible. |
+| State | Becomes an account log, encrypted like the chats. |
 
-1. **Do it at all, or say "use disk encryption"?**
-   *Leaning:* do it, because of servers and the key file; say plainly on the site that disk encryption still matters
-   on a laptop.
-2. **Which threats are we answering?** Lost device, server provider and snapshots, stray copies: yes. A compromised
-   running Puddle or malware as the user: not by this (that's [Hardening](/wiki/puddle/design/hardening/): a separate
-   process holding the keys, a sandbox).
-3. **Keys first, or everything at once?**
-   *Leaning:* keys first (`identity/keys` wrapped), as its own small piece, then chats, files and state.
-4. **Which ways to unlock, and the default for each kind of install?**
-   *Leaning:* desktop app: the OS keychain, on by default, nothing to type. Headless `puddled` and Docker: off by
-   default, with a passphrase or a container secret as options. The recovery phrase always as the way back.
-5. **What a locked Puddle does**, and whether a phone may unlock it.
-   *Leaning:* it answers `404` to everyone and waits; the desktop app and paired phones can unlock it.
-6. **On by default, or opt in?** Tied to 4: default on only where unlocking is invisible.
-7. **One data key, or one per chat?** One is simpler; per chat allows real erasing and limits one leaked key.
-   *Leaning:* one now, with the format leaving room for more.
-8. **Hide names and sizes?** *Leaning:* not now.
-9. **The owner token**: encrypt it, or leave it (it only works on the machine, while the Puddle runs)?
-10. **Migration**: encrypt an existing folder in place, crash-safe, on first start of the new version, or only when the
-    owner turns it on?
-11. **Pond and Levee.** A Pond's operator can read its database by design; at rest it's MariaDB's and the server's
-    concern, plus its `pond.key`. A Levee's spool is already sealed; only `levee.key` is plain. *Leaning:* out of scope
-    for #42, except perhaps their key files.
+## Still open
+
+These become issues of their own:
+
+1. **Ways to unlock, and the default for each kind of install.** *Leaning:* the keychain or Keystore on desktops and
+   phones, nothing to type; a passphrase or a container secret for headless `puddled` and a Nimbus on a server; the
+   recovery phrase always as the way back.
+2. **What a locked device does**, and whether a phone may unlock a Puddle Master.
+3. **The owner token**: encrypted with the rest, or left as it is (it works only on that machine, while it runs).
+4. **Migration**: encrypting an existing data folder in place, crash-safe, on first start of the new version.
+5. **Pond and Levee key files** (`pond.key`, `levee.key`): out of scope for this, except perhaps wrapping them.
 
 ## Related
 
 - [ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42): the issue, where the discussion happens
+- [Puddle, Nimbus and Levee](/wiki/decisions/architecture/): the decisions
 - [Hardening](/wiki/puddle/design/hardening/): keys at rest, privilege separation, sandboxing
 - [Storage](/wiki/puddle/design/storage/): the log format this would change
 - [Backups](/wiki/puddle/design/backup/): the sealed format this would reuse

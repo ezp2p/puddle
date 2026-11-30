@@ -7,6 +7,9 @@ A Levee is the public side of one Puddle. The design is in [Puddle: Levee](/wiki
 [Protocol: Levee](/wiki/protocol/levee/). Built 2026-11-21. The first draft's seven open questions were settled with
 the owner (ezp2p/levee#5).
 
+Since 2026-11-30 the Levee also serves several devices of one person, holds outboxes, and is the meeting point
+those devices link through: see [Puddle, Nimbus and Levee](/wiki/decisions/architecture/).
+
 | Question | Decision |
 |---|---|
 | Who runs it | One Levee per Puddle, run by its owner, like an extension of the Puddle in a DMZ. It may know the owner's friends (their public keys), never their messages. |
