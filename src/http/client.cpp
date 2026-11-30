@@ -1,5 +1,6 @@
 #include "http/client.h"
 
+#include "core/auth.h"
 #include "core/levee.h"
 #include "base/log.h"
 
@@ -453,18 +454,12 @@ done:
 void puddle_owner_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out)
 {
     memset(out, 0, sizeof *out);
-    char token[256] = "", path[PUDDLE_PATH_MAX + 32];
-    snprintf(path, sizeof path, "%s/state/owner-token", cfg->data_dir);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        why(out, PUDDLE_NET_FAILED, "cannot read %s: is this Puddle set up and running, and are you its user?", path);
+    char token[65];
+    if (puddle_auth_read_token(cfg->data_dir, token) != 0) {
+        why(out, PUDDLE_NET_FAILED, "cannot read the owner token in %s: is this Puddle set up and running, and are you its user?",
+            cfg->data_dir);
         return;
     }
-    size_t tn = fread(token, 1, sizeof token - 1, f);
-    fclose(f);
-    while (tn && (token[tn - 1] == '\n' || token[tn - 1] == '\r' || token[tn - 1] == ' '))
-        tn--;
-    token[tn] = '\0';
 
     /* "every interface" is reached on loopback */
     const char *host = !strcmp(cfg->address, "0.0.0.0") || !cfg->address[0] ? "127.0.0.1" : !strcmp(cfg->address, "::") ? "::1" : cfg->address;

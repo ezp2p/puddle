@@ -2,12 +2,13 @@
 #define PUDDLE_LEVEE_H
 
 /* This Puddle's Levee (docs/levee.md; the protocol's spec/06): the join link the owner gave, and what joining told us, kept in
- * <data_dir>/state/levee.json. While joined, the Levee's address is this Puddle's address (puddle_my_address says it), and
+ * state/levee.json in the data folder (storage/storage.h). While joined, the Levee's address is this Puddle's address (puddle_my_address says it), and
  * every request this Puddle makes goes out through the Levee (http/client.cpp asks puddle_levee_current).
  *
  * The network side (attaching, the inbox, peers) is federation/levee.cpp's; this only keeps. Thread-safe. */
 
 #include "core/link.h"
+#include "storage/storage.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -45,12 +46,12 @@ typedef struct {
 } puddle_levee_state;
 
 /* Read state/levee.json at start: 1 joined, 0 not, -1 damaged (treated as not joined). Sets the current state. */
-int puddle_levee_load(const char *data_dir);
+int puddle_levee_load(puddle_storage *storage);
 /* Save `st` (and make it current); `st->joined` 0 removes the file. 0 or -1. */
-int puddle_levee_save(const char *data_dir, const puddle_levee_state *st);
+int puddle_levee_save(puddle_storage *storage, const puddle_levee_state *st);
 
 /* Set the owner's choice for Pond voice (above) and save it. 0, or -1 if not joined or it can't be saved. */
-int puddle_levee_set_pond_voice_direct(const char *data_dir, int direct);
+int puddle_levee_set_pond_voice_direct(puddle_storage *storage, int direct);
 
 /* The current state: 1 and filled while joined, else 0. */
 int puddle_levee_current(puddle_levee_state *out);
@@ -64,10 +65,10 @@ typedef struct {
     int64_t received;
     int64_t noted;
 } puddle_levee_dropped;
-int puddle_levee_note_dropped(const char *data_dir, const char *from, const char *target, int64_t received, int64_t now_ms);
+int puddle_levee_note_dropped(puddle_storage *storage, const char *from, const char *target, int64_t received, int64_t now_ms);
 /* Up to `max` of them, oldest first: how many. */
-size_t puddle_levee_dropped_list(const char *data_dir, puddle_levee_dropped *out, size_t max);
-int puddle_levee_dropped_clear(const char *data_dir);
+size_t puddle_levee_dropped_list(puddle_storage *storage, puddle_levee_dropped *out, size_t max);
+int puddle_levee_dropped_clear(puddle_storage *storage);
 
 /* A test seam: when set, this Puddle never routes through a Levee even while joined (in-process tests with several Puddles
  * that share these globals). Off by default. */

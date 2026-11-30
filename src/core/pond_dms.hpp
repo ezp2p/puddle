@@ -12,6 +12,7 @@
 //
 // Network work is federation/pond_dms.cpp's; this only keeps. Safe to call from several threads.
 
+#include "storage/storage.h"
 #include "core/context.h"
 #include "core/identity.h"
 
@@ -72,8 +73,11 @@ struct Fetch {
 
 class Store {
 public:
-    // NULL-like (empty) on failure, with a reason in `err`.
+    // NULL-like (empty) on failure, with a reason in `err`: on the files driver for a data directory, or in `storage`,
+    // which must outlive it. Kept under state/pond_dms/ (storage/storage.h).
     static std::unique_ptr<Store> open(const std::string &dataDir, std::string &err);
+    static std::unique_ptr<Store> open(puddle_storage *storage, std::string &err);
+    ~Store() { puddle_storage_close(owned_); }
 
     std::optional<Conv> conv(const std::string &chat);
     std::optional<Conv> convWith(const std::string &pond, const std::string &member);
@@ -96,8 +100,10 @@ public:
     std::vector<std::pair<std::string, int64_t>> blocks();
 
 private:
-    explicit Store(std::string dir) : dir_(std::move(dir)) {}
+    Store(puddle_storage *st, std::string dir) : st_(st), dir_(std::move(dir)) {}
     bool saveBlocks();
+    puddle_storage *st_;
+    puddle_storage *owned_ = nullptr; // the files driver opened for a data directory
     std::string dir_;
     std::mutex mu_;
     std::vector<std::pair<std::string, int64_t>> blocks_;

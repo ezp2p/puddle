@@ -3,6 +3,7 @@
 #include "base/encoding.h"
 #include "base/json.h"
 #include "base/seal.h"
+#include "storage/storage.h"
 
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
@@ -184,10 +185,101 @@ bool add_tree(Writer &w, const fs::path &root, const std::string &prefix, Skip s
     return true;
 }
 
-bool same_file(const fs::path &a, const fs::path &b)
+/* A blob of the data folder (storage/storage.h), read as it goes out. */
+bool add_blob(Writer &w, const std::string &path, puddle_storage *st, const std::string &blob, puddle_backup_replace_fn extra, void *user,
+              char *err, size_t errlen)
+{
+    if (extra) {
+        char *bytes = nullptr;
+        size_t len = 0;
+        if (extra(path.c_str(), &bytes, &len, user) == 1) {
+            bool ok = add_bytes(w, path, bytes, len);
+            free(bytes);
+            return ok;
+        }
+    }
+    puddle_reader *rd = puddle_blob_open(st, blob.c_str());
+    if (!rd) {
+        seterr(err, errlen, "cannot read %s in the data folder", blob.c_str());
+        return false;
+    }
+    uint64_t size = (uint64_t)puddle_reader_size(rd);
+    w.file_head(path, size);
+    std::vector<char> chunk(RECORD);
+    uint64_t at = 0;
+    while (at < size && w.ok) {
+        size_t want = (size_t)std::min<uint64_t>(size - at, chunk.size());
+        if (puddle_reader_read(rd, (int64_t)at, chunk.data(), want) != (int64_t)want) {
+            puddle_reader_close(rd);
+            seterr(err, errlen, "%s changed while it was being read", blob.c_str());
+            return false;
+        }
+        w.put(chunk.data(), want);
+        at += want;
+    }
+    puddle_reader_close(rd);
+    return w.ok;
+}
+
+/* every blob under folder `dir` of the data folder ("" for all of it), as paths relative to it */
+void list_blobs(puddle_storage *st, const std::string &dir, std::vector<std::string> &out)
+{
+    std::vector<std::pair<std::string, bool>> names;
+    puddle_blob_list(
+        st, dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            ((std::vector<std::pair<std::string, bool>> *)u)->emplace_back(name, is_folder != 0);
+            return 0;
+        },
+        &names);
+    for (auto &[name, folder] : names) {
+        std::string p = dir.empty() ? name : dir + "/" + name;
+        if (folder)
+            list_blobs(st, p, out);
+        else
+            out.push_back(p);
+    }
+}
+
+/* Where `inner` is inside `outer`, as a relative path ("" for the same folder); nullopt-like false if it isn't. */
+bool inside(const fs::path &inner, const fs::path &outer, std::string &rel)
 {
     std::error_code ec;
-    return fs::exists(a, ec) && fs::exists(b, ec) && fs::equivalent(a, b, ec);
+    if (!fs::exists(inner, ec) || !fs::exists(outer, ec))
+        return false;
+    fs::path a = fs::weakly_canonical(inner, ec), b = fs::weakly_canonical(outer, ec);
+    if (ec)
+        return false;
+    std::string r = a.lexically_relative(b).generic_string();
+    if (r.empty() || r.rfind("..", 0) == 0)
+        return false;
+    rel = r == "." ? "" : r;
+    return true;
+}
+
+/* A file restored into the staging folder, written to blob `blob` a piece at a time. */
+bool copy_into(puddle_storage *st, const fs::path &from, const std::string &blob)
+{
+    std::ifstream in(from, std::ios::binary);
+    if (!in)
+        return false;
+    puddle_blob_writer *wr = puddle_blob_create(st, blob.c_str());
+    if (!wr)
+        return false;
+    std::vector<char> chunk(RECORD);
+    while (in) {
+        in.read(chunk.data(), (std::streamsize)chunk.size());
+        std::streamsize got = in.gcount();
+        if (got > 0 && puddle_blob_write(wr, chunk.data(), (size_t)got) != 0) {
+            puddle_blob_abort(wr);
+            return false;
+        }
+    }
+    if (!in.eof()) {
+        puddle_blob_abort(wr);
+        return false;
+    }
+    return puddle_blob_commit(wr) == 0;
 }
 
 /* ---- reading ---- */
@@ -259,7 +351,8 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
     w.out << MAGIC << "{\"id\":\"" << id << "\",\"seq\":" << seq << ",\"made\":" << made << ",\"enc_pub\":\"" << hex << "\",\"enc\":\""
           << b64 << "\"}\n";
 
-    const fs::path cfg_dir = utf8_path(cfg->dir), data = utf8_path(cfg->data_dir), profiles = cfg_dir / "profiles";
+    const fs::path cfg_dir = utf8_path(cfg->dir), profiles = cfg_dir / "profiles";
+    const fs::path data = utf8_path(cfg->data_dir); /* only to see whether the settings are kept inside it */
     bool ok = true;
     /* the settings that travel: profiles, the theme, and puddle.yaml (restored beside, not over, the new computer's) */
     if (fs::exists(cfg_dir / "puddle.yaml"))
@@ -268,23 +361,38 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
         ok = add_file(w, "theme.yaml", cfg_dir / "theme.yaml", extra, user, err, errlen);
     if (ok)
         ok = add_tree(w, profiles, "profiles", [](const std::string &, const fs::path &) { return false; }, extra, user, err, errlen);
-    /* the data folder, but not a new computer's to make: its owner token, and (where the two folders are one) the TLS files
-     * and the settings already taken */
-    if (ok)
-        ok = add_tree(
-            w, data, "data",
-            [&](const std::string &rel, const fs::path &p) {
-                if (rel == "state/owner-token" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
-                    (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0))
-                    return true;
-                for (const char *f : { "cert.pem", "key.pem", "puddle.yaml", "theme.yaml" })
-                    if (same_file(p, cfg_dir / f))
-                        return true;
-                std::error_code ec;
-                std::string under = fs::relative(p, profiles, ec).generic_string();
-                return !ec && !under.empty() && under.rfind("..", 0) != 0;
-            },
-            extra, user, err, errlen);
+    /* the data folder, read through its storage, but not a new computer's to make: its owner token, and (where the settings
+     * are kept inside it) the TLS files and the settings already taken */
+    if (ok) {
+        puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
+        ok = st != nullptr;
+        std::vector<std::string> skip_files, skip_folders;
+        for (const char *f : { "cert.pem", "key.pem", "puddle.yaml", "theme.yaml" }) {
+            std::string rel;
+            if (inside(cfg_dir / f, data, rel))
+                skip_files.push_back(rel);
+        }
+        {
+            std::string rel;
+            if (inside(profiles, data, rel) && !rel.empty())
+                skip_folders.push_back(rel + "/");
+        }
+        std::vector<std::string> blobs;
+        if (st)
+            list_blobs(st, "", blobs);
+        std::sort(blobs.begin(), blobs.end());
+        for (size_t i = 0; ok && i < blobs.size(); i++) {
+            const std::string &rel = blobs[i];
+            bool skip = rel == "state/owner-token" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
+                        (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0) ||
+                        std::find(skip_files.begin(), skip_files.end(), rel) != skip_files.end();
+            for (const auto &f : skip_folders)
+                skip = skip || rel.rfind(f, 0) == 0;
+            if (!skip)
+                ok = add_blob(w, "data/" + rel, st, rel, extra, user, err, errlen);
+        }
+        puddle_storage_close(st);
+    }
     if (ok) {
         const unsigned char e = 'E';
         w.put(&e, 1);
@@ -499,37 +607,52 @@ extern "C" int puddle_backup_restore(const puddle_config *cfg, const char *path,
 
     /* into place: the data folder (its identity last, so a Puddle sees one only once everything else is there), profiles, the
      * theme if there is none, and puddle.yaml beside this computer's own */
-    std::vector<std::pair<fs::path, fs::path>> moves;
+    struct Move {
+        fs::path from, to; /* `to` beside puddle.yaml; or */
+        std::string blob;  /* the blob in the data folder (storage/storage.h) */
+    };
+    std::vector<Move> moves;
     for (const std::string &p : placed) {
-        fs::path from = stage / utf8_path(p), to;
+        Move m{ stage / utf8_path(p), {}, {} };
         if (p.rfind("data/", 0) == 0)
-            to = data / utf8_path(p.substr(5));
+            m.blob = p.substr(5);
         else if (p.rfind("profiles/", 0) == 0)
-            to = cfg_dir / utf8_path(p);
+            m.to = cfg_dir / utf8_path(p);
         else if (p == "theme.yaml")
-            to = fs::exists(cfg_dir / "theme.yaml") ? fs::path() : cfg_dir / "theme.yaml";
+            m.to = fs::exists(cfg_dir / "theme.yaml") ? fs::path() : cfg_dir / "theme.yaml";
         else if (p == "puddle.yaml")
-            to = cfg_dir / "puddle.yaml.from-backup";
-        if (!to.empty())
-            moves.emplace_back(from, to);
+            m.to = cfg_dir / "puddle.yaml.from-backup";
+        if (!m.blob.empty() || !m.to.empty())
+            moves.push_back(std::move(m));
     }
-    std::stable_partition(moves.begin(), moves.end(), [&](const auto &m) {
-        std::error_code e;
-        std::string rel = fs::relative(m.second, data / "identity", e).generic_string();
-        return e || rel.empty() || rel.rfind("..", 0) == 0; /* not under identity/: first */
-    });
-    for (auto &[from, to] : moves) {
-        fs::create_directories(to.parent_path(), ec);
-        fs::rename(from, to, ec);
+    std::stable_partition(moves.begin(), moves.end(), [](const Move &m) { return m.blob.rfind("identity/", 0) != 0; }); /* identity/ last */
+    puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
+    if (!st) {
+        fs::remove_all(stage, ec);
+        return -1;
+    }
+    for (auto &m : moves) {
+        if (!m.blob.empty()) { /* into the data folder, through its storage */
+            if (!copy_into(st, m.from, m.blob)) {
+                puddle_storage_close(st);
+                seterr(err, errlen, "cannot put %s in place in the data folder: %s", m.blob.c_str(), strerror(errno));
+                return -1;
+            }
+            continue;
+        }
+        fs::create_directories(m.to.parent_path(), ec);
+        fs::rename(m.from, m.to, ec);
         if (ec) { /* another file system: copy instead */
             ec.clear();
-            fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+            fs::copy_file(m.from, m.to, fs::copy_options::overwrite_existing, ec);
         }
         if (ec) {
-            seterr(err, errlen, "cannot put %s in place: %s", to.string().c_str(), ec.message().c_str());
+            puddle_storage_close(st);
+            seterr(err, errlen, "cannot put %s in place: %s", m.to.string().c_str(), ec.message().c_str());
             return -1;
         }
     }
+    puddle_storage_close(st);
     fs::remove_all(stage, ec);
     if (out)
         *out = info;

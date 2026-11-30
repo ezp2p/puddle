@@ -76,7 +76,7 @@ add_library(puddle_base STATIC
   src/base/text.cpp)
 target_link_libraries(puddle_base PUBLIC puddle_platform puddle_proto OpenSSL::Crypto Threads::Threads)
 
-# storage: the chat logs and media on disk
+# storage: everything kept in the data folder (storage.h), the chat logs, chat files and media
 add_library(puddle_storage STATIC
   src/storage/storage.cpp
   src/storage/files.cpp
@@ -499,6 +499,8 @@ if(PUDDLE_BUILD_TESTS)
 enable_testing()
 # Each layer of src/ includes only the layers it may (tests/layers.cmake).
 add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/layers.cmake)
+# Nothing outside storage/ builds a path into the data folder (tests/data_paths.cmake).
+add_test(NAME data_paths COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/data_paths.cmake)
 
 foreach(t http json seal backup levee store storage files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
   add_executable(${t}_test tests/${t}_test.c)

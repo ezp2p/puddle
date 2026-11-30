@@ -45,6 +45,9 @@ typedef struct puddle_transfers puddle_transfers;
 /* Open the queue over the file store `files` (which outlives it). The worker starts only if `hooks->get` is set. NULL with
  * a message in `err` if the folder cannot be made. */
 puddle_transfers *puddle_transfers_open(const char *data_dir, puddle_files *files, const puddle_transfer_hooks *hooks, char *err, size_t errlen);
+/* The same, in `storage`, which must outlive it. */
+puddle_transfers *puddle_transfers_open_with(puddle_storage *storage, puddle_files *files, const puddle_transfer_hooks *hooks, char *err,
+                                             size_t errlen);
 void puddle_transfers_close(puddle_transfers *t); /* stops the worker; a download in progress carries on at the next open */
 
 /* Fetch the file `id` of `size` bytes, carried by `message` in `chat`, from `sources` in that order (up to 8). Already

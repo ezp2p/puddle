@@ -3,12 +3,13 @@
 
 /* Phones paired with this Puddle (docs/identity.md, "Devices"). A phone is a thin client: it holds none of the
  * identity's keys, only a key of its own, made on the phone at pairing. It signs every request with it, as one Puddle
- * signs to another, and is let into the owner API once the owner has accepted it. Kept in <data_dir>/state/devices.json.
+ * signs to another, and is let into the owner API once the owner has accepted it. Kept in state/devices.json in the data folder.
  *
  * Pairing: the owner asks for a one-time secret (ten minutes, one use, a new one replaces the old) and shows it to the
  * phone in a link; the phone sends its name and public key with the secret, signed by that key, and waits as `pending`
  * until the owner accepts it. Revoking or declining forgets it. */
 
+#include "storage/storage.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -55,8 +56,10 @@ typedef struct {
 
 typedef struct puddle_devices puddle_devices;
 
-/* Read <data_dir>/state/devices.json (none yet is an empty list). NULL + `err` if it is damaged or cannot be read. */
+/* Read state/devices.json (none yet is an empty list): from the files driver on `data_dir`, or from `storage`, which must
+ * outlive it. NULL + `err` if it is damaged or cannot be read. */
 puddle_devices *puddle_devices_open(const char *data_dir, char *err, size_t errlen);
+puddle_devices *puddle_devices_open_with(puddle_storage *storage, char *err, size_t errlen);
 void puddle_devices_close(puddle_devices *d);
 
 /* A new pairing secret, replacing any other; it lasts until `*expires_ms`. 0 or -1. */

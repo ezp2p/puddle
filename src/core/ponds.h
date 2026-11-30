@@ -5,7 +5,7 @@
  * how far through its events we are, and the newest messages of each channel. Nothing else of a Pond is kept here: older
  * history is asked of the Pond when the owner scrolls back to it.
  *
- * Kept in <data_dir>/ponds/<pond id>/:
+ * Kept in ponds/<pond id>/ in the data folder (storage/storage.h):
  *   pond.json        the Pond as it last told us (the shape of its /info answer), with its address, its certificate, whether
  *                    it signs receipts, and our cursor in its events
  *   members.json     its members
@@ -14,6 +14,7 @@
  * Everything a Pond sends is cleaned before it is kept (names, topics, text, profiles), so what is kept is safe to show, and a
  * Pond that sends something malformed changes nothing. Safe to call from several threads. */
 
+#include "storage/storage.h"
 #include "base/json.h"
 #include "core/identity.h"
 #include "core/link.h"
@@ -38,6 +39,8 @@ typedef struct puddle_ponds puddle_ponds;
 typedef int (*puddle_pond_profile_clean)(const char *json, size_t len, char *out, size_t cap, char *notes, size_t notes_cap);
 
 puddle_ponds *puddle_ponds_open(const char *data_dir, puddle_pond_profile_clean clean, char *err, size_t errlen);
+/* The same, in `storage`, which must outlive it. */
+puddle_ponds *puddle_ponds_open_with(puddle_storage *storage, puddle_pond_profile_clean clean, char *err, size_t errlen);
 void puddle_ponds_close(puddle_ponds *p);
 
 /* Every Pond's id (malloc'd; free() it), and how many. 0 or -1. */

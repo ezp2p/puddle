@@ -488,6 +488,15 @@ static int replace_in_file(const char *path, const char *from, const char *to)
     return 1;
 }
 
+/* Is that picture kept in a Puddle's data folder (storage/media.h)? */
+static int have_media(const char *data_dir, const char *hash)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, NULL, 0);
+    int have = st && puddle_media_have(st, hash);
+    puddle_storage_close(st);
+    return have;
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -595,8 +604,8 @@ int main(void)
         puddle_profile_free(&am); puddle_profile_free(&aw); puddle_profile_free(&bm);
         int have_a = 0, have_b = 0;
         for (int i = 0; i < 200 && !(have_a && have_b); i++) {
-            have_a = puddle_media_have(bob.cfg.data_dir, ah_main);                                 /* Alice's picture is on Bob's machine */
-            have_b = puddle_media_have(alice.cfg.data_dir, bh_main);                               /* and Bob's on Alice's */
+            have_a = have_media(bob.cfg.data_dir, ah_main);                                 /* Alice's picture is on Bob's machine */
+            have_b = have_media(alice.cfg.data_dir, bh_main);                               /* and Bob's on Alice's */
             if (!(have_a && have_b)) usleep(50000);
         }
         CHECK(have_a && have_b);
@@ -608,12 +617,12 @@ int main(void)
         CHECK(get(&alice, "/api/v1/profiles") == 200 && json_has("Alice (work)") && json_has("\"color\":{\"colors\":[\"#336699\"]}") && json_has(ah_work));
 
         /* Alice shows Bob her work profile: he is told, learns of the new picture, and fetches it */
-        CHECK(!puddle_media_have(bob.cfg.data_dir, ah_work));
+        CHECK(!have_media(bob.cfg.data_dir, ah_work));
         snprintf(body2, sizeof body2, "{\"profile\":\"work\"}");
         CHECK(post(&alice, path_of("streams", bob.uid, "profile"), body2) == 200 && json_has("\"profile\":\"work\""));
         int seen = 0;
         for (int i = 0; i < 200 && !seen; i++) {
-            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && puddle_media_have(bob.cfg.data_dir, ah_work);
+            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && have_media(bob.cfg.data_dir, ah_work);
             if (!seen) usleep(50000);
         }
         CHECK(seen && json_has("#336699"));

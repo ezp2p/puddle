@@ -136,7 +136,7 @@ struct PondVoice {
 };
 using VoicePtr = std::shared_ptr<PondVoice>;
 
-/* An ended call, as the owner's history keeps it (<data_dir>/state/calls.jsonl, one per line, oldest first). */
+/* An ended call, as the owner's history keeps it (state/calls.jsonl in the data folder, one per line, oldest first). */
 struct Record {
     std::string id, peer, reason, group;
     bool outgoing = false;
@@ -159,7 +159,8 @@ struct puddle_calls {
     std::deque<callsx::CallPtr> ended;       /* newest first: their connections, until the worker lets them go */
     std::deque<callsx::GroupPtr> ended_groups;
     std::deque<callsx::Record> history;      /* every ended call kept, oldest first (PUDDLE_CALL_HISTORY) */
-    std::string history_path, state_dir;
+    puddle_storage *storage = nullptr; /* where the history is kept (the context's); none: kept in memory only */
+    std::string history_path;          /* "" while there is none */
     std::deque<std::function<void()>> tasks; /* for the worker: telling the friend a call ended */
     std::deque<std::function<void()>> gtasks; /* for the group pool: a group call's requests, which may each take a while */
     std::condition_variable wake, gwake;

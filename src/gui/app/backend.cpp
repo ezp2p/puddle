@@ -25,6 +25,7 @@
 #include "dock.h"
 
 extern "C" {
+#include "core/auth.h"
 #include "core/backup.h"
 #include "core/devices.h"
 #include "core/identity.h"
@@ -707,7 +708,9 @@ void Backend::startServer()
         puddle_identity_id(puddle_server_identity(srv_), sid);
         chats_.setSelf(QString::fromLatin1(sid));
     }
-    if (!chats_.attach(QUrl(base), QString::fromUtf8(cfg_.data_dir) + "/state/owner-token", QString::fromUtf8(cfg_.dir) + "/cert.pem"))
+    char token[65];
+    if (puddle_auth_read_token(cfg_.data_dir, token) != 0 ||
+        !chats_.attachWithToken(QUrl(base), QByteArray(token), QString::fromUtf8(cfg_.dir) + "/cert.pem"))
         setError(QStringLiteral("Could not open the owner token or certificate to talk to your Puddle."));
     char id[PUDDLE_USER_ID_LEN + 1], link[512];
     puddle_identity_id(puddle_server_identity(srv_), id);

@@ -66,6 +66,7 @@ static void wait_on(std::condition_variable &cv, std::mutex &mu)
 
 struct puddle_server {
     puddle_config cfg;
+    puddle_storage *storage; /* the data folder: everything below keeps what it keeps through it */
     SSL_CTX *tls;
     puddle_store *store;
     puddle_auth *auth;
@@ -206,13 +207,16 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
     s->listener = PUDDLE_SOCK_NONE;
     s->stop.read_end = s->stop.write_end = PUDDLE_SOCK_NONE;
 
-    s->store = puddle_store_open(cfg->data_dir, err, errlen);
+    s->store = puddle_store_open(cfg->data_dir, err, errlen); /* first: it holds the data folder's lock */
     if (!s->store)
         goto fail;
-    s->auth = puddle_auth_open(cfg->data_dir, err, errlen);
+    s->storage = puddle_storage_open_files(cfg->data_dir, err, errlen);
+    if (!s->storage)
+        goto fail;
+    s->auth = puddle_auth_open_with(s->storage, err, errlen);
     if (!s->auth)
         goto fail;
-    s->identity = puddle_identity_open(cfg->data_dir, err, errlen);
+    s->identity = puddle_identity_open_with(s->storage, err, errlen);
     if (!s->identity)
         goto fail;
     {
@@ -221,27 +225,27 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
         puddle_log(PUDDLE_LOG_INFO, "identity %s", uid);
     }
     char old_default[PUDDLE_PROFILE_ID_MAX + 1];
-    s->profiles = puddle_profiles_open(cfg, old_default, err, errlen);
+    s->profiles = puddle_profiles_open_with(cfg, s->storage, old_default, err, errlen);
     if (!s->profiles)
         goto fail;
-    s->assignments = puddle_assignments_open(cfg->data_dir, err, errlen);
+    s->assignments = puddle_assignments_open_with(s->storage, err, errlen);
     if (!s->assignments)
         goto fail;
-    if (puddle_levee_load(cfg->data_dir) < 0) /* behind a Levee: our address is its (core/levee.h) */
+    if (puddle_levee_load(s->storage) < 0) /* behind a Levee: our address is its (core/levee.h) */
         puddle_log(PUDDLE_LOG_WARN, "state/levee.json is damaged: not using a Levee until one is joined again");
-    s->streams = puddle_streams_open(cfg->data_dir, err, errlen);
+    s->streams = puddle_streams_open_with(s->storage, err, errlen);
     if (!s->streams)
         goto fail;
-    s->devices = puddle_devices_open(cfg->data_dir, err, errlen);
+    s->devices = puddle_devices_open_with(s->storage, err, errlen);
     if (!s->devices)
         goto fail;
-    s->people = puddle_people_open(cfg->data_dir, err, errlen);
+    s->people = puddle_people_open_with(s->storage, err, errlen);
     if (!s->people)
         goto fail;
     s->files = puddle_files_open(cfg->data_dir, err, errlen);
     if (!s->files)
         goto fail;
-    s->conversations = puddle_conversations_open(cfg->data_dir, err, errlen);
+    s->conversations = puddle_conversations_open_with(s->storage, err, errlen);
     if (!s->conversations)
         goto fail;
     puddle_store_on_append(s->store, puddle_conversations_appended, s->conversations);
@@ -252,7 +256,7 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
         else if (moved < 0)
             puddle_log(PUDDLE_LOG_WARN, "some profiles could not be moved out of their stream records; trying again next start");
     }
-    s->groups = puddle_groups_open(cfg->data_dir, err, errlen);
+    s->groups = puddle_groups_open_with(s->storage, err, errlen);
     if (!s->groups)
         goto fail;
     if (old_default[0])
@@ -265,7 +269,7 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
     {
         puddle_outbox_hooks hooks = { .send = puddle_federation_send, .identity = s->identity, .addresses = ob_addresses, .peer_key = ob_peer_key,
                                       .seal_key = ob_seal_key, .peer_levee = ob_peer_levee, .done = ob_done, .user = s };
-        s->outbox = puddle_outbox_open(cfg->data_dir, &hooks, err, errlen);
+        s->outbox = puddle_outbox_open_with(s->storage, &hooks, err, errlen);
         if (!s->outbox)
             goto fail;
         s->fetch_hooks = hooks;
@@ -274,16 +278,16 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
         s->levee_fetcher.hooks = &s->fetch_hooks;
         puddle_transfer_hooks th = { .get = puddle_levee_fetch, .user = &s->levee_fetcher, .now_ms = NULL,
                                      .finished = puddle_file_finished, .finished_user = &s->ctx };
-        s->transfers = puddle_transfers_open(cfg->data_dir, s->files, &th, err, errlen);
+        s->transfers = puddle_transfers_open_with(s->storage, s->files, &th, err, errlen);
         if (!s->transfers)
             goto fail;
     }
-    s->ponds = puddle_ponds_open(cfg->data_dir, puddle_profile_wire_clean, err, errlen);
+    s->ponds = puddle_ponds_open_with(s->storage, puddle_profile_wire_clean, err, errlen);
     if (!s->ponds)
         goto fail;
     {
         std::string why;
-        s->pond_dms = puddle::pdm::Store::open(cfg->data_dir, why);
+        s->pond_dms = puddle::pdm::Store::open(s->storage, why);
         if (!s->pond_dms) {
             seterr(err, errlen, why.c_str());
             goto fail;
@@ -302,7 +306,7 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
         seterr(err, errlen, "out of memory");
         goto fail;
     }
-    s->ctx = (puddle_ctx){ .config = &s->cfg, .identity = s->identity, .store = s->store, .profiles = s->profiles,
+    s->ctx = (puddle_ctx){ .config = &s->cfg, .storage = s->storage, .identity = s->identity, .store = s->store, .profiles = s->profiles,
                            .assignments = s->assignments, .streams = s->streams, .devices = s->devices, .people = s->people, .conversations = s->conversations, .groups = s->groups, .outbox = s->outbox, .files = s->files, .transfers = s->transfers, .ponds = s->ponds, .pond_dms = s->pond_dms.get(), .replay = s->replay,
                            .anon_bucket = s->anon_bucket, .access_limit = s->access_limit, .roll_slot = s->roll_slot,
                            .peer_key = puddle_streams_peer_key, .peer_key_user = s->streams, .courier = &puddle_federation_courier };
@@ -431,7 +435,9 @@ void puddle_server_destroy(puddle_server *s)
     puddle_profiles_close(s->profiles);
     puddle_store_close(s->store);
     puddle_conversations_close(s->conversations); /* after the store, which tells it of appends */
+    puddle_storage *storage = s->storage;
     delete s;
+    puddle_storage_close(storage); /* last: everything above kept what it keeps through it */
 }
 
 /* TLS as a connection for puddle_http_serve(). The socket's receive timeout makes a stalled read fail with

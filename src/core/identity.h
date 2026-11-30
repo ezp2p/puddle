@@ -9,12 +9,13 @@
  * is never stored; it only authorizes the next change of keys. The chain commits to the hash of the roll
  * key in advance. (Rolling is step 1.3; until then an identity has one generation.)
  *
- * Files in <data_dir>/identity/:
+ * Blobs in identity/ in the data folder (storage/storage.h):
  *   keys         the daily private keys (mode 0600); no phrase, no roll key
  *   chain.jsonl  the signed records, one per line */
 
 #include "core/phrase.h"
 #include "base/seal.h"
+#include "storage/storage.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -67,6 +68,17 @@ int puddle_identity_discard_unconfirmed(const char *data_dir, char *err, size_t 
 /* Load the existing identity. NULL + message if there is none, it is unconfirmed, it is damaged, or it
  * was made by an older development version that had no phrase. */
 puddle_identity *puddle_identity_open(const char *data_dir, char *err, size_t errlen);
+
+/* Each of the above, in any storage, which must outlive what is opened from it. The forms with a data directory open the
+ * files driver on it for as long as they need (for as long as the identity is open, for create, restore and open). */
+int puddle_identity_exists_with(puddle_storage *storage);
+puddle_identity *puddle_identity_create_with(puddle_storage *storage, char phrase_out[PUDDLE_PHRASE_LEN + 1], char *err, size_t errlen);
+puddle_identity *puddle_identity_restore_with(puddle_storage *storage, const char *phrase, const char *chain_text, size_t chain_len,
+                                              char *err, size_t errlen);
+int puddle_identity_unconfirmed_with(puddle_storage *storage);
+int puddle_identity_confirm_with(puddle_storage *storage);
+int puddle_identity_discard_unconfirmed_with(puddle_storage *storage, char *err, size_t errlen);
+puddle_identity *puddle_identity_open_with(puddle_storage *storage, char *err, size_t errlen);
 void puddle_identity_close(puddle_identity *id);
 
 /* ---- changing the keys (rolling) ----

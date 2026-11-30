@@ -336,7 +336,7 @@ static int set_picture(const puddle_call *c, const std::string &target)
     unsigned char *bytes = nullptr;
     size_t len = 0;
     char mime[40];
-    int r = puddle_media_read(c->ctx->config->data_dir, hash.c_str(), PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime);
+    int r = !c->ctx->storage ? 1 : puddle_media_read(c->ctx->storage, hash.c_str(), PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime);
     if (r == 1)
         throw Error::notFound("no_picture");
     if (r != 0)

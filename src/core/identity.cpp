@@ -37,10 +37,18 @@ typedef struct {
     keypair sign, enc, roll;
 } generation;
 
+#define ID_DIR "identity"
+#define KEYS_PATH ID_DIR "/keys"
+#define CHAIN_PATH ID_DIR "/chain.jsonl"
+#define MARKER_NAME "unconfirmed"
+#define JOURNAL_PATH ID_DIR "/roll.pending"
+
 struct puddle_identity {
-    char dir[PUDDLE_PATH_MAX];
-    char keys_path[PUDDLE_PATH_MAX];
-    char chain_path[PUDDLE_PATH_MAX];
+    puddle_storage *st;    /* where its files are: identity/ in the data folder */
+    puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
+    const char *dir = ID_DIR;
+    const char *keys_path = KEYS_PATH;
+    const char *chain_path = CHAIN_PATH;
     std::mutex mu;
     keypair sign, enc;
     char id[PUDDLE_USER_ID_LEN + 1];
@@ -221,22 +229,10 @@ static size_t build_rotate(char *out, size_t cap, uint64_t seq, const char *prev
     return (w > 0 && (size_t)w < cap) ? (size_t)w : 0;
 }
 
-static int append_line(const char *path, const char *dir, const char *line, size_t len)
+/* appended whole and flushed, or not at all (storage/storage.h) */
+static int append_line(puddle_storage *st, const char *path, const char *line, size_t len)
 {
-    int fd = puddle_fd_open(path, PUDDLE_F_WRITE | PUDDLE_F_APPEND | PUDDLE_F_CREATE);
-    if (fd < 0)
-        return -1;
-    int64_t before = puddle_fd_end(fd);
-    if (puddle_fd_write_all(fd, line, len) != 0) {
-        if (before >= 0 && puddle_fd_truncate(fd, before) != 0) {} /* don't leave half a record behind */
-        puddle_fd_close(fd);
-        return -1;
-    }
-    int rc = puddle_fsync_fd(fd);
-    puddle_fd_close(fd);
-    if (rc == 0)
-        puddle_fsync_dir(dir);
-    return rc;
+    return puddle_blob_append(st, path, line, len);
 }
 
 /* ------------------------------------------------------------- chain verify */
@@ -284,60 +280,69 @@ int puddle_chain_verify(const char *text, size_t len, const char *expected_id, p
 
 /* ------------------------------------------------------------- the files */
 
-static void paths(const char *data_dir, char dir[PUDDLE_PATH_MAX])
+int puddle_identity_exists_with(puddle_storage *st)
 {
-    snprintf(dir, PUDDLE_PATH_MAX, "%s/identity", data_dir);
+    return puddle_blob_exists(st, ID_DIR) == 2;
+}
+
+int puddle_identity_unconfirmed_with(puddle_storage *st)
+{
+    return puddle_blob_exists(st, ID_DIR "/" MARKER_NAME) == 1;
+}
+
+int puddle_identity_confirm_with(puddle_storage *st)
+{
+    if (!puddle_identity_exists_with(st))
+        return -1;
+    return puddle_blob_remove(st, ID_DIR "/" MARKER_NAME) == 0 ? 0 : -1;
+}
+
+int puddle_identity_discard_unconfirmed_with(puddle_storage *st, char *err, size_t errlen)
+{
+    if (!puddle_identity_unconfirmed_with(st))
+        return 1; /* nothing unconfirmed: and a confirmed identity is never touched */
+    puddle_blob_remove_all(st, ID_DIR);
+    if (puddle_identity_exists_with(st)) {
+        seterr(err, errlen, "cannot remove the unfinished identity in " ID_DIR);
+        return -1;
+    }
+    return 0;
+}
+
+/* The same, for a data directory: each opens the files driver on it for as long as it takes. */
+template <typename F> static auto in_dir(const char *data_dir, F fn, decltype(fn((puddle_storage *)nullptr)) fail)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, NULL, 0);
+    if (!st)
+        return fail;
+    auto rc = fn(st);
+    puddle_storage_close(st);
+    return rc;
 }
 
 int puddle_identity_exists(const char *data_dir)
 {
-    char dir[PUDDLE_PATH_MAX];
-    paths(data_dir, dir);
-    return puddle_path_is_dir(dir);
-}
-
-static void marker_path(const char *dir, char out[PUDDLE_PATH_MAX])
-{
-    snprintf(out, PUDDLE_PATH_MAX, "%s/unconfirmed", dir);
+    return in_dir(data_dir, [](puddle_storage *st) { return puddle_identity_exists_with(st); }, 0);
 }
 
 int puddle_identity_unconfirmed(const char *data_dir)
 {
-    char dir[PUDDLE_PATH_MAX], marker[PUDDLE_PATH_MAX];
-    paths(data_dir, dir);
-    marker_path(dir, marker);
-    return puddle_path_exists(marker);
+    return in_dir(data_dir, [](puddle_storage *st) { return puddle_identity_unconfirmed_with(st); }, 0);
 }
 
 int puddle_identity_confirm(const char *data_dir)
 {
-    char dir[PUDDLE_PATH_MAX], marker[PUDDLE_PATH_MAX];
-    if (!puddle_identity_exists(data_dir))
-        return -1;
-    paths(data_dir, dir);
-    marker_path(dir, marker);
-    if (puddle_remove_file(marker) != 0)
-        return -1;
-    puddle_fsync_dir(dir);
-    return 0;
+    return in_dir(data_dir, [](puddle_storage *st) { return puddle_identity_confirm_with(st); }, -1);
 }
-
-/* the daily keys only, never the phrase or the roll key */
-static void remove_tree(const char *dir);
 
 int puddle_identity_discard_unconfirmed(const char *data_dir, char *err, size_t errlen)
 {
-    char dir[PUDDLE_PATH_MAX];
-    if (!puddle_identity_unconfirmed(data_dir))
-        return 1; /* nothing unconfirmed: and a confirmed identity is never touched */
-    paths(data_dir, dir);
-    remove_tree(dir);
-    if (puddle_identity_exists(data_dir)) {
-        seterr(err, errlen, "cannot remove the unfinished identity in %s", dir);
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
         return -1;
-    }
-    puddle_fsync_dir(data_dir);
-    return 0;
+    int rc = puddle_identity_discard_unconfirmed_with(st, err, errlen);
+    puddle_storage_close(st);
+    return rc;
 }
 
 /* the keys file as text; returns its length, or -1 if it does not fit */
@@ -353,11 +358,11 @@ static int format_keys(char *out, size_t cap, const char *id, const keypair *sig
 }
 
 /* the daily keys only, never the phrase or the roll key */
-static int write_keys(const char *dir, const char *path, const char *id, const keypair *sign, const keypair *enc)
+static int write_keys(puddle_storage *st, const char *path, const char *id, const keypair *sign, const keypair *enc)
 {
     char buf[400];
     int n = format_keys(buf, sizeof buf, id, sign, enc);
-    int rc = n < 0 ? -1 : puddle_write_file_atomic(dir, path, buf, (size_t)n);
+    int rc = n < 0 ? -1 : puddle_blob_put(st, path, buf, (size_t)n);
     memset(buf, 0, sizeof buf);
     return rc;
 }
@@ -407,19 +412,18 @@ static int parse_keys_text(const char *text, char file_id[PUDDLE_USER_ID_LEN + 1
 /* 0 loaded, 1 file missing, -1 bad (message set) */
 static int read_keys(puddle_identity *id, char file_id[PUDDLE_USER_ID_LEN + 1], char *err, size_t errlen)
 {
-    FILE *f = fopen(id->keys_path, "r");
-    if (!f) {
-        if (errno == ENOENT)
-            return 1;
+    char *buf;
+    size_t n;
+    int got = puddle_blob_get(id->st, id->keys_path, 1023, &buf, &n);
+    if (got == 1)
+        return 1;
+    if (got != 0) {
         seterr(err, errlen, "cannot read %s: %s", id->keys_path, strerror(errno));
         return -1;
     }
-    char buf[1024];
-    size_t n = fread(buf, 1, sizeof buf - 1, f);
-    fclose(f);
-    buf[n] = '\0';
     int rc = parse_keys_text(buf, file_id, &id->sign, &id->enc);
-    memset(buf, 0, sizeof buf);
+    OPENSSL_cleanse(buf, n);
+    free(buf);
     if (rc == 1) {
         seterr(err, errlen, "%s was made by an older development version that had no recovery phrase; "
                "move %s aside and make a new identity with `puddled --init`", id->keys_path, id->dir);
@@ -432,35 +436,20 @@ static int read_keys(puddle_identity *id, char file_id[PUDDLE_USER_ID_LEN + 1], 
     return 0;
 }
 
-static char *read_all(const char *path, size_t *len)
+/* the whole of a blob, NUL-terminated; NULL if it is missing, unreadable, or longer than a chain may be */
+static char *read_all(puddle_storage *st, const char *path, size_t *len)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    char *buf = (char *)malloc(MAX_CHAIN_BYTES + 1);
-    if (!buf) {
-        fclose(f);
-        return NULL;
-    }
-    size_t n = fread(buf, 1, MAX_CHAIN_BYTES + 1, f);
-    fclose(f);
-    if (n > MAX_CHAIN_BYTES) {
-        free(buf);
-        return NULL;
-    }
-    buf[n] = '\0';
-    *len = n;
-    return buf;
+    char *buf;
+    return puddle_blob_get(st, path, MAX_CHAIN_BYTES, &buf, len) == 0 ? buf : NULL;
 }
 
-static puddle_identity *blank(const char *data_dir)
+static puddle_identity *blank(puddle_storage *st)
 {
     puddle_identity *id = new (std::nothrow) puddle_identity();
     if (!id)
         return NULL;
-    paths(data_dir, id->dir);
-    snprintf(id->keys_path, sizeof id->keys_path, "%s/keys", id->dir);
-    snprintf(id->chain_path, sizeof id->chain_path, "%s/chain.jsonl", id->dir);
+    id->st = st;
+    id->owned = NULL;
     return id;
 }
 
@@ -468,9 +457,9 @@ static puddle_identity *blank(const char *data_dir)
 
 /* The roll journal: the signed chain line, then the new keys file, written as one file before either real
  * file is touched. If the process dies part way, finishing from it is always possible and always safe. */
-static void journal_path(const puddle_identity *id, char out[PUDDLE_PATH_MAX])
+static void journal_path(const puddle_identity *, char out[PUDDLE_PATH_MAX])
 {
-    snprintf(out, PUDDLE_PATH_MAX, "%s/roll.pending", id->dir);
+    snprintf(out, PUDDLE_PATH_MAX, "%s", JOURNAL_PATH);
 }
 
 /* Finish an interrupted roll, if there is one (`announce`: say so in the log). 0 nothing to do or finished,
@@ -480,7 +469,7 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
     char jpath[PUDDLE_PATH_MAX];
     journal_path(id, jpath);
     size_t jlen = 0;
-    char *journal = read_all(jpath, &jlen);
+    char *journal = read_all(id->st, jpath, &jlen);
     if (!journal)
         return 0;
 
@@ -510,7 +499,7 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
     puddle_sha256_hex(rv.p, rv.len, rec_hash);
 
     size_t clen; clen = 0;
-    chain = read_all(id->chain_path, &clen);
+    chain = read_all(id->st, id->chain_path, &clen);
     puddle_chain_head h;
     char why[200];
     if (!chain || clen == 0 || puddle_chain_verify(chain, clen, NULL, &h, why, sizeof why) != 0) {
@@ -529,7 +518,7 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
         puddle_chain_head after;
         int ok = puddle_chain_verify(both, clen + line_len, h.id, &after, why, sizeof why) == 0;
         free(both);
-        if (!ok || append_line(id->chain_path, id->dir, journal, line_len) != 0) {
+        if (!ok || append_line(id->st, id->chain_path, journal, line_len) != 0) {
             seterr(err, errlen, "cannot finish the interrupted roll: %s", ok ? strerror(errno) : why);
             goto out;
         }
@@ -539,12 +528,11 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
         goto out;
     }
 
-    if (puddle_write_file_atomic(id->dir, id->keys_path, keys_text, strlen(keys_text)) != 0) {
+    if (puddle_blob_put(id->st, id->keys_path, keys_text, strlen(keys_text)) != 0) {
         seterr(err, errlen, "cannot write %s: %s", id->keys_path, strerror(errno));
         goto out;
     }
-    puddle_remove_file(jpath);
-    puddle_fsync_dir(id->dir);
+    puddle_blob_remove(id->st, jpath);
     if (announce)
         puddle_log(PUDDLE_LOG_WARN, "finished an interrupted key roll");
     rc = 0;
@@ -646,7 +634,7 @@ int puddle_identity_roll_commit(puddle_identity *id, puddle_roll *roll, char *er
     /* the verdict on the whole thing before anything is touched: would the chain accept this record? */
     char *chain; chain = NULL;
     size_t clen; clen = 0;
-    chain = read_all(id->chain_path, &clen);
+    chain = read_all(id->st, id->chain_path, &clen);
     char *both; both = (char *)(chain ? malloc(clen + ll + 1) : NULL);
     int ok; ok = 0;
     if (both) {
@@ -675,7 +663,7 @@ int puddle_identity_roll_commit(puddle_identity *id, puddle_roll *roll, char *er
     journal[ll + (size_t)kl] = '\0';
     char jpath[PUDDLE_PATH_MAX];
     journal_path(id, jpath);
-    if (puddle_write_file_atomic(id->dir, jpath, journal, ll + (size_t)kl) != 0) {
+    if (puddle_blob_put(id->st, jpath, journal, ll + (size_t)kl) != 0) {
         seterr(err, errlen, "cannot write %s: %s; nothing has changed", jpath, strerror(errno));
         goto out;
     }
@@ -713,81 +701,58 @@ static void phrase_problem(int parse_result, char *err, size_t errlen)
         seterr(err, errlen, "that doesn't look like a recovery phrase: it should be eight groups of four characters");
 }
 
-/* Build <data_dir>/identity in a private directory and move it into place in one step, so a crash leaves
- * nothing half made and two processes can't both succeed. `unconfirmed` adds the marker (a new identity whose
- * phrase has not yet been acknowledged). 0 or -1 (message set). */
-static int install_identity(const char *data_dir, const char *final_dir, const char *id, const keypair *sign,
-                            const keypair *enc, const char *chain_text, size_t chain_len, int unconfirmed,
-                            char *err, size_t errlen)
+/* Build identity/ in a private folder and move it into place in one step, so a crash leaves nothing half made and two
+ * processes can't both succeed. `unconfirmed` adds the marker (a new identity whose phrase has not yet been
+ * acknowledged). 0 or -1 (message set). */
+static int install_identity(puddle_storage *st, const char *id, const keypair *sign, const keypair *enc,
+                            const char *chain_text, size_t chain_len, int unconfirmed, char *err, size_t errlen)
 {
-    char tmp[PUDDLE_PATH_MAX], keys[PUDDLE_PATH_MAX], chain[PUDDLE_PATH_MAX], marker[PUDDLE_PATH_MAX];
-    snprintf(tmp, sizeof tmp, "%s/identity.new-%ld", data_dir, puddle_process_id());
+    char tmp[64], keys[96], chain[96], marker[96];
+    snprintf(tmp, sizeof tmp, ID_DIR ".new-%ld", puddle_process_id());
     snprintf(keys, sizeof keys, "%s/keys", tmp);
     snprintf(chain, sizeof chain, "%s/chain.jsonl", tmp);
-    remove_tree(tmp);
-    if (puddle_mkdir_p(tmp) != 0) {
-        seterr(err, errlen, "cannot create %s: %s", tmp, strerror(errno));
-        return -1;
-    }
-    if (write_keys(tmp, keys, id, sign, enc) != 0 || puddle_write_file_atomic(tmp, chain, chain_text, chain_len) != 0) {
+    snprintf(marker, sizeof marker, "%s/" MARKER_NAME, tmp);
+    puddle_blob_remove_all(st, tmp);
+    if (write_keys(st, keys, id, sign, enc) != 0 || puddle_blob_put(st, chain, chain_text, chain_len) != 0) {
         seterr(err, errlen, "cannot write the identity files in %s: %s", tmp, strerror(errno));
-        remove_tree(tmp);
+        puddle_blob_remove_all(st, tmp);
         return -1;
     }
     if (unconfirmed) {
         static const char note[] = "the recovery phrase was shown but not yet confirmed as written down\n";
-        marker_path(tmp, marker);
-        if (puddle_write_file_atomic(tmp, marker, note, sizeof note - 1) != 0) {
+        if (puddle_blob_put(st, marker, note, sizeof note - 1) != 0) {
             seterr(err, errlen, "cannot write the identity files in %s: %s", tmp, strerror(errno));
-            remove_tree(tmp);
+            puddle_blob_remove_all(st, tmp);
             return -1;
         }
     }
-    puddle_fsync_dir(tmp);
-    if (puddle_rename(tmp, final_dir) != 0) {
-        seterr(err, errlen, errno == ENOTEMPTY || errno == EEXIST ? "an identity already exists in %s"
-               : "cannot put the identity in place in %s", data_dir);
-        remove_tree(tmp);
+    if (puddle_blob_move(st, tmp, ID_DIR) != 0) {
+        seterr(err, errlen, errno == ENOTEMPTY || errno == EEXIST ? "an identity already exists in this data folder"
+               : "cannot put the identity in place: %s", strerror(errno));
+        puddle_blob_remove_all(st, tmp);
         return -1;
     }
-    puddle_fsync_dir(data_dir);
     return 0;
 }
 
 /* ------------------------------------------------------------------ create */
 
-static void remove_tree(const char *dir)
-{
-    puddle_dir *d = puddle_dir_open(dir);
-    if (!d)
-        return;
-    const char *entry;
-    while ((entry = puddle_dir_next(d))) {
-        char p[PUDDLE_PATH_MAX];
-        snprintf(p, sizeof p, "%s/%s", dir, entry);
-        puddle_remove_file(p);
-    }
-    puddle_dir_close(d);
-    puddle_remove_dir(dir);
-}
-
-puddle_identity *puddle_identity_create(const char *data_dir, char phrase_out[PUDDLE_PHRASE_LEN + 1],
-                                        char *err, size_t errlen)
+puddle_identity *puddle_identity_create_with(puddle_storage *st, char phrase_out[PUDDLE_PHRASE_LEN + 1], char *err, size_t errlen)
 {
     generation g;
     memset(&g, 0, sizeof g);
     char phrase[PUDDLE_PHRASE_LEN + 1];
     puddle_identity *id = NULL;
 
-    if (puddle_identity_exists(data_dir)) {
-        seterr(err, errlen, "an identity already exists in %s", data_dir);
+    if (puddle_identity_exists_with(st)) {
+        seterr(err, errlen, "an identity already exists in this data folder");
         return NULL;
     }
     if (puddle_phrase_generate(phrase) != 0 || derive_generation(phrase, &g) != 0) {
         seterr(err, errlen, "cannot generate keys");
         goto out;
     }
-    id = blank(data_dir);
+    id = blank(st);
     if (!id) {
         seterr(err, errlen, "out of memory");
         goto out;
@@ -804,7 +769,7 @@ puddle_identity *puddle_identity_create(const char *data_dir, char phrase_out[PU
         goto fail;
     }
 
-    if (install_identity(data_dir, id->dir, id->id, &g.sign, &g.enc, line, ll, 1, err, errlen) != 0)
+    if (install_identity(st, id->id, &g.sign, &g.enc, line, ll, 1, err, errlen) != 0)
         goto fail;
 
     memcpy(phrase_out, phrase, sizeof phrase);
@@ -887,16 +852,16 @@ int puddle_identity_phrase_enc(const char *phrase, unsigned char sk[32], unsigne
     return rc ? -1 : 0;
 }
 
-puddle_identity *puddle_identity_restore(const char *data_dir, const char *phrase, const char *chain_text,
-                                         size_t chain_len, char *err, size_t errlen)
+puddle_identity *puddle_identity_restore_with(puddle_storage *st, const char *phrase, const char *chain_text, size_t chain_len,
+                                              char *err, size_t errlen)
 {
     generation g;
     memset(&g, 0, sizeof g);
     char canon[PUDDLE_PHRASE_LEN + 1], *chain = NULL;
     puddle_identity *id = NULL;
 
-    if (puddle_identity_exists(data_dir)) {
-        seterr(err, errlen, "an identity already exists in %s; it is not overwritten", data_dir);
+    if (puddle_identity_exists_with(st)) {
+        seterr(err, errlen, "an identity already exists in this data folder; it is not overwritten");
         return NULL;
     }
     int pr = puddle_phrase_parse(phrase, canon);
@@ -930,7 +895,7 @@ puddle_identity *puddle_identity_restore(const char *data_dir, const char *phras
         goto out;
     }
 
-    id = blank(data_dir);
+    id = blank(st);
     if (!id) {
         seterr(err, errlen, "out of memory");
         goto out;
@@ -941,7 +906,7 @@ puddle_identity *puddle_identity_restore(const char *data_dir, const char *phras
     id->seq = h.seq;
     memcpy(id->head_hash, h.head_hash, 65);
     memcpy(id->next, h.next, 65);
-    if (install_identity(data_dir, id->dir, id->id, &g.sign, &g.enc, chain, clen, 0, err, errlen) != 0) {
+    if (install_identity(st, id->id, &g.sign, &g.enc, chain, clen, 0, err, errlen) != 0) {
         puddle_identity_close(id);
         id = NULL;
     }
@@ -954,20 +919,20 @@ out:
 
 /* -------------------------------------------------------------------- open */
 
-puddle_identity *puddle_identity_open(const char *data_dir, char *err, size_t errlen)
+puddle_identity *puddle_identity_open_with(puddle_storage *st, char *err, size_t errlen)
 {
-    if (!puddle_identity_exists(data_dir)) {
+    if (!puddle_identity_exists_with(st)) {
         seterr(err, errlen, "this Puddle has no identity yet; run `puddled --init` in a terminal to make one "
                "and see your recovery phrase");
         return NULL;
     }
-    if (puddle_identity_unconfirmed(data_dir)) {
+    if (puddle_identity_unconfirmed_with(st)) {
         seterr(err, errlen, "this Puddle's identity was never confirmed: its recovery phrase was shown but "
                "not marked as written down, so it can't be used. Start setup again (the app, or "
                "`puddled --init`) to make a fresh one");
         return NULL;
     }
-    puddle_identity *id = blank(data_dir);
+    puddle_identity *id = blank(st);
     if (!id) {
         seterr(err, errlen, "out of memory");
         return NULL;
@@ -985,7 +950,7 @@ puddle_identity *puddle_identity_open(const char *data_dir, char *err, size_t er
     }
 
     size_t clen; clen = 0;
-    char *chain; chain = read_all(id->chain_path, &clen);
+    char *chain; chain = read_all(id->st, id->chain_path, &clen);
     if (!chain || clen == 0) {
         free(chain);
         seterr(err, errlen, "%s is missing or empty; restore it from a backup", id->chain_path);
@@ -1020,12 +985,44 @@ fail:
     return NULL;
 }
 
+/* The forms that take a data directory: the identity keeps the files driver it opened, and closes it. */
+template <typename F> static puddle_identity *owning(const char *data_dir, char *err, size_t errlen, F fn)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_identity *id = fn(st);
+    if (!id)
+        puddle_storage_close(st);
+    else
+        id->owned = st;
+    return id;
+}
+
+puddle_identity *puddle_identity_open(const char *data_dir, char *err, size_t errlen)
+{
+    return owning(data_dir, err, errlen, [&](puddle_storage *st) { return puddle_identity_open_with(st, err, errlen); });
+}
+
+puddle_identity *puddle_identity_create(const char *data_dir, char phrase_out[PUDDLE_PHRASE_LEN + 1], char *err, size_t errlen)
+{
+    return owning(data_dir, err, errlen, [&](puddle_storage *st) { return puddle_identity_create_with(st, phrase_out, err, errlen); });
+}
+
+puddle_identity *puddle_identity_restore(const char *data_dir, const char *phrase, const char *chain_text, size_t chain_len,
+                                         char *err, size_t errlen)
+{
+    return owning(data_dir, err, errlen,
+                  [&](puddle_storage *st) { return puddle_identity_restore_with(st, phrase, chain_text, chain_len, err, errlen); });
+}
+
 void puddle_identity_close(puddle_identity *id)
 {
     if (!id)
         return;
     memset(&id->sign, 0, sizeof id->sign);
     memset(&id->enc, 0, sizeof id->enc);
+    puddle_storage_close(id->owned);
     delete id;
 }
 
@@ -1067,7 +1064,7 @@ int puddle_identity_sign(puddle_identity *id, const void *data, size_t len, unsi
 char *puddle_identity_chain(puddle_identity *id, size_t *len)
 {
     id->mu.lock();
-    char *text = read_all(id->chain_path, len);
+    char *text = read_all(id->st, id->chain_path, len);
     id->mu.unlock();
     return text;
 }

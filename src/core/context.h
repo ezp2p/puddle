@@ -11,6 +11,7 @@
 #include "core/profile.h"
 #include "core/devices.h"
 #include "core/streams.h"
+#include "storage/storage.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -107,6 +108,7 @@ typedef struct {
 /* What handlers can reach. */
 struct puddle_ctx {
     const puddle_config *config;
+    puddle_storage *storage;               /* everything kept in the data folder goes through it (storage/storage.h); NULL in tests that keep nothing */
     puddle_identity *identity;
     puddle_store *store;
     puddle_profiles *profiles;              /* the owner's profiles (core/profile.h) */

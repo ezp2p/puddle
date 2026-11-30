@@ -279,7 +279,7 @@ int puddle_media_want(puddle_ctx *ctx, const char *peer)
         int again = 0; /* the same picture in two of their profiles is asked for once */
         for (size_t k = 0; k < i; k++)
             again = again || !strcmp(refs[k].hash, refs[i].hash);
-        if (again || puddle_media_have(ctx->config->data_dir, refs[i].hash))
+        if (again || !ctx->storage || puddle_media_have(ctx->storage, refs[i].hash))
             continue;
         char path[160], err[200];
         snprintf(path, sizeof path, "/stream/v1/media?hash=%.64s", refs[i].hash);
@@ -334,8 +334,8 @@ void puddle_profiles_done(puddle_ctx *ctx, const puddle_ob_item *item, puddle_ob
             want = &refs[i];
     if (!want)
         return; /* none of their profiles points at it any more: nothing to keep */
-    if (!ctx->config || !reply || !reply->body ||
-        puddle_media_store(ctx->config->data_dir, want->hash, (const unsigned char *)reply->body, reply->body_len, want->size, want->mime, why,
+    if (!ctx->storage || !reply || !reply->body ||
+        puddle_media_store(ctx->storage, want->hash, (const unsigned char *)reply->body, reply->body_len, want->size, want->mime, why,
                            sizeof why) != 0) {
         snprintf(f.message, sizeof f.message, "a picture they sent did not check out: %.140s", why[0] ? why : "nothing came");
         puddle_streams_update(ctx->streams, item->peer, apply_note, &f, err, sizeof err);

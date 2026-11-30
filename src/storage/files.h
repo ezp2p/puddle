@@ -21,6 +21,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "storage/storage.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -51,8 +53,8 @@ typedef enum { PUDDLE_FILE_ABSENT, PUDDLE_FILE_PARTIAL, PUDDLE_FILE_WHOLE } pudd
 /* Whether the file is here, its size, and how many of its bytes are (all of them when whole). Either pointer may be NULL. */
 puddle_file_state puddle_files_state(puddle_files *f, const char *id, int64_t *size, int64_t *have);
 
-/* The path of a whole file, to read or send. 0, or 1 if it is not here whole. */
-int puddle_files_path(puddle_files *f, const char *id, char *out, size_t cap);
+/* A whole file, to read or send (storage/storage.h); close it once done. NULL if it is not here whole. */
+puddle_reader *puddle_files_reader(puddle_files *f, const char *id);
 
 /* Its chunk hashes (malloc'd, 32 bytes each) and size, from a whole file or one being fetched. 0, or 1 if it is not here. */
 int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsigned char **hashes, uint32_t *count);

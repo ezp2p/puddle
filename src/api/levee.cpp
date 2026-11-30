@@ -32,7 +32,7 @@ static int levee_get(const puddle_call *c, puddle_jw *w)
     }
     /* what the Levee gave up on before we came back: from whom, and when it reached it (it never held the content in the clear) */
     puddle_levee_dropped *dl = (puddle_levee_dropped *)calloc(PUDDLE_LEVEE_DROPPED_MAX, sizeof *dl);
-    size_t dn = dl ? puddle_levee_dropped_list(c->ctx->config->data_dir, dl, PUDDLE_LEVEE_DROPPED_MAX) : 0;
+    size_t dn = dl ? puddle_levee_dropped_list(c->ctx->storage, dl, PUDDLE_LEVEE_DROPPED_MAX) : 0;
     puddle_jw_key(w, "dropped");
     puddle_jw_array(w);
     for (size_t i = 0; i < dn && w->len + 400 < w->cap; i++) {
@@ -87,14 +87,14 @@ static int levee_settings(const puddle_call *c, puddle_jw *w)
         return puddle_fail(w, 400, "bad_request");
     if (!puddle_levee_current(NULL))
         return puddle_fail(w, 409, "not_joined");
-    if (puddle_levee_set_pond_voice_direct(c->ctx->config->data_dir, yes) != 0)
+    if (puddle_levee_set_pond_voice_direct(c->ctx->storage, yes) != 0)
         return puddle_fail(w, 500, "internal");
     return levee_get(c, w);
 }
 
 static int levee_dropped_clear(const puddle_call *c, puddle_jw *w)
 {
-    if (puddle_levee_dropped_clear(c->ctx->config->data_dir) != 0)
+    if (puddle_levee_dropped_clear(c->ctx->storage) != 0)
         return puddle_fail(w, 500, "internal");
     return levee_get(c, w);
 }

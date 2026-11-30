@@ -93,9 +93,12 @@ void puddle_device_check(const unsigned char pub[32], char out[7])
 
 /* ---- the list ---- */
 
+#define FILE_NAME "devices.json" /* a single document in the "state" collection */
+
 struct puddle_devices {
     std::mutex mu;
-    char dir[1100], path[1200];
+    puddle_storage *storage;
+    puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
     puddle_device items[PUDDLE_DEVICES_MAX];
     size_t n;
     char secret[PUDDLE_PAIR_SECRET_LEN + 1]; /* "" when none */
@@ -133,7 +136,7 @@ static int save(puddle_devices *d, char *err, size_t errlen)
     puddle_jw_end_array(&w);
     puddle_jw_end_object(&w);
     size_t len = puddle_jw_finish(&w);
-    int rc = len && puddle_write_file_atomic(d->dir, d->path, buf, len) == 0 ? 0 : -1;
+    int rc = len && puddle_record_put(d->storage, "state", FILE_NAME, buf, len) == 0 ? 0 : -1;
     free(buf);
     if (rc != 0)
         seterr(err, errlen, "cannot save the device list: %s", strerror(errno));
@@ -142,17 +145,15 @@ static int save(puddle_devices *d, char *err, size_t errlen)
 
 static int load(puddle_devices *d, char *err, size_t errlen)
 {
-    FILE *f = fopen(d->path, "rb");
-    if (!f)
-        return errno == ENOENT ? 0 : (seterr(err, errlen, "cannot read %s: %s", d->path, strerror(errno)), -1);
-    char *text = (char *)malloc(64 * 1024);
-    size_t len = text ? fread(text, 1, 64 * 1024 - 1, f) : 0;
-    fclose(f);
-    if (!text) {
-        seterr(err, errlen, "out of memory");
+    char *text;
+    size_t len;
+    int got = puddle_record_get(d->storage, "state", FILE_NAME, &text, &len);
+    if (got == 1)
+        return 0;
+    if (got != 0) {
+        seterr(err, errlen, "cannot read state/" FILE_NAME ": %s", strerror(errno));
         return -1;
     }
-    text[len] = '\0';
     puddle_span arr, item, v;
     int rc = -1;
     size_t cur = 0;
@@ -183,25 +184,33 @@ static int load(puddle_devices *d, char *err, size_t errlen)
     rc = r < 0 ? -1 : 0;
 out:
     if (rc != 0)
-        seterr(err, errlen, "%s is damaged", d->path);
+        seterr(err, errlen, "state/" FILE_NAME " is damaged");
     free(text);
     return rc;
 }
 
 puddle_devices *puddle_devices_open(const char *data_dir, char *err, size_t errlen)
 {
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_devices *d = puddle_devices_open_with(st, err, errlen);
+    if (!d)
+        puddle_storage_close(st);
+    else
+        d->owned = st;
+    return d;
+}
+
+puddle_devices *puddle_devices_open_with(puddle_storage *st, char *err, size_t errlen)
+{
     puddle_devices *d = new (std::nothrow) puddle_devices();
     if (!d) {
         seterr(err, errlen, "out of memory");
         return NULL;
     }
-    snprintf(d->dir, sizeof d->dir, "%s/state", data_dir);
-    snprintf(d->path, sizeof d->path, "%s/devices.json", d->dir);
-    if (puddle_mkdir_p(d->dir) != 0) {
-        seterr(err, errlen, "cannot make %s: %s", d->dir, strerror(errno));
-        puddle_devices_close(d);
-        return NULL;
-    }
+    d->storage = st;
+    d->owned = NULL;
     if (load(d, err, errlen) != 0) {
         puddle_devices_close(d);
         return NULL;
@@ -214,6 +223,7 @@ void puddle_devices_close(puddle_devices *d)
     if (!d)
         return;
     OPENSSL_cleanse(d->secret, sizeof d->secret);
+    puddle_storage_close(d->owned);
     delete d;
 }
 
