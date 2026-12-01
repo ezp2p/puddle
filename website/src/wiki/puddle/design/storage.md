@@ -38,7 +38,9 @@ an encrypted driver replaces the files one without the rest of the Puddle changi
   blob is written in the format of [Protocol: Storage at rest](/wiki/protocol/storage/), but two that stay in the clear:
   `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public). Encryption sits above the drivers, so both
   drivers do it the same way. A blob is told apart by its header, so one kept in the clear before (an install from
-  before encryption) is still read as it is; appending to one encrypts it first.
+  before encryption) is still read as it is; appending to one encrypts it first. Such an install is converted at its
+  first start that can unlock, after a backup, and carries on if stopped part way
+  ([Existing installs](/wiki/encryption/at-rest/#existing-installs), `storage/migrate.h`).
   - **Replaced whole** (a record, a keys file): a header, then frames of 64 KiB.
   - **Appended to** (a chat's day file, call history, a Pond's cache): one frame per append. A last frame cut short by a
     crash is dropped, and cut off before the next append, as an unfinished last line was. A damaged frame in a log is
@@ -46,7 +48,7 @@ an encrypted driver replaces the files one without the rest of the Puddle changi
   - **Written in place** (a file arriving a chunk at a time, in any order): a chunk is 16 whole frames, so a download
     is laid out on disk as a file written whole, and a `Range` read decrypts only the frames it covers.
   - **Chats are filed under a tag**: `chats/<tag>/`, the tag of the chat's id, so the folder doesn't name it. A chat
-    kept before is still read from `chats/<chat id>/`, beside it.
+    kept before is still read from `chats/<chat id>/`, beside it, until the conversion moves it.
 - The `data_paths` test fails on code outside `storage/` that joins the data folder to a name.
 
 ## Layout
@@ -57,6 +59,7 @@ itself is in the data folder:
 
     <data_dir>/
       keyring.json                         the history key, wrapped for each way in (in the clear: protocol/storage)
+      migration.json                       that what an install kept before encryption has been converted, and where its backup is
       chats/<tag>/<YYYY-MM-DD>.jsonl       one file per chat per UTC day (= one federation chunk); <tag> stands for the
                                            chat id (chats/<chat-id>/ before encryption)
       identity/                            keys, contacts (see [identity.md](/wiki/puddle/design/identity/))

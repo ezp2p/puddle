@@ -5,9 +5,10 @@ nav_order: 30
 
 **Status: decided; on a Puddle, built.** Everything a Puddle writes to its data folder is encrypted, and unlocking it is
 built ([ezp2p/puddle#136](https://github.com/ezp2p/puddle/issues/136),
-[ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)). Not yet: converting what an install kept before
-([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)), the account log, and the **Nimbus** that keeps history
-without being able to read it. The decisions, with why and what else was considered, are on
+[ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)), and so is converting what an install kept before
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), [below](#existing-installs)). Not yet: the account log
+([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)) and the **Nimbus** that keeps history without being able
+to read it. The decisions, with why and what else was considered, are on
 [Puddle, Nimbus and Levee](/wiki/decisions/architecture/); the discussion is
 [ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42). This page explains what that means for what's on disk.
 
@@ -19,9 +20,8 @@ to someone who has the disk but not the running Puddle.
 
 Once a Puddle is unlocked, everything it writes to its data folder is encrypted under the history key (below), as well
 as protected by file permissions (`0600` where it matters) and whatever disk encryption the computer has
-([Storage](/wiki/puddle/design/storage/#layout)). An install from before keeps what it already had in the clear until
-it is converted ([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)); its keys and owner token are
-encrypted at the first start that can unlock.
+([Storage](/wiki/puddle/design/storage/#layout)). An install from before is converted at its first start that can unlock
+([Existing installs](#existing-installs)).
 
 | What | Where | Kept | If someone copied it in the clear |
 |---|---|---|---|
@@ -36,7 +36,36 @@ encrypted at the first start that can unlock.
 | TLS certificate | beside `puddle.yaml` | in the clear | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
 
 What still shows: the folder names under `files/` and `media/` (content hashes), how many chats there are and on which
-days each had messages, and every blob's size and when it changed.
+days each had messages, every blob's size and when it changed, and the names of the records under `state/`: among them
+`state/streams/<user id>.json` and `state/people/<user id>.json`, so **your friends' user ids** show until the account log
+replaces `state/` ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
+
+## Existing installs
+
+An install from before encryption is converted in place, once, at its first start that can unlock
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), `storage/migrate.h`):
+
+1. Its keys and owner token are encrypted first, before anything reads them.
+2. **A backup of everything**, sealed like any backup, beside the data folder:
+   `<data folder>-before-encryption.puddle` (on Linux `~/.local/share/puddle-before-encryption.puddle`). Only the
+   recovery phrase opens it. Keep it until you're happy, then delete it.
+3. Each chat moves from `chats/<chat id>/` to `chats/<tag>/`. A day already written in both (the Puddle ran unlocked
+   before this) is merged, each record once.
+4. Everything else that should be encrypted is, in its place: a log without an append that never finished, any other
+   file streamed, so a large video fits.
+5. `migration.json` (encrypted) says it is done, so later starts don't look again. A Puddle started without its key
+   writes in the clear, so it forgets that, and the next start with the key looks again.
+
+**Stopped part way** (quit, crash, power cut), it carries on at the next start. Every write is all or nothing, and what
+is encrypted or moved already is passed over, so nothing is lost or written twice, and no second backup is made. Until it
+has finished, what is still in the clear is read as it is, so the Puddle works meanwhile. The tests stop it after every
+step, and kill it at random moments, and check that the folder always ends up complete and correct.
+
+The desktop app shows how far it is ("Encrypting your Puddle"); `puddled` logs it. It is quick: in the tests, 300
+chats of a month each and 256 MiB of files take under a second, plus the backup, which reads everything once more.
+
+What it doesn't do: turn `state/` into the account log. That comes with the account log itself
+([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)), from `state/` as it is encrypted now.
 
 Already encrypted: **backups** (`puddled --backup`) are sealed to the Puddle's own encryption key, so only the
 recovery phrase opens them ([Backups](/wiki/puddle/design/backup/)). The **recovery phrase** is never stored. The
@@ -164,8 +193,8 @@ arrive while every device is off wait in its inbox, sealed as they came.
 
 ## Still open
 
-1. **Migration** of everything else in an existing data folder, crash-safe ([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)).
-   The identity's keys and the owner token are already encrypted at the first start that can unlock.
+1. **Record names** under `state/` show friends' user ids; the account log ends that
+   ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
 2. **Pond and Levee key files** ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53),
    [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)).
 3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
