@@ -322,6 +322,12 @@ bool read_header(std::ifstream &in, puddle_backup_info *info, unsigned char enc_
 extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me, const char *path, puddle_backup_replace_fn extra,
                                    void *user, char *err, size_t errlen)
 {
+    return puddle_backup_write_with(cfg, nullptr, me, path, extra, user, err, errlen);
+}
+
+extern "C" int puddle_backup_write_with(const puddle_config *cfg, puddle_storage *given, puddle_identity *me, const char *path,
+                                        puddle_backup_replace_fn extra, void *user, char *err, size_t errlen)
+{
     char id[PUDDLE_USER_ID_LEN + 1];
     unsigned char enc_pub[32], enc[32];
     uint64_t seq = 0;
@@ -366,7 +372,7 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
     /* the data folder, read through its storage, but not a new computer's to make: its owner token, and (where the settings
      * are kept inside it) the TLS files and the settings already taken */
     if (ok) {
-        puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
+        puddle_storage *st = given ? given : puddle_storage_open_files(cfg->data_dir, err, errlen);
         ok = st != nullptr;
         std::vector<std::string> skip_files, skip_folders;
         for (const char *f : { "cert.pem", "key.pem", "puddle.yaml", "theme.yaml" }) {
@@ -387,7 +393,7 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
             const std::string &rel = blobs[i];
             /* keyring.json goes: it holds the history key sealed to the identity, which the phrase opens, so what is restored is
              * kept under the same key (and its chats under the same tags). The other ways in are the old computer's. */
-            bool skip = rel == "state/owner-token" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
+            bool skip = rel == "state/owner-token" || rel == "lock" || rel == "migration.json" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
                         (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0) ||
                         std::find(skip_files.begin(), skip_files.end(), rel) != skip_files.end();
             for (const auto &f : skip_folders)
@@ -395,7 +401,8 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
             if (!skip)
                 ok = add_blob(w, "data/" + rel, st, rel, extra, user, err, errlen);
         }
-        puddle_storage_close(st);
+        if (!given)
+            puddle_storage_close(st);
     }
     if (ok) {
         const unsigned char e = 'E';

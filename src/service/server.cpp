@@ -17,6 +17,8 @@
 #include "http/serve.h"
 #include "storage/store.h"
 #include "storage/files.h"
+#include "storage/migrate.h"
+#include "core/backup.h"
 #include "core/transfers.h"
 #include "federation/files.h"
 #include "federation/groupflow.h"
@@ -71,6 +73,7 @@ struct puddle_server {
     puddle_store *store;
     puddle_auth *auth;
     puddle_identity *identity;
+    char migration_backup[1024]; /* puddle_server_migration_backup */
     puddle_profiles *profiles;
     puddle_assignments *assignments;
     puddle_streams *streams;
@@ -194,6 +197,48 @@ static int open_listener(puddle_server *s, char *err, size_t errlen)
     return puddle_sock_listen(s->cfg.address, s->cfg.port, &s->listener, err, errlen);
 }
 
+static puddle_server_progress_fn g_progress;
+static void *g_progress_user;
+
+void puddle_server_on_progress(puddle_server_progress_fn fn, void *user)
+{
+    g_progress = fn;
+    g_progress_user = user;
+}
+
+const char *puddle_server_migration_backup(puddle_server *s)
+{
+    return s->migration_backup;
+}
+
+/* What an install kept before it was encrypted, encrypted (storage/migrate.h), after a backup of it beside the data folder:
+ * "<data folder>-before-encryption.puddle". Anything that stops it is carried on from at the next start; meanwhile what is
+ * still in the clear is read as it is, so the Puddle starts either way. */
+static void migrate(puddle_server *s)
+{
+    puddle_migrate_hooks h = {};
+    h.user = s;
+    h.backup = [](void *user, char *path, size_t pathlen, char *err, size_t errlen) {
+        puddle_server *srv = (puddle_server *)user;
+        std::string dir = srv->cfg.data_dir;
+        while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\'))
+            dir.pop_back();
+        snprintf(path, pathlen, "%s-before-encryption.puddle", dir.c_str());
+        puddle_log(PUDDLE_LOG_INFO, "backing everything up first, to %s", path);
+        return puddle_backup_write_with(&srv->cfg, srv->storage, srv->identity, path, NULL, NULL, err, errlen);
+    };
+    h.progress = [](void *, const char *stage, uint64_t done, uint64_t total) {
+        if (g_progress)
+            g_progress(g_progress_user, stage, done, total);
+        return 0;
+    };
+    char err[512] = "";
+    int rc = puddle_migrate(s->storage, s->store, &h, s->migration_backup, sizeof s->migration_backup, err, sizeof err);
+    if (rc != 0)
+        puddle_log(PUDDLE_LOG_WARN, "could not encrypt everything this Puddle kept before (%s): trying again next start; until then "
+                   "it is read as it is", err);
+}
+
 puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t errlen)
 {
     return puddle_server_create_unlocked(cfg, NULL, err, errlen);
@@ -239,6 +284,10 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
         puddle_identity_id(s->identity, uid);
         puddle_log(PUDDLE_LOG_INFO, "identity %s", uid);
     }
+    if (hk)
+        migrate(s);
+    else
+        puddle_migrate_unkeyed(s->storage);
     char old_default[PUDDLE_PROFILE_ID_MAX + 1];
     s->profiles = puddle_profiles_open_with(cfg, s->storage, old_default, err, errlen);
     if (!s->profiles)

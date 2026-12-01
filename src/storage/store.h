@@ -89,6 +89,14 @@ int puddle_store_chunks(puddle_store *s, const char *chat_id, puddle_chunk_list 
 /* How many chats are currently held in memory (for tests and diagnostics). */
 size_t puddle_store_loaded_chats(puddle_store *s);
 
+/* Chats kept before the history key was given, in folders named by their ids ("chats/<id>"): how many there are (0 without the
+ * key). Moving them puts each in its tag's folder (storage/migrate.h): a whole folder in one step, or, when the tag's folder
+ * has some of it already, a file at a time, a day in both merged with each record once. A step a crash cuts off is taken again
+ * on the next run, without losing or doubling a record. `step(user)` (may be NULL) is called after each step; nonzero stops.
+ * 0 all moved, 1 stopped, -1 error. (What is loaded stays right: the records are the same, wherever they are kept.) */
+size_t puddle_store_legacy_chats(puddle_store *s);
+int puddle_store_move_legacy_chats(puddle_store *s, int (*step)(void *user), void *user);
+
 #ifdef __cplusplus
 }
 #endif

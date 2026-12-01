@@ -22,6 +22,7 @@
 
 #include "core/config.h"
 #include "core/identity.h"
+#include "storage/storage.h"
 
 #include <stdint.h>
 
@@ -42,6 +43,10 @@ typedef struct {
 typedef int (*puddle_backup_replace_fn)(const char *path, char **bytes, size_t *len, void *user);
 int puddle_backup_write(const puddle_config *cfg, puddle_identity *me, const char *path, puddle_backup_replace_fn extra, void *user,
                         char *err, size_t errlen);
+
+/* The same, reading the data folder through `data` (open on it, and unlocked), for a Puddle that has it open already. */
+int puddle_backup_write_with(const puddle_config *cfg, puddle_storage *data, puddle_identity *me, const char *path,
+                             puddle_backup_replace_fn extra, void *user, char *err, size_t errlen);
 
 /* What a backup says about itself, without opening it. 0, or -1 with `err` (not a backup). */
 int puddle_backup_info_read(const char *path, puddle_backup_info *out, char *err, size_t errlen);

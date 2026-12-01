@@ -504,6 +504,12 @@ Backend::~Backend()
 
 void Backend::stopServer()
 {
+    if (launcher_.joinable()) { // still being made: it is finished first (what it was doing carries on next start anyway)
+        launcher_.join();      // launched() then finds nothing to wait for, and puts the Puddle away
+        puddle_server_on_progress(nullptr, nullptr);
+        emit startingChanged();
+        QCoreApplication::sendPostedEvents(this); // runs launched(), which destroys what was made
+    }
     if (!srv_)
         return;
     puddle_calls_on_audio(puddle_server_calls(srv_), nullptr, nullptr); // no more frames for a speaker that is going
@@ -768,15 +774,57 @@ QString Backend::choosePassphrase(const QString &passphrase, const QString &agai
     return running() ? QString() : error_;
 }
 
+// Making the Puddle can take a while the first time after encryption came in, when it encrypts what it kept before
+// (storage/migrate.h): so it is made off the window's thread, which shows how far it is.
 void Backend::launchServer(const unsigned char *hk)
 {
-    char err[512];
+    if (launcher_.joinable())
+        return;
     g_self = this;
     puddle_log_set_sink(logSink, nullptr);
+    puddle_server_on_progress(
+        [](void *user, const char *stage, uint64_t done, uint64_t total) {
+            Backend *self = static_cast<Backend *>(user);
+            const QString st = QString::fromLatin1(stage);
+            const double p = total ? double(done) / double(total) : -1;
+            QMetaObject::invokeMethod(self, [self, st, p] {
+                self->startStage_ = st;
+                self->startProgress_ = p;
+                emit self->startingChanged();
+            }, Qt::QueuedConnection);
+        },
+        this);
+    std::array<unsigned char, 32> key{};
+    const bool keyed = hk != nullptr;
+    if (keyed)
+        memcpy(key.data(), hk, key.size());
+    startStage_.clear();
+    startProgress_ = -1;
+    launcher_ = std::thread([this, key, keyed]() mutable {
+        char err[512] = "";
+        puddle_server *srv = puddle_server_create_unlocked(&cfg_, keyed ? key.data() : nullptr, err, sizeof err);
+        OPENSSL_cleanse(key.data(), key.size());
+        const QString e = QString::fromUtf8(err);
+        QMetaObject::invokeMethod(this, [this, srv, e] { launched(srv, e); }, Qt::QueuedConnection);
+    });
+    emit startingChanged();
+}
 
-    srv_ = puddle_server_create_unlocked(&cfg_, hk, err, sizeof err);
+void Backend::launched(puddle_server *srv, const QString &err)
+{
+    if (!launcher_.joinable()) { // stopped while it was being made (stopServer has it)
+        if (srv)
+            puddle_server_destroy(srv);
+        return;
+    }
+    launcher_.join();
+    puddle_server_on_progress(nullptr, nullptr);
+    srv_ = srv;
+    migrationBackup_ = srv ? QString::fromUtf8(puddle_server_migration_backup(srv)) : QString();
+    startStage_.clear();
+    emit startingChanged();
     if (!srv_) {
-        setError(QString::fromUtf8(err));
+        setError(err);
         puddle_log_set_sink(nullptr, nullptr);
         g_self = nullptr;
         return;
@@ -844,7 +892,7 @@ bool Backend::finishSetup()
     setupRedo_ = false;
     emit needsSetupChanged();
     startServer();
-    return running();
+    return running() || starting();
 }
 
 void Backend::copyText(const QString &text)

@@ -144,6 +144,9 @@ int puddle_storage_keyed(const puddle_storage *s); /* 1 or 0 */
 int puddle_storage_history_key(const puddle_storage *s, unsigned char out[32]);
 /* Encrypt the blobs that should be and aren't yet (an install from before). How many, or -1 (also without the key). */
 int puddle_storage_seal_pending(puddle_storage *s);
+/* Is the blob at `path` one that should be encrypted, still kept in the clear (an install from before, storage/migrate.h)? An
+ * empty one isn't: it holds nothing to hide (the store's lock). 1, 0 (also if there is none), -1. */
+int puddle_blob_in_clear(puddle_storage *s, const char *path);
 /* The history key of the data folder `data_dir`, once it is unlocked: every files driver opened on that folder from now on, in
  * this process, is given it, so what opens the data folder by its path (puddled's commands, the app) reads it unlocked. One
  * folder at a time; NULL `hk` forgets it. */

@@ -1498,6 +1498,18 @@ int puddle_storage_seal_pending(puddle_storage *s)
     return sealed;
 }
 
+int puddle_blob_in_clear(puddle_storage *s, const char *path)
+{
+    if (!path_ok(path) || !encrypted_path(path))
+        return 0;
+    unsigned char head[PUDDLE_BLOB_HEADER_LEN];
+    int64_t raw_size;
+    int64_t got = read_head(s, path, head, &raw_size);
+    if (got < 0)
+        return -1;
+    return raw_size > 0 && !is_sealed((const char *)head, (size_t)got) ? 1 : 0;
+}
+
 int puddle_blob_write(puddle_blob_writer *w, const void *data, size_t len)
 {
     return w->write(data, len);

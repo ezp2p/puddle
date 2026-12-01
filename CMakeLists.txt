@@ -97,6 +97,7 @@ target_link_libraries(puddle_base PUBLIC puddle_platform puddle_proto OpenSSL::C
 add_library(puddle_storage STATIC
   src/storage/storage.cpp
   src/storage/files.cpp
+  src/storage/migrate.cpp
   src/storage/media.cpp
   src/storage/store.cpp)
 target_link_libraries(puddle_storage PUBLIC puddle_base)
@@ -342,6 +343,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/setup/Setup.qml
         src/gui/qml/setup/Pair.qml
         src/gui/qml/setup/Unlock.qml
+        src/gui/qml/setup/Starting.qml
         src/gui/qml/setup/Welcome.qml
         src/gui/qml/shell/CallBar.qml
         src/gui/qml/shell/VoicePanel.qml
@@ -522,7 +524,7 @@ add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/
 # Nothing outside storage/ builds a path into the data folder (tests/data_paths.cmake).
 add_test(NAME data_paths COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/data_paths.cmake)
 
-foreach(t http json seal backup levee store storage keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
+foreach(t http json seal backup levee store storage migrate keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
   add_executable(${t}_test tests/${t}_test.c)
   target_link_libraries(${t}_test PRIVATE puddle_service)
   add_test(NAME ${t} COMMAND ${t}_test)
