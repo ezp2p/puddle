@@ -36,7 +36,7 @@ an encrypted driver replaces the files one without the rest of the Puddle changi
 - The chat logs (`store.cpp`), chat files (`files.cpp`) and media are kept as blobs too, through the same storage.
 - **Encrypted** ([ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)): once the history key is given, every
   blob is written in the format of [Protocol: Storage at rest](/wiki/protocol/storage/), but two that stay in the clear:
-  `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public). Encryption sits above the drivers, so both
+  `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public), and `schema.json`, below. Encryption sits above the drivers, so both
   drivers do it the same way. A blob is told apart by its header, so one kept in the clear before (an install from
   before encryption) is still read as it is; appending to one encrypts it first. Such an install is converted at its
   first start that can unlock, after a backup, and carries on if stopped part way
@@ -51,6 +51,34 @@ an encrypted driver replaces the files one without the rest of the Puddle changi
     kept before is still read from `chats/<chat id>/`, beside it, until the conversion moves it.
 - The `data_paths` test fails on code outside `storage/` that joins the data folder to a name.
 
+## Format versions
+
+The data folder's layout and format has a version, in `schema.json` at its top (`storage/migrate.h`), kept in the clear
+so a Puddle that can't unlock the folder can still read it:
+
+    {"version":1, "detected":0, "backup":"…", "to":2, "step":"encrypt", "clear":true}
+
+- `version`: the format the whole folder is in. `detected`: the one it was found in when the file was first written,
+  kept for good. `backup`: the backup made before the last upgrade.
+- `to` and `step`, only while upgrading: the version it is going to, and the step it has got to.
+- `clear`: a Puddle was started without its key since, and wrote in the clear.
+
+A folder from before `schema.json` has its version **detected** from what is in it, and written down. A Puddle, at its first
+start with the key, brings an older folder up to its own version, one version at a time: a **backup** of everything first,
+beside the data folder; then each **step**, written down in `schema.json` as it is begun. A step makes a **list** of what it
+has to do when it begins, kept encrypted in `upgrade.todo`, and works through it, looking at each item again before doing it,
+each all or nothing. So an upgrade stopped anywhere (killed, a flat battery) carries on at the next start from the step and
+the item it had got to, with no second backup. A Puddle **won't start** on a folder in a newer version than it knows: it
+would spoil it.
+
+| Version | What | Upgrade from the one before |
+|---|---|---|
+| 0 | Before encryption at rest: everything in the clear, chats in `chats/<chat id>/` | |
+| 1 | Encrypted at rest; chats in `chats/<tag>/` | backup `<data folder>-before-encryption.puddle`; `chats` (each to its tag's folder), `encrypt` (each blob in the clear) ([Existing installs](/wiki/encryption/at-rest/#existing-installs)) |
+
+A change to the layout adds a version: its steps in `storage/migrate.cpp`, what tells it apart to the detection, and a row
+here. Its backup is `<data folder>-before-version-<n>.puddle`.
+
 ## Layout
 
 What the owner configures is kept beside `puddle.yaml` (`~/.config/puddle/` by default): the settings, the TLS
@@ -59,7 +87,8 @@ itself is in the data folder:
 
     <data_dir>/
       keyring.json                         the history key, wrapped for each way in (in the clear: protocol/storage)
-      migration.json                       that what an install kept before encryption has been converted, and where its backup is
+      schema.json                          the folder's format version, and an upgrade under way (in the clear: Format versions, below)
+      upgrade.todo                         while an upgrade step runs: what it has left to do
       chats/<tag>/<YYYY-MM-DD>.jsonl       one file per chat per UTC day (= one federation chunk); <tag> stands for the
                                            chat id (chats/<chat-id>/ before encryption)
       identity/                            keys, contacts (see [identity.md](/wiki/puddle/design/identity/))

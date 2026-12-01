@@ -36,14 +36,15 @@ as protected by file permissions (`0600` where it matters) and whatever disk enc
 | TLS certificate | beside `puddle.yaml` | in the clear | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
 
 What still shows: the folder names under `files/` and `media/` (content hashes), how many chats there are and on which
-days each had messages, every blob's size and when it changed, and the names of the records under `state/`: among them
+days each had messages, every blob's size and when it changed, and the data folder's format version (`schema.json`), the names of the records under `state/`: among them
 `state/streams/<user id>.json` and `state/people/<user id>.json`, so **your friends' user ids** show until the account log
 replaces `state/` ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
 
 ## Existing installs
 
 An install from before encryption is converted in place, once, at its first start that can unlock
-([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), `storage/migrate.h`):
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), `storage/migrate.h`). It is the upgrade from format
+version 0 to 1 of the data folder ([Format versions](/wiki/puddle/design/storage/#format-versions)):
 
 1. Its keys and owner token are encrypted first, before anything reads them.
 2. **A backup of everything**, sealed like any backup, beside the data folder:
@@ -53,11 +54,14 @@ An install from before encryption is converted in place, once, at its first star
    before this) is merged, each record once.
 4. Everything else that should be encrypted is, in its place: a log without an append that never finished, any other
    file streamed, so a large video fits.
-5. `migration.json` (encrypted) says it is done, so later starts don't look again. A Puddle started without its key
-   writes in the clear, so it forgets that, and the next start with the key looks again.
+5. `schema.json` says the folder is in version 1 now, so later starts don't look again. A Puddle started without its
+   key writes in the clear, so it marks `schema.json`, and the next start with the key encrypts what it wrote (with no
+   new backup).
 
-**Stopped part way** (quit, crash, power cut), it carries on at the next start. Every write is all or nothing, and what
-is encrypted or moved already is passed over, so nothing is lost or written twice, and no second backup is made. Until it
+**Stopped part way** (quit, crash, a flat battery), it carries on at the next start. `schema.json` says which step it
+had got to; the encrypt step works from the list of files it made when it began (`upgrade.todo`, encrypted), looking at
+each again before doing it. Every write is all or nothing, and what is encrypted or moved already is passed over, so
+nothing is lost or written twice, and no second backup is made. Until it
 has finished, what is still in the clear is read as it is, so the Puddle works meanwhile. The tests stop it after every
 step, and kill it at random moments, and check that the folder always ends up complete and correct.
 
