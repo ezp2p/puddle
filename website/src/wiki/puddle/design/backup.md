@@ -18,6 +18,12 @@ It is **sealed to the Puddle's own encryption key**, which the recovery phrase m
 it, and the file can be kept anywhere: a USB stick, cloud storage, an email to yourself. After a key change, a backup made before
 it still opens, with the phrase from before; the file says which key generation sealed it.
 
+It carries the data folder's **keyring** too, for the history key sealed to the identity
+([Encryption at rest](/wiki/encryption/at-rest/)). The phrase that opens the backup opens that, so everything is restored
+encrypted under the same history key, with chats under the same tags; a backup from before encryption gets a new one.
+Only the recovery phrase's way in comes back: the keychain, passphrase or container secret of the old computer stay
+behind, and the new one sets up its own as it would on a first start.
+
 The format is in `src/core/backup.h`: HPKE (the protocol's suite) to the encryption key, then the files in 64 KiB records under a
 key exported from it, the last record marked so a file cut short is refused, as is one with any byte changed. Restoring puts
 nothing in place until the whole file has opened, and never over an identity that is already there.

@@ -3,8 +3,11 @@ title: Encryption at rest
 nav_order: 30
 ---
 
-**Status: decided, not built yet.** Everything is encrypted at rest, and history is kept on a **Nimbus** that can't
-read it. The decisions, with why and what else was considered, are on
+**Status: decided; on a Puddle, built.** Everything a Puddle writes to its data folder is encrypted, and unlocking it is
+built ([ezp2p/puddle#136](https://github.com/ezp2p/puddle/issues/136),
+[ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)). Not yet: converting what an install kept before
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)), the account log, and the **Nimbus** that keeps history
+without being able to read it. The decisions, with why and what else was considered, are on
 [Puddle, Nimbus and Levee](/wiki/decisions/architecture/); the discussion is
 [ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42). This page explains what that means for what's on disk.
 
@@ -12,21 +15,28 @@ read it. The decisions, with why and what else was considered, are on
 and keeps it as plain text in its data folder. Encryption at rest is about that folder: making what's on disk useless
 to someone who has the disk but not the running Puddle.
 
-## What's on disk today
+## What's on disk
 
-All of it unencrypted, protected by file permissions (`0600` where it matters) and whatever disk encryption the
-computer has ([Storage](/wiki/puddle/design/storage/#layout)).
+Once a Puddle is unlocked, everything it writes to its data folder is encrypted under the history key (below), as well
+as protected by file permissions (`0600` where it matters) and whatever disk encryption the computer has
+([Storage](/wiki/puddle/design/storage/#layout)). An install from before keeps what it already had in the clear until
+it is converted ([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)); its keys and owner token are
+encrypted at the first start that can unlock.
 
-| What | Where | If someone copies it |
-|---|---|---|
-| **Daily keys** (signing, encryption) | `identity/keys` | They **are** you: they can sign as you, open what friends seal to you, and read every letter, until you roll your keys. The worst thing to lose. |
-| Chats | `chats/<chat>/<day>.jsonl` | Every message, edit and group event, with who and when |
-| Files | `files/`, `media/` | Every photo, video and file sent or received; profile pictures |
-| Friends | `state/streams/`, `state/people/` | Who your friends are, their addresses, notes, profiles |
-| Conversations, blocks, invites | `state/` | Summaries, read markers, who you blocked, live invite tokens |
-| Owner token | `state/owner-token` | Full control of the Puddle **while it runs**, from that machine |
-| TLS certificate | beside `puddle.yaml` | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
-| Key chain | `identity/chain.jsonl` | Nothing: it's public |
+| What | Where | Kept | If someone copied it in the clear |
+|---|---|---|---|
+| **Daily keys** (signing, encryption) | `identity/keys` | encrypted | They **are** you: they can sign as you, open what friends seal to you, and read every letter, until you roll your keys. The worst thing to lose. |
+| Chats | `chats/<tag>/<day>.jsonl` | encrypted; the folder is the chat id's tag | Every message, edit and group event, with who and when |
+| Files | `files/`, `media/` | encrypted; still named by their content hash | Every photo, video and file sent or received; profile pictures |
+| Friends | `state/streams/`, `state/people/` | encrypted | Who your friends are, their addresses, notes, profiles |
+| Conversations, blocks, invites | `state/` | encrypted | Summaries, read markers, who you blocked, live invite tokens |
+| Owner token | `state/owner-token` | encrypted | Full control of the Puddle **while it runs**, from that machine |
+| The keyring | `keyring.json` | in the clear: everything in it is wrapped | Nothing without a way in |
+| Key chain | `identity/chain.jsonl` | in the clear | Nothing: it's public |
+| TLS certificate | beside `puddle.yaml` | in the clear | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
+
+What still shows: the folder names under `files/` and `media/` (content hashes), how many chats there are and on which
+days each had messages, and every blob's size and when it changed.
 
 Already encrypted: **backups** (`puddled --backup`) are sealed to the Puddle's own encryption key, so only the
 recovery phrase opens them ([Backups](/wiki/puddle/design/backup/)). The **recovery phrase** is never stored. The
@@ -66,7 +76,7 @@ This is the hard part. Whatever the scheme, something must unlock the data each 
 
 These aren't exclusive. The usual answer is to allow several (below).
 
-## How it will work
+## How it works
 
 The exact bytes are in [Protocol: Storage at rest](/wiki/protocol/storage/).
 
@@ -159,6 +169,12 @@ arrive while every device is off wait in its inbox, sealed as they came.
 2. **Pond and Levee key files** ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53),
    [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)).
 3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
+4. **What stays in the clear**, as built with [ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137), to
+   confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is public, and a copy of it is
+   how an identity is rebuilt from the recovery phrase without a backup). Encrypting the chain would hide whose disk it
+   is, and end recovery from a copy of the chain alone.
+5. **File names.** Files and media are named by their content hash, so someone holding a known file can tell it is
+   there. Naming them by tags too would need a tag kind `file` in the protocol, and the Nimbus format to match.
 
 ## Related
 

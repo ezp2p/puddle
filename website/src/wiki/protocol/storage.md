@@ -4,8 +4,9 @@ nav_order: 12
 ---
 
 **Status:** specified, with test vectors and the shared library's functions ([ezp2p/protocol#13](https://github.com/ezp2p/protocol/issues/13)).
-Not built into Puddle yet: that is [ezp2p/puddle#136](https://github.com/ezp2p/puddle/issues/136) (unlocking) and
-[ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137) (the encrypted storage driver). Why, and what was decided, is
+Built into Puddle: unlocking ([ezp2p/puddle#136](https://github.com/ezp2p/puddle/issues/136)) and everything it keeps
+written as blobs and tags below ([ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)). Batches are not, until
+there is a Nimbus. Why, and what was decided, is
 in [Encryption at rest](/wiki/encryption/at-rest/) and [Decisions: Puddle, Nimbus and Levee](/wiki/decisions/architecture/).
 
 ## Why this is in the protocol
