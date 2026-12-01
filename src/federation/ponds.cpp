@@ -290,7 +290,7 @@ static std::set<std::string> send_pictures(puddle_ctx *ctx, Follower *f, const c
         unsigned char *bytes = NULL;
         size_t len = 0;
         char mime[40];
-        if (m->size > PUDDLE_POND_PICTURE_MAX || puddle_media_read(ctx->config->data_dir, m->hash, PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime) != 0) {
+        if (m->size > PUDDLE_POND_PICTURE_MAX || !ctx->storage || puddle_media_read(ctx->storage, m->hash, PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime) != 0) {
             puddle_log(PUDDLE_LOG_INFO, "pond %.12s…: picture %.12s… is over the %d KiB a Pond keeps (or not here); left out", f->id.c_str(),
                        m->hash, PUDDLE_POND_PICTURE_MAX >> 10);
             continue;
@@ -377,7 +377,7 @@ static void say_what_waits(puddle_ctx *ctx, Follower *f)
 /* ---------------------------------------------------------------- the fetcher: files of the kept messages (docs/ponds.md, "Files") */
 
 /* Each file this Pond's messages hold in the file store: which message (so the store keeps it while that message is kept), and
- * until when if the owner asked for it (0: while the message is kept). In <data_dir>/ponds/<pond>/files.txt, a line each:
+ * until when if the owner asked for it (0: while the message is kept). In ponds/<pond>/files.txt in the data folder, a line each:
  * "<file> <channel> <message> <until>". */
 struct Held {
     std::string file;
@@ -385,9 +385,9 @@ struct Held {
     std::string key() const { return file + " " + std::to_string(channel) + " " + std::to_string(message); }
 };
 
-static std::string held_path(puddle_ctx *ctx, const std::string &pond)
+static std::string held_path(const std::string &pond)
 {
-    return std::string(ctx->config->data_dir) + "/ponds/" + pond + "/files.txt";
+    return "ponds/" + pond + "/files.txt";
 }
 
 static std::string chat_of(const std::string &pond, int64_t channel)
@@ -398,7 +398,12 @@ static std::string chat_of(const std::string &pond, int64_t channel)
 static std::map<std::string, Held> read_held(puddle_ctx *ctx, const std::string &pond)
 {
     std::map<std::string, Held> out;
-    std::ifstream in(held_path(ctx, pond));
+    char *data = NULL;
+    size_t len = 0;
+    if (!ctx->storage || puddle_blob_get(ctx->storage, held_path(pond).c_str(), 0, &data, &len) != 0)
+        return out;
+    std::istringstream in(std::string(data, len));
+    free(data);
     std::string line;
     while (std::getline(in, line)) {
         std::istringstream ls(line);
@@ -414,9 +419,8 @@ static void write_held(puddle_ctx *ctx, const std::string &pond, const std::map<
     std::string data;
     for (auto &[k, h] : held)
         data += k + " " + std::to_string(h.until) + "\n";
-    std::string dir = std::string(ctx->config->data_dir) + "/ponds/" + pond;
-    if (puddle_path_is_dir(dir.c_str())) /* not after leaving */
-        puddle_write_file_atomic(dir.c_str(), held_path(ctx, pond).c_str(), data.data(), data.size());
+    if (ctx->storage && puddle_blob_exists(ctx->storage, ("ponds/" + pond).c_str()) == 2) /* not after leaving */
+        puddle_blob_put(ctx->storage, held_path(pond).c_str(), data.data(), data.size());
 }
 
 /* The store no longer needs to keep `h`'s file for this Pond: let it go if nothing else carries it. */
@@ -609,7 +613,7 @@ static void fetch_pictures(puddle_ctx *ctx, Follower *f)
         &want);
     bool got = false;
     for (auto &p : want) {
-        if (puddle_media_have(ctx->config->data_dir, p.hash.c_str()))
+        if (!ctx->storage || puddle_media_have(ctx->storage, p.hash.c_str()))
             continue;
         {
             std::lock_guard<std::mutex> g(f->mu);
@@ -620,7 +624,7 @@ static void fetch_pictures(puddle_ctx *ctx, Follower *f)
         Outcome o = follow_call(ctx, f, "GET", "/pond/v1/pictures/" + p.hash, "", (size_t)p.size + 4096, 30, &r, true);
         char err[200];
         if (o == GOT && r.status == 200) {
-            if (puddle_media_store(ctx->config->data_dir, p.hash.c_str(), (const unsigned char *)r.body, r.body_len, (uint64_t)p.size,
+            if (puddle_media_store(ctx->storage, p.hash.c_str(), (const unsigned char *)r.body, r.body_len, (uint64_t)p.size,
                                    p.mime.c_str(), err, sizeof err) == 0)
                 got = true;
             else

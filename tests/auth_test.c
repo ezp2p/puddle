@@ -27,7 +27,8 @@ int main(void)
     for (int i = 0; i < 64; i++) CHECK((tok[i] >= '0' && tok[i] <= '9') || (tok[i] >= 'a' && tok[i] <= 'f'));
 
     snprintf(path, sizeof path, "%s/state/owner-token", root);
-    CHECK(strcmp(puddle_auth_token_path(a), path) == 0);
+    char read_back[65];
+    CHECK(puddle_auth_read_token(root, read_back) == 0 && !strcmp(read_back, tok)); /* what the app and the terminal read */
     struct stat st;
     CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
 

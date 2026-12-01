@@ -2,32 +2,40 @@
 #define PUDDLE_STORAGE_H
 
 /* Where the Puddle keeps what it keeps, without saying how: one interface with a driver behind it. core/ decides what
- * its data means and turns it into bytes; storage only keeps the bytes, by name.
+ * its data means and turns it into bytes; storage only keeps the bytes, by name. Nothing outside storage/ builds a path
+ * into the data folder (the `data_paths` test checks), so what is kept, and how (encrypted, docs/storage.md), is decided
+ * here alone.
  *
+ *   blobs    named files of any size, by a path inside the data folder ("identity/keys", "ponds/<id>/1.jsonl"):
+ *            replaced whole, appended to, listed, moved, and read from any offset
  *   records  one document per key, in named collections: stream records, groups, the outbox, people, conversations,
- *            and single documents such as the block list (collection "state")
+ *            and single documents such as the block list (collection "state"). Blobs underneath.
  *   secrets  small values only this Puddle may read: the owner token
  *
  * Two drivers:
  *   files    the default: plain files under the data directory, the layout docs/storage.md describes
  *   memory   everything in memory, gone when closed: for tests, which then need no folder
  *
- * The chat logs (storage/store.h) and media (storage/media.h) are storage too, with their own interfaces; they have
- * only the files driver so far. A driver is safe to use from several threads at once. */
+ * The chat logs (storage/store.h) and chat files (storage/files.h) are storage too, with their own interfaces; they have
+ * only the files driver so far. Media (storage/media.h) is kept as blobs. A driver is safe to use from several threads
+ * at once. */
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct puddle_storage puddle_storage;
+typedef struct puddle_reader puddle_reader;
 
 /* Records and secrets as files under `data_dir`:
  *   collection "state"   <data_dir>/state/<key>                 (key is the file name: "blocks.tsv")
  *   any other one        <data_dir>/state/<collection>/<key>.json
  *   secrets              <data_dir>/state/<name>, readable by the owner only
- * NULL with a message in `err` if the folder cannot be made. */
+ * Folders are made as something is kept in them: opening makes nothing. NULL with a message in `err` if `data_dir` is
+ * something other than a folder. */
 puddle_storage *puddle_storage_open_files(const char *data_dir, char *err, size_t errlen);
 
 /* Everything in memory, gone when closed. */
@@ -56,6 +64,78 @@ int puddle_record_each(puddle_storage *s, const char *collection, puddle_record_
 /* Secrets: as records, kept where only the owner can read them. */
 int puddle_secret_put(puddle_storage *s, const char *name, const void *data, size_t len);
 int puddle_secret_get(puddle_storage *s, const char *name, char **data, size_t *len); /* 0, 1 none, -1 */
+
+/* ---- blobs ----
+ * A path is names (as above) joined by '/', at most 512 characters: never absolute, never "..", so it can't leave the
+ * data folder. A folder is made when something is put in it. Anything else is refused (-1, errno EINVAL). */
+
+/* Keep `data` at `path`, replacing what was there, all or nothing. 0 or -1. */
+int puddle_blob_put(puddle_storage *s, const char *path, const void *data, size_t len);
+
+/* 0 and the whole blob (malloc'd, NUL-terminated past `len`), 1 if there is none, -1 on error, also (errno EFBIG) if it is
+ * longer than `max` bytes; `max` 0 means 64 MiB. */
+int puddle_blob_get(puddle_storage *s, const char *path, size_t max, char **data, size_t *len);
+
+/* Add `data` to the end of `path` (made if missing) and flush it to disk before returning. A failed append leaves the blob
+ * as it was. 0 or -1. */
+int puddle_blob_append(puddle_storage *s, const char *path, const void *data, size_t len);
+
+/* 1 a blob, 2 a folder, 0 neither (or a path that isn't one). */
+int puddle_blob_exists(puddle_storage *s, const char *path);
+
+/* Remove a blob: 0, also if there was none. */
+int puddle_blob_remove(puddle_storage *s, const char *path);
+
+/* Remove a folder and everything in it: 0, also if there was none. */
+int puddle_blob_remove_all(puddle_storage *s, const char *path);
+
+/* Move a blob or a folder to `to`, which must not exist, in one step (a crash leaves it at one or the other). 0 or -1. */
+int puddle_blob_move(puddle_storage *s, const char *from, const char *to);
+
+/* The names in folder `path` ("" for the top of the data folder), each once, in no particular order, with whether it is
+ * a folder. `fn` returns nonzero to stop early. 0 (also for a folder that isn't there) or -1. */
+typedef int (*puddle_blob_fn)(void *user, const char *name, int is_folder);
+int puddle_blob_list(puddle_storage *s, const char *path, puddle_blob_fn fn, void *user);
+
+/* Read a blob from any offset, without loading it whole: for files served in part (`Range`). NULL with errno ENOENT if
+ * there is none. What is read is the blob as it was when opened. */
+puddle_reader *puddle_blob_open(puddle_storage *s, const char *path);
+
+/* Write a blob a piece at a time, for one too big to hold in memory: nothing is at `path` until it is committed, and then
+ * all of it replaces what was there, as puddle_blob_put. Create: NULL on error. Write: 0 or -1. Commit and abort both end
+ * the writer; commit: 0, or -1 with nothing changed. */
+typedef struct puddle_blob_writer puddle_blob_writer;
+puddle_blob_writer *puddle_blob_create(puddle_storage *s, const char *path);
+int puddle_blob_write(puddle_blob_writer *w, const void *data, size_t len);
+int puddle_blob_commit(puddle_blob_writer *w);
+void puddle_blob_abort(puddle_blob_writer *w);
+
+/* ---- the history key (the wiki's protocol/storage) ----
+ * Some blobs are kept encrypted: for now the identity's keys and the owner token (ezp2p/puddle#136), everything but the
+ * keyring next (ezp2p/puddle#137). Once the history key is given, they are written encrypted and read through it; an
+ * encrypted one can't be read without it (-1, errno EACCES). Before it is given they are read and written as they are:
+ * an install that isn't encrypted yet. Give NULL to forget it. */
+void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk);
+int puddle_storage_keyed(const puddle_storage *s); /* 1 or 0 */
+/* The history key it has: 0, or -1 if none. (For sealing it again when the identity's keys change, core/keyring.h.) */
+int puddle_storage_history_key(const puddle_storage *s, unsigned char out[32]);
+/* Encrypt the blobs that should be and aren't yet (an install from before). How many, or -1 (also without the key). */
+int puddle_storage_seal_pending(puddle_storage *s);
+/* The history key of the data folder `data_dir`, once it is unlocked: every files driver opened on that folder from now on, in
+ * this process, is given it, so what opens the data folder by its path (puddled's commands, the app) reads it unlocked. One
+ * folder at a time; NULL `hk` forgets it. */
+void puddle_storage_remember_history_key(const char *data_dir, const unsigned char *hk);
+
+/* ---- readers ---- */
+
+int64_t puddle_reader_size(const puddle_reader *r);
+/* Up to `len` bytes from `offset`: how many (0 past the end), or -1. */
+int64_t puddle_reader_read(puddle_reader *r, int64_t offset, void *buf, size_t len);
+void puddle_reader_close(puddle_reader *r);
+
+/* For the other parts of storage/ (chat files): a reader over an open descriptor, which it closes. NULL if it can't be
+ * made (the descriptor is closed then too). */
+puddle_reader *puddle_reader_from_fd(int fd);
 
 #ifdef __cplusplus
 }

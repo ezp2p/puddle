@@ -2,7 +2,7 @@
 #define PUDDLE_AUTH_H
 
 /* The owner token: what the owner's own tools (the app, curl, later phone clients once paired) present
- * to use the owner API. Made on first run, stored in <data_dir>/state/owner-token (mode 0600).
+ * to use the owner API. Made on first run, stored as the secret state/owner-token in the data folder (mode 0600).
  * Anything without it is answered as if the path did not exist. */
 
 #include "storage/storage.h"
@@ -21,13 +21,15 @@ puddle_auth *puddle_auth_open(const char *data_dir, char *err, size_t errlen);
 puddle_auth *puddle_auth_open_with(puddle_storage *storage, char *err, size_t errlen);
 void puddle_auth_close(puddle_auth *a);
 
+/* The token a Puddle on this computer keeps in `data_dir`, read without opening it as a Puddle: for the app and the
+ * terminal client, which talk to it over the owner API. 0, or -1 if there is none (not set up, or not its user). */
+int puddle_auth_read_token(const char *data_dir, char out[65]);
+
 /* Does an `Authorization` header value ("Bearer <token>") carry the owner token? 1 or 0. Constant time
  * in the token. NULL or empty is 0. */
 int puddle_auth_check_bearer(const puddle_auth *a, const char *authorization);
 
-/* Where the token file is ("" when the storage is not files), and the token itself (64 hex characters). Treat the
- * second as secret. */
-const char *puddle_auth_token_path(const puddle_auth *a);
+/* The token itself (64 hex characters). Treat it as secret. */
 const char *puddle_auth_token(const puddle_auth *a);
 
 #ifdef __cplusplus

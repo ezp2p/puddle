@@ -22,9 +22,15 @@
 #include <QThreadPool>
 #include <QSettings>
 
+#include <openssl/crypto.h>
+
 #include "dock.h"
 
 extern "C" {
+#include "core/auth.h"
+#include "core/keyring.h"
+#include "platform/keychain.h"
+#include "service/unlock.h"
 #include "core/backup.h"
 #include "core/devices.h"
 #include "core/identity.h"
@@ -679,10 +685,96 @@ void Backend::setError(const QString &message)
 void Backend::startServer()
 {
     char err[512];
+    unsigned char hk[32];
+    const puddle_unlock_result r = puddle_unlock_start(&cfg_, hk, err, sizeof err);
+    if (r == PUDDLE_UNLOCK_FAILED) {
+        setError(QString::fromUtf8(err));
+        return;
+    }
+    if (r == PUDDLE_UNLOCK_NO_KEYRING) { // a new identity, or one from before encryption: the system's keychain, or a container
+                                         // secret, if there is one; else the owner chooses a passphrase
+        if (puddle_unlock_setup(&cfg_, nullptr, 1, hk, err, sizeof err) != 0) {
+            unlockState_ = QStringLiteral("choose");
+            emit unlockChanged();
+            return;
+        }
+    } else if (r == PUDDLE_UNLOCK_ASK) {
+        unlockState_ = QStringLiteral("ask");
+        emit unlockChanged();
+        return;
+    }
+    launchServer(hk);
+    OPENSSL_cleanse(hk, sizeof hk);
+}
+
+QString Backend::unlock(const QString &passphrase)
+{
+    if (unlockState_ != QLatin1String("ask"))
+        return QString();
+    char err[512];
+    unsigned char hk[32];
+    QByteArray p = passphrase.trimmed().toUtf8();
+    int was_phrase = 0;
+    const int rc = puddle_unlock_typed(&cfg_, p.constData(), hk, &was_phrase, err, sizeof err);
+    p.fill('\0');
+    if (rc != 0)
+        return QString::fromUtf8(err);
+    if (was_phrase) { // the recovery phrase: the keychain lost its key, or the passphrase was forgotten. A new way in, now.
+        puddle_storage *st = puddle_storage_open_files(cfg_.data_dir, err, sizeof err);
+        const bool kept = st && puddle_keychain_available() && puddle_keyring_set_keychain(st, hk, err, sizeof err) == 0;
+        puddle_storage_close(st);
+        if (!kept) {
+            unlockState_ = QStringLiteral("choose"); // unlocked; a passphrase for next time (choosePassphrase)
+            emit unlockChanged();
+            OPENSSL_cleanse(hk, sizeof hk);
+            return QString();
+        }
+    }
+    unlockState_.clear();
+    emit unlockChanged();
+    launchServer(hk);
+    OPENSSL_cleanse(hk, sizeof hk);
+    return running() ? QString() : error_;
+}
+
+QString Backend::choosePassphrase(const QString &passphrase, const QString &again)
+{
+    if (unlockState_ != QLatin1String("choose"))
+        return QString();
+    if (passphrase != again)
+        return tr("The two aren't the same.");
+    if (passphrase.toUtf8().size() < PUDDLE_PASSPHRASE_MIN)
+        return tr("A passphrase is at least %1 characters.").arg(PUDDLE_PASSPHRASE_MIN);
+    char err[512];
+    unsigned char hk[32];
+    QByteArray p = passphrase.toUtf8();
+    int rc;
+    puddle_storage *st = puddle_storage_open_files(cfg_.data_dir, err, sizeof err);
+    if (st && puddle_keyring_exists(st)) { // unlocked by the recovery phrase: a new passphrase for the keyring there is
+        rc = puddle_storage_history_key(st, hk) == 0 && puddle_keyring_set_passphrase(st, hk, p.constData(), 0, err, sizeof err) == 0 ? 0 : -1;
+        if (rc != 0 && !err[0])
+            snprintf(err, sizeof err, "it isn't unlocked");
+    } else {
+        rc = st ? puddle_unlock_setup(&cfg_, p.constData(), 0, hk, err, sizeof err) : -1;
+    }
+    puddle_storage_close(st);
+    p.fill('\0');
+    if (rc != 0)
+        return QString::fromUtf8(err);
+    unlockState_.clear();
+    emit unlockChanged();
+    launchServer(hk);
+    OPENSSL_cleanse(hk, sizeof hk);
+    return running() ? QString() : error_;
+}
+
+void Backend::launchServer(const unsigned char *hk)
+{
+    char err[512];
     g_self = this;
     puddle_log_set_sink(logSink, nullptr);
 
-    srv_ = puddle_server_create(&cfg_, err, sizeof err);
+    srv_ = puddle_server_create_unlocked(&cfg_, hk, err, sizeof err);
     if (!srv_) {
         setError(QString::fromUtf8(err));
         puddle_log_set_sink(nullptr, nullptr);
@@ -707,7 +799,7 @@ void Backend::startServer()
         puddle_identity_id(puddle_server_identity(srv_), sid);
         chats_.setSelf(QString::fromLatin1(sid));
     }
-    if (!chats_.attach(QUrl(base), QString::fromUtf8(cfg_.data_dir) + "/state/owner-token", QString::fromUtf8(cfg_.dir) + "/cert.pem"))
+    if (!chats_.attachWithToken(QUrl(base), QByteArray(puddle_server_owner_token(srv_)), QString::fromUtf8(cfg_.dir) + "/cert.pem"))
         setError(QStringLiteral("Could not open the owner token or certificate to talk to your Puddle."));
     char id[PUDDLE_USER_ID_LEN + 1], link[512];
     puddle_identity_id(puddle_server_identity(srv_), id);

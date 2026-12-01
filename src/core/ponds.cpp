@@ -138,7 +138,9 @@ struct Pond {
 } // namespace
 
 struct puddle_ponds {
-    std::string dir; /* <data_dir>/ponds */
+    std::string dir = "ponds"; /* in the data folder (storage/storage.h) */
+    puddle_storage *storage;
+    puddle_storage *owned = NULL; /* the files driver opened for a data directory; NULL when handed one */
     puddle_pond_profile_clean clean;
     std::mutex mu;
     std::map<std::string, Pond> ponds;
@@ -1050,27 +1052,23 @@ static std::string pond_dir(puddle_ponds *p, const std::string &id)
 
 static bool save_file(puddle_ponds *p, const std::string &id, const std::string &name, const std::string &data)
 {
-    std::string d = pond_dir(p, id), f = d + "/" + name;
-    if (puddle_mkdir_p(d.c_str()) != 0 || puddle_write_file_atomic(d.c_str(), f.c_str(), data.data(), data.size()) != 0) {
+    std::string f = pond_dir(p, id) + "/" + name;
+    if (puddle_blob_put(p->storage, f.c_str(), data.data(), data.size()) != 0) {
         puddle_log(PUDDLE_LOG_WARN, "ponds: cannot write %s", f.c_str());
         return false;
     }
     return true;
 }
 
-static bool read_file(const std::string &path, std::string &out)
+static bool read_file(puddle_ponds *p, const std::string &path, std::string &out)
 {
-    int fd = puddle_fd_open(path.c_str(), PUDDLE_F_READ);
-    if (fd < 0)
+    char *data;
+    size_t len;
+    if (puddle_blob_get(p->storage, path.c_str(), FILE_MAX, &data, &len) != 0)
         return false;
-    int64_t size = puddle_fd_size(fd);
-    bool ok = size >= 0 && (uint64_t)size <= FILE_MAX;
-    if (ok) {
-        out.assign((size_t)size, '\0');
-        ok = puddle_fd_read(fd, out.data(), (size_t)size) == size;
-    }
-    puddle_fd_close(fd);
-    return ok;
+    out.assign(data, len);
+    free(data);
+    return true;
 }
 
 static void write_protocol(puddle_jw *w, const Pond &pd)
@@ -1207,7 +1205,7 @@ static void save_channel(puddle_ponds *p, const Pond &pd, const Channel &c)
 
 static void forget_channel_file(puddle_ponds *p, const Pond &pd, int64_t channel)
 {
-    puddle_remove_file((pond_dir(p, pd.id) + "/" + std::to_string(channel) + ".jsonl").c_str());
+    puddle_blob_remove(p->storage, (pond_dir(p, pd.id) + "/" + std::to_string(channel) + ".jsonl").c_str());
 }
 
 /* Each line of a .jsonl file that is a JSON object. */
@@ -1227,7 +1225,7 @@ template <typename F> static void each_line(const std::string &data, F fn)
 static void load_one(puddle_ponds *p, const std::string &id)
 {
     std::string data;
-    if (!read_file(pond_dir(p, id) + "/pond.json", data))
+    if (!read_file(p, pond_dir(p, id) + "/pond.json", data))
         return;
     Pond pd;
     Member me;
@@ -1265,7 +1263,7 @@ static void load_one(puddle_ponds *p, const std::string &id)
                 pd.mentioned[cid] = std::min<int64_t>(n, 1000000);
         }
     }
-    if (read_file(pond_dir(p, id) + "/members.jsonl", data))
+    if (read_file(p, pond_dir(p, id) + "/members.jsonl", data))
         each_line(data, [&](puddle_span v) {
             std::string mid;
             Member m;
@@ -1273,7 +1271,7 @@ static void load_one(puddle_ponds *p, const std::string &id)
                 pd.members[mid] = m;
         });
     for (auto &c : pd.channels)
-        if (c.filled && read_file(pond_dir(p, id) + "/" + std::to_string(c.id) + ".jsonl", data))
+        if (c.filled && read_file(p, pond_dir(p, id) + "/" + std::to_string(c.id) + ".jsonl", data))
             each_line(data, [&](puddle_span v) {
                 Msg m;
                 int64_t ch;
@@ -1288,21 +1286,31 @@ static void load_one(puddle_ponds *p, const std::string &id)
 
 puddle_ponds *puddle_ponds_open(const char *data_dir, puddle_pond_profile_clean clean, char *err, size_t errlen)
 {
-    puddle_ponds *p = new puddle_ponds();
-    p->dir = std::string(data_dir) + "/ponds";
-    p->clean = clean;
-    if (puddle_mkdir_p(p->dir.c_str()) != 0) {
-        snprintf(err, errlen, "cannot make %s", p->dir.c_str());
-        delete p;
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
         return NULL;
-    }
-    puddle_dir *d = puddle_dir_open(p->dir.c_str());
+    puddle_ponds *p = puddle_ponds_open_with(st, clean, err, errlen);
+    if (!p)
+        puddle_storage_close(st);
+    else
+        p->owned = st;
+    return p;
+}
+
+puddle_ponds *puddle_ponds_open_with(puddle_storage *storage, puddle_pond_profile_clean clean, char *, size_t)
+{
+    puddle_ponds *p = new puddle_ponds();
+    p->storage = storage;
+    p->clean = clean;
     std::vector<std::string> ids;
-    for (const char *name; d && (name = puddle_dir_next(d));)
-        if (puddle_id_valid(name))
-            ids.push_back(name);
-    if (d)
-        puddle_dir_close(d);
+    puddle_blob_list(
+        storage, p->dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            if (is_folder && puddle_id_valid(name))
+                ((std::vector<std::string> *)u)->push_back(name);
+            return 0;
+        },
+        &ids);
     for (auto &id : ids)
         load_one(p, id);
     return p;
@@ -1310,6 +1318,8 @@ puddle_ponds *puddle_ponds_open(const char *data_dir, puddle_pond_profile_clean 
 
 void puddle_ponds_close(puddle_ponds *p)
 {
+    if (p)
+        puddle_storage_close(p->owned);
     delete p;
 }
 
@@ -1877,16 +1887,7 @@ int puddle_ponds_remove(puddle_ponds *p, const char *id)
     auto it = p->ponds.find(id);
     if (it == p->ponds.end())
         return -1;
-    std::string d = pond_dir(p, id);
-    puddle_dir *dir = puddle_dir_open(d.c_str());
-    std::vector<std::string> names;
-    for (const char *name; dir && (name = puddle_dir_next(dir));)
-        names.push_back(name);
-    if (dir)
-        puddle_dir_close(dir);
-    for (auto &n : names)
-        puddle_remove_file((d + "/" + n).c_str());
-    puddle_remove_dir(d.c_str());
+    puddle_blob_remove_all(p->storage, pond_dir(p, id).c_str());
     p->ponds.erase(it);
     p->version++;
     return 0;

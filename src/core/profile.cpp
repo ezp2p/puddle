@@ -255,8 +255,8 @@ void puddle_profile_write_fields(puddle_jw *w, const puddle_profile *p)
 
 /* ---------------------------------------------------------------- images */
 
-/* Keep `data` in <data_dir>/media and describe it. 0, or -1 with why in `err`. */
-static int keep_image(const char *data_dir, const unsigned char *data, size_t len, puddle_media *out, char *err, size_t errlen)
+/* Keep `data` in media (storage/media.h) and describe it. 0, or -1 with why in `err`. */
+static int keep_image(puddle_storage *st, const unsigned char *data, size_t len, puddle_media *out, char *err, size_t errlen)
 {
     memset(out, 0, sizeof *out);
     if (len == 0 || len > PUDDLE_IMAGE_MAX_BYTES) {
@@ -270,7 +270,7 @@ static int keep_image(const char *data_dir, const unsigned char *data, size_t le
     }
     char hash[65], why[200];
     puddle_sha256_hex(data, len, hash);
-    if (puddle_media_store(data_dir, hash, data, len, len, mime, why, sizeof why) != 0) {
+    if (puddle_media_store(st, hash, data, len, len, mime, why, sizeof why) != 0) {
         seterr(err, errlen, "cannot keep the picture: %s", why);
         return -1;
     }
@@ -281,12 +281,12 @@ static int keep_image(const char *data_dir, const unsigned char *data, size_t le
 }
 
 /* describe the image `m->hash` that we hold: 0, or 1 if we do not */
-static int describe_image(const char *data_dir, puddle_media *m)
+static int describe_image(puddle_storage *st, puddle_media *m)
 {
     unsigned char *data;
     size_t len;
     char mime[40];
-    if (puddle_media_read(data_dir, m->hash, PUDDLE_IMAGE_MAX_BYTES, &data, &len, mime) != 0)
+    if (puddle_media_read(st, m->hash, PUDDLE_IMAGE_MAX_BYTES, &data, &len, mime) != 0)
         return 1;
     free(data);
     snprintf(m->mime, sizeof m->mime, "%s", mime);
@@ -295,7 +295,7 @@ static int describe_image(const char *data_dir, puddle_media *m)
 }
 
 /* an image file on disk, brought into media: 0 kept, 1 left out with a warning */
-static int import_image_file(const char *data_dir, const char *path, const char *who, puddle_media *out)
+static int import_image_file(puddle_storage *st, const char *path, const char *who, puddle_media *out)
 {
     memset(out, 0, sizeof *out);
     int fd = puddle_fd_open(path, PUDDLE_F_READ);
@@ -321,7 +321,7 @@ static int import_image_file(const char *data_dir, const char *path, const char 
     puddle_fd_close(fd);
     char why[200];
     int whole = buf && got == size;
-    int rc = whole && keep_image(data_dir, buf, size, out, why, sizeof why) == 0 ? 0 : 1;
+    int rc = whole && keep_image(st, buf, size, out, why, sizeof why) == 0 ? 0 : 1;
     if (rc != 0)
         puddle_log(PUDDLE_LOG_WARN, "profile %s: %s: %s; leaving it out", who, path, whole ? why : "cannot be read");
     free(buf);
@@ -333,7 +333,7 @@ static int import_image_file(const char *data_dir, const char *path, const char 
 typedef struct {
     const char *file;
     char dir[PUDDLE_PATH_MAX]; /* where relative paths in it start */
-    const char *data_dir;
+    puddle_storage *storage; /* where images are kept */
     char *err;
     size_t errlen;
 } loadctx;
@@ -469,7 +469,7 @@ static int image_field(const loadctx *c, const ynode *v, const char *profile, pu
         return fail(c, v, profile, "a picture is the hash of one in the media folder, or a file path");
     if (puddle_media_hash_valid(s)) {
         snprintf(out->hash, sizeof out->hash, "%s", s);
-        if (describe_image(c->data_dir, out) != 0) {
+        if (describe_image(c->storage, out) != 0) {
             puddle_log(PUDDLE_LOG_WARN, "%s:%d: profile %s: the picture %.12s… is not in the media folder; leaving it out", c->file,
                        ynode_line(v), profile, s);
             memset(out, 0, sizeof *out);
@@ -479,7 +479,7 @@ static int image_field(const loadctx *c, const ynode *v, const char *profile, pu
     char path[PUDDLE_PATH_MAX];
     if (puddle_resolve_path(c->dir, s, path, sizeof path) != 0)
         return fail(c, v, profile, "a picture is the hash of one in the media folder, or a file path");
-    import_image_file(c->data_dir, path, profile, out);
+    import_image_file(c->storage, path, profile, out);
     return 0;
 }
 
@@ -577,11 +577,11 @@ static int load_fields(const loadctx *c, const ynode *item, int id_key, puddle_p
     return 0;
 }
 
-static void ctx_for(loadctx *c, const char *file, const char *data_dir, char *err, size_t errlen)
+static void ctx_for(loadctx *c, const char *file, puddle_storage *st, char *err, size_t errlen)
 {
     memset(c, 0, sizeof *c);
     c->file = file;
-    c->data_dir = data_dir;
+    c->storage = st;
     c->err = err;
     c->errlen = errlen;
     snprintf(c->dir, sizeof c->dir, "%s", file);
@@ -593,7 +593,7 @@ static void ctx_for(loadctx *c, const char *file, const char *data_dir, char *er
 }
 
 /* One file of the data folder, <id>.yaml: the settings of the profile <id>. */
-static int load_profile_file(const char *data_dir, const char *path, const char *id, puddle_profile *p, char *err, size_t errlen)
+static int load_profile_file(puddle_storage *st, const char *path, const char *id, puddle_profile *p, char *err, size_t errlen)
 {
     memset(p, 0, sizeof *p);
     snprintf(p->id, sizeof p->id, "%s", id);
@@ -601,20 +601,20 @@ static int load_profile_file(const char *data_dir, const char *path, const char 
     if (!root)
         return -1;
     loadctx c;
-    ctx_for(&c, path, data_dir, err, errlen);
+    ctx_for(&c, path, st, err, errlen);
     int rc = load_fields(&c, root, 0, p);
     puddle_yaml_free(root);
     return rc;
 }
 
 /* A file of the kind the `profiles:` setting named: "profiles:" and a list, each with an id. */
-static int load_old_file(const char *data_dir, const char *file, std::vector<puddle_profile> &out, char *err, size_t errlen)
+static int load_old_file(puddle_storage *st, const char *file, std::vector<puddle_profile> &out, char *err, size_t errlen)
 {
     ynode *root = puddle_yaml_parse_file(file, err, errlen);
     if (!root)
         return -1;
     loadctx c;
-    ctx_for(&c, file, data_dir, err, errlen);
+    ctx_for(&c, file, st, err, errlen);
     int rc = 0;
     const ynode *list = NULL;
     if (ynode_kind(root) != Y_MAP) {
@@ -732,10 +732,11 @@ static std::string to_yaml(const puddle_profile *p)
 /* ------------------------------------------------------------- the store */
 
 struct puddle_profiles {
-    std::string data_dir, dir; /* dir: the profiles folder beside puddle.yaml */
+    std::string dir;                   /* the profiles folder beside puddle.yaml */
     std::mutex mu;
     std::vector<puddle_profile> items; /* sorted by id */
-    puddle_storage *storage;           /* for SUMS */
+    puddle_storage *storage;           /* for SUMS and images */
+    puddle_storage *owned;             /* the files driver opened for a data directory; NULL when handed one */
 };
 
 /* What each profile was when Puddle last wrote it itself, as the SHA-256 of what is sent of it ("<id>\t<hex>" lines): a
@@ -828,7 +829,7 @@ static int read_folder(puddle_profiles *p)
         }
         puddle_profile pr;
         char err[400];
-        if (load_profile_file(p->data_dir.c_str(), path.c_str(), id.c_str(), &pr, err, sizeof err) != 0) {
+        if (load_profile_file(p->storage, path.c_str(), id.c_str(), &pr, err, sizeof err) != 0) {
             puddle_log(PUDDLE_LOG_WARN, "%s; this profile is left out until the file is fixed", err);
             continue;
         }
@@ -845,7 +846,7 @@ static int make_folder(puddle_profiles *p, const puddle_config *cfg, char old_de
     /* before profiles lived here: bring in the ones the `profiles:` setting names, in their order */
     std::vector<puddle_profile> old;
     for (size_t i = 0; i < cfg->nprofile_files; i++)
-        if (load_old_file(p->data_dir.c_str(), cfg->profile_files[i], old, err, errlen) != 0) {
+        if (load_old_file(p->storage, cfg->profile_files[i], old, err, errlen) != 0) {
             for (auto &q : old)
                 puddle_profile_free(&q);
             return -1;
@@ -882,57 +883,55 @@ static int make_folder(puddle_profiles *p, const puddle_config *cfg, char old_de
     return 0;
 }
 
-/* the whole of a small file into `out`; 0, or -1 with errno set */
-static int read_whole(const std::string &path, std::string &out)
+/* Profiles were kept in profiles/ in the data folder before they moved beside puddle.yaml: copy them to `to`, into a
+ * folder beside it that takes its name once every file is in, and only then remove the old one. 0, or -1 (error set)
+ * with the old folder as it was. */
+static int move_old_folder(puddle_storage *st, const std::string &to, char *err, size_t errlen)
 {
-    FILE *f = fopen(path.c_str(), "rb");
-    if (!f)
-        return -1;
-    char buf[8192];
-    size_t n;
-    out.clear();
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-        out.append(buf, n);
-    int bad = ferror(f);
-    fclose(f);
-    return bad ? -1 : 0;
-}
-
-/* Profiles were kept in <data_dir>/profiles before they moved beside puddle.yaml: move that folder to `to`. A rename where
- * it can be one; otherwise (another disk) its files are copied into a folder beside `to` that takes its name once every
- * file is in, and only then is the old folder emptied. 0, or -1 (error set) with the old folder as it was. */
-static int move_old_folder(const std::string &from, const std::string &to, char *err, size_t errlen)
-{
-    if (rename(from.c_str(), to.c_str()) == 0)
-        return 0;
-    std::string fresh = to + ".new";
     std::vector<std::string> names;
+    puddle_blob_list(
+        st, "profiles",
+        [](void *u, const char *name, int is_folder) {
+            if (!is_folder)
+                ((std::vector<std::string> *)u)->push_back(name);
+            return 0;
+        },
+        &names);
+    std::string fresh = to + ".new";
     int bad = puddle_mkdir_p(fresh.c_str()) != 0;
-    puddle_dir *d = bad ? NULL : puddle_dir_open(from.c_str());
-    bad = bad || !d;
-    const char *name;
-    while (!bad && (name = puddle_dir_next(d))) {
-        std::string body, src = from + "/" + name;
-        if (read_whole(src, body) != 0) {
-            bad = 1;
-            break;
+    for (size_t i = 0; !bad && i < names.size(); i++) {
+        char *body;
+        size_t len;
+        bad = puddle_blob_get(st, ("profiles/" + names[i]).c_str(), 0, &body, &len) != 0;
+        if (!bad) {
+            bad = puddle_write_file_atomic(fresh.c_str(), (fresh + "/" + names[i]).c_str(), body, len) != 0;
+            free(body);
         }
-        bad = puddle_write_file_atomic(fresh.c_str(), (fresh + "/" + name).c_str(), body.data(), body.size()) != 0;
-        names.push_back(name);
     }
-    if (d)
-        puddle_dir_close(d);
     if (bad || rename(fresh.c_str(), to.c_str()) != 0) {
-        seterr(err, errlen, "cannot move the profiles in %s to %s: %s", from.c_str(), to.c_str(), strerror(errno));
+        seterr(err, errlen, "cannot move the profiles in the data folder to %s: %s", to.c_str(), strerror(errno));
         return -1;
     }
-    for (const auto &n : names)
-        remove((from + "/" + n).c_str());
-    remove(from.c_str());
+    puddle_blob_remove_all(st, "profiles");
     return 0;
 }
 
 puddle_profiles *puddle_profiles_open(const puddle_config *cfg, char old_default[PUDDLE_PROFILE_ID_MAX + 1], char *err, size_t errlen)
+{
+    old_default[0] = '\0';
+    puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_profiles *p = puddle_profiles_open_with(cfg, st, old_default, err, errlen);
+    if (!p)
+        puddle_storage_close(st);
+    else
+        p->owned = st;
+    return p;
+}
+
+puddle_profiles *puddle_profiles_open_with(const puddle_config *cfg, puddle_storage *st, char old_default[PUDDLE_PROFILE_ID_MAX + 1],
+                                           char *err, size_t errlen)
 {
     old_default[0] = '\0';
     puddle_profiles *p = new (std::nothrow) puddle_profiles();
@@ -940,24 +939,17 @@ puddle_profiles *puddle_profiles_open(const puddle_config *cfg, char old_default
         seterr(err, errlen, "out of memory");
         return NULL;
     }
-    p->data_dir = cfg->data_dir;
     p->dir = std::string(cfg->dir) + "/profiles"; /* settings are kept beside puddle.yaml, everything else in the data folder */
-    p->storage = puddle_storage_open_files(cfg->data_dir, err, errlen);
-    if (!p->storage) {
-        puddle_profiles_close(p);
-        return NULL;
-    }
-    {
-        std::string was = p->data_dir + "/profiles";
-        if (was != p->dir && puddle_path_exists(was.c_str())) {
-            if (puddle_path_exists(p->dir.c_str())) {
-                puddle_log(PUDDLE_LOG_WARN, "%s is not read: profiles are kept in %s", was.c_str(), p->dir.c_str());
-            } else if (move_old_folder(was, p->dir, err, errlen) != 0) {
-                puddle_profiles_close(p);
-                return NULL;
-            } else {
-                puddle_log(PUDDLE_LOG_INFO, "profiles moved from %s to %s", was.c_str(), p->dir.c_str());
-            }
+    p->storage = st;
+    p->owned = NULL;
+    if (puddle_blob_exists(st, "profiles") == 2) {
+        if (puddle_path_exists(p->dir.c_str())) {
+            puddle_log(PUDDLE_LOG_WARN, "profiles/ in the data folder is not read: profiles are kept in %s", p->dir.c_str());
+        } else if (move_old_folder(st, p->dir, err, errlen) != 0) {
+            puddle_profiles_close(p);
+            return NULL;
+        } else {
+            puddle_log(PUDDLE_LOG_INFO, "profiles moved from the data folder to %s", p->dir.c_str());
         }
     }
     if (puddle_path_exists(p->dir.c_str())) {
@@ -983,7 +975,7 @@ void puddle_profiles_close(puddle_profiles *p)
         return;
     for (auto &q : p->items)
         puddle_profile_free(&q);
-    puddle_storage_close(p->storage);
+    puddle_storage_close(p->owned);
     delete p;
 }
 
@@ -1005,7 +997,7 @@ size_t puddle_profiles_take_edited(puddle_profiles *p, char (*ids)[PUDDLE_PROFIL
         }
     }
     if (n && write_sums_locked(p) != 0)
-        puddle_log(PUDDLE_LOG_WARN, "cannot keep %s/state/%s: hand-edited profiles may be sent again at the next start", p->data_dir.c_str(), SUMS);
+        puddle_log(PUDDLE_LOG_WARN, "cannot keep state/%s: hand-edited profiles may be sent again at the next start", SUMS);
     return n;
 }
 
@@ -1048,7 +1040,7 @@ int puddle_profiles_save(puddle_profiles *p, const puddle_profile *pr, int creat
         return -1;
     const puddle_media *imgs[3] = { &pr->avatar, &pr->banner, &pr->background };
     for (int i = 0; i < 3; i++)
-        if (imgs[i]->hash[0] && !puddle_media_have(p->data_dir.c_str(), imgs[i]->hash)) {
+        if (imgs[i]->hash[0] && !puddle_media_have(p->storage, imgs[i]->hash)) {
             *code = "no_such_image";
             seterr(err, errlen, "that picture is not here; upload it first");
             return -1;
@@ -1105,14 +1097,14 @@ int puddle_profiles_remove(puddle_profiles *p, const char *id)
 
 int puddle_profiles_add_image(puddle_profiles *p, const unsigned char *data, size_t len, puddle_media *out, char *err, size_t errlen)
 {
-    return keep_image(p->data_dir.c_str(), data, len, out, err, errlen);
+    return keep_image(p->storage, data, len, out, err, errlen);
 }
 
 int puddle_profiles_image(puddle_profiles *p, puddle_media *m)
 {
     if (!puddle_media_hash_valid(m->hash))
         return 1;
-    return describe_image(p->data_dir.c_str(), m);
+    return describe_image(p->storage, m);
 }
 
 /* ---------------------------------------------------------------- places */

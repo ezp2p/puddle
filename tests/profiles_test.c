@@ -32,6 +32,7 @@ static int64_t now_cb(void) { return clock_now; }
 typedef struct { puddle_identity *id; char uid[PUDDLE_USER_ID_LEN + 1]; char phrase[PUDDLE_PHRASE_LEN + 1]; } person;
 static person me, alice, carol;
 static puddle_ctx ctx;
+static puddle_storage *data_st;
 static puddle_router R;
 static puddle_streams *ss;
 static puddle_people *ps;
@@ -224,7 +225,8 @@ int main(void)
     gs = puddle_groups_open(data, err, sizeof err);
     puddle_outbox_hooks hooks = { .send = puddle_federation_send, .identity = me.id, .now_ms = now_cb };
     ob = puddle_outbox_open(data, &hooks, err, sizeof err);
-    ctx = (puddle_ctx){ .courier = &puddle_federation_courier, .config = &cfg, .identity = me.id, .profiles = profiles, .assignments = as, .streams = ss, .people = ps, .groups = gs, .outbox = ob,
+    data_st = puddle_storage_open_files(data, err, sizeof err); /* the data folder, as the Puddle keeps it */
+    ctx = (puddle_ctx){ .courier = &puddle_federation_courier, .config = &cfg, .storage = data_st, .identity = me.id, .profiles = profiles, .assignments = as, .streams = ss, .people = ps, .groups = gs, .outbox = ob,
                         .replay = puddle_replay_new(4096), .now_ms = now_cb, .peer_key = puddle_streams_peer_key, .peer_key_user = ss };
     st_use(me.id);
     R = (puddle_router){ .ctx = &ctx };
@@ -471,17 +473,17 @@ int main(void)
         nr.body = (char *)other;
         nr.body_len = sizeof other;
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-        CHECK(!puddle_media_have(data, hash) && strstr(error_of(&alice), "did not check out") && strstr(error_of(&alice), "hash"));
+        CHECK(!puddle_media_have(data_st, hash) && strstr(error_of(&alice), "did not check out") && strstr(error_of(&alice), "hash"));
         nr.body = (char *)png;
         nr.body_len = sizeof png - 1;
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-        CHECK(!puddle_media_have(data, hash) && strstr(error_of(&alice), "size"));
+        CHECK(!puddle_media_have(data_st, hash) && strstr(error_of(&alice), "size"));
         nr.body = NULL;
         nr.body_len = 0;
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-        CHECK(!puddle_media_have(data, hash));
+        CHECK(!puddle_media_have(data_st, hash));
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, NULL);
-        CHECK(!puddle_media_have(data, hash));
+        CHECK(!puddle_media_have(data_st, hash));
         /* the right bytes under the wrong name: it says JPEG, the bytes are a PNG; or the bytes are not a picture at all */
         {
             char pj[900];
@@ -490,7 +492,7 @@ int main(void)
             nr.body = (char *)png;
             nr.body_len = sizeof png;
             puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-            CHECK(!puddle_media_have(data, hash) && strstr(error_of(&alice), "kind"));
+            CHECK(!puddle_media_have(data_st, hash) && strstr(error_of(&alice), "kind"));
             char text[200], th[65];
             memset(text, 't', sizeof text);
             puddle_sha256_hex(text, sizeof text, th);
@@ -502,7 +504,7 @@ int main(void)
             nr.body = text;
             nr.body_len = sizeof text;
             puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-            CHECK(!puddle_media_have(data, th) && strstr(error_of(&alice), "kind"));
+            CHECK(!puddle_media_have(data_st, th) && strstr(error_of(&alice), "kind"));
             snprintf(it.path, sizeof it.path, "%s", saved_path);
             set_peer(&alice, PUDDLE_STREAM_ACTIVE, prof);
         }
@@ -510,7 +512,7 @@ int main(void)
         nr.body = (char *)png;
         nr.body_len = sizeof png;
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-        CHECK(puddle_media_have(data, hash));
+        CHECK(puddle_media_have(data_st, hash));
         drop_outbox();
         CHECK(puddle_media_want(&ctx, alice.uid) == 0);                                           /* kept, and so no longer wanted */
         snprintf(t, sizeof t, "/api/v1/media?hash=%s", hash);
@@ -526,7 +528,7 @@ int main(void)
         nr.body = (char *)png2;
         nr.body_len = sizeof png2;
         puddle_profiles_done(&ctx, &it, PUDDLE_OB_DELIVERED, &nr);
-        CHECK(!puddle_media_have(data, h2));
+        CHECK(!puddle_media_have(data_st, h2));
         /* it could not be fetched: said so, once */
         snprintf(it.path, sizeof it.path, "/stream/v1/media?hash=%s", hash);
         set_peer(&alice, PUDDLE_STREAM_ACTIVE, prof);
@@ -622,7 +624,7 @@ int main(void)
         up.n = st_handle(&R, &rq, 1, png, sizeof png, up.out, sizeof up.out - 1, &up.status);
         char hash[65];
         puddle_sha256_hex(png, sizeof png, hash);
-        CHECK(up.status == 201 && strstr(body_of(&up), hash) && strstr(body_of(&up), "\"mime\":\"image/png\"") && puddle_media_have(data, hash));
+        CHECK(up.status == 201 && strstr(body_of(&up), hash) && strstr(body_of(&up), "\"mime\":\"image/png\"") && puddle_media_have(data_st, hash));
         CHECK(owner_call("POST", "/api/v1/media/upload", "not a picture")->status == 400);
         CHECK(call("POST", "/api/v1/media/upload", "x", NULL, 0)->status == 404);
 

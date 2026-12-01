@@ -224,13 +224,19 @@ static bool record_parse(const char *line, size_t len, Record &r)
 /* Read what was kept; written again, shorter, when it has grown to twice what is kept. */
 static void load_history(puddle_calls *cs)
 {
-    FILE *f = fopen(cs->history_path.c_str(), "rb");
-    if (!f)
+    char *text;
+    size_t tlen;
+    if (puddle_blob_get(cs->storage, cs->history_path.c_str(), 0, &text, &tlen) != 0)
         return;
-    char line[1024];
     size_t lines = 0;
-    while (fgets(line, sizeof line, f)) {
-        size_t len = strcspn(line, "\r\n");
+    for (size_t pos = 0; pos < tlen;) {
+        const char *line = text + pos;
+        const char *nl = (const char *)memchr(line, '\n', tlen - pos);
+        size_t whole = nl ? (size_t)(nl - line) : tlen - pos;
+        pos += whole + (nl ? 1 : 0);
+        size_t len = whole && line[whole - 1] == '\r' ? whole - 1 : whole;
+        if (len >= 1024) /* longer than any record is */
+            continue;
         Record r;
         lines++;
         if (record_parse(line, len, r)) {
@@ -239,12 +245,12 @@ static void load_history(puddle_calls *cs)
                 cs->history.pop_front();
         }
     }
-    fclose(f);
+    free(text);
     if (lines > 2 * PUDDLE_CALL_HISTORY) {
         std::string all;
         for (auto &r : cs->history)
             all += record_line(r);
-        if (puddle_write_file_atomic(cs->state_dir.c_str(), cs->history_path.c_str(), all.data(), all.size()) != 0)
+        if (puddle_blob_put(cs->storage, cs->history_path.c_str(), all.data(), all.size()) != 0)
             puddle_log(PUDDLE_LOG_WARN, "calls: cannot shorten %s", cs->history_path.c_str());
     }
 }
@@ -258,11 +264,8 @@ void callsx::remember(puddle_calls *cs, const Record &r)
     if (cs->history_path.empty())
         return;
     std::string line = record_line(r);
-    FILE *f = fopen(cs->history_path.c_str(), "ab");
-    if (!f || fwrite(line.data(), 1, line.size(), f) != line.size())
+    if (puddle_blob_append(cs->storage, cs->history_path.c_str(), line.data(), line.size()) != 0)
         puddle_log(PUDDLE_LOG_WARN, "calls: cannot keep a note of the call in %s", cs->history_path.c_str());
-    if (f)
-        fclose(f);
 }
 
 /* ---- a call's end ---- */
@@ -802,10 +805,9 @@ puddle_calls *puddle_calls_start(puddle_ctx *ctx, const puddle_outbox_hooks *hoo
     std::string addr = ctx->config->address;
     if (addr != "::" && addr != "0.0.0.0" && !addr.empty())
         cs->bind = addr;
-    if (ctx->config->data_dir[0]) {
-        cs->state_dir = std::string(ctx->config->data_dir) + "/state";
-        cs->history_path = cs->state_dir + "/calls.jsonl";
-        puddle_mkdir_p(cs->state_dir.c_str());
+    if (ctx->storage) {
+        cs->storage = ctx->storage;
+        cs->history_path = "state/calls.jsonl";
         load_history(cs);
     }
     if (ctx->identity)

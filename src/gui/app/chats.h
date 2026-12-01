@@ -152,8 +152,10 @@ public:
     QObject *calls() { return &calls_; }
     Calls *callModel() { return &calls_; }
 
-    // Start talking to the Puddle at `base`, reading its token and certificate from the files.
+    // Start talking to the Puddle at `base`, reading its token and certificate from the files (for tests: the app reads the
+    // token through the Puddle's storage, puddle_auth_read_token, and gives it to attachWithToken).
     bool attach(const QUrl &base, const QString &tokenFile, const QString &certFile);
+    bool attachWithToken(const QUrl &base, const QByteArray &token, const QString &certFile);
     void setInterval(int ms) { timer_.setInterval(ms); }
     // Ask the Puddle nothing more (the app is going away), or start asking again. A phone's call ends with it: its Puddle
     // ends a call whose phone has gone quiet.

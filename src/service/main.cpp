@@ -1,13 +1,18 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
 #include "core/config.h"
+#include "core/auth.h"
 #include "core/backup.h"
 #include "core/identity.h"
+#include "core/keyring.h"
 #include "base/json.h"
 #include "base/log.h"
 #include "http/client.h"
 #include "platform/process.h"
 #include "service/server.h"
+#include "service/unlock.h"
 #include "storage/store.h"
+
+#include <openssl/crypto.h>
 
 #include <atomic>
 #include <chrono>
@@ -49,7 +54,8 @@ static void usage(FILE *out)
 {
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
-            "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee]\n"
+            "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
+            "                --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
             "  --wait   with no identity yet and no terminal, wait for `puddled --init` to be run (in a\n"
@@ -77,7 +83,21 @@ static void usage(FILE *out)
             "           put this Puddle behind the Levee a levee:// link names (from `leveectl join` on the\n"
             "           Levee): friends reach it there from then on, and it needs no open ports. Quote the link.\n"
             "  --leave-levee\n"
-            "           take it out again: friends are told its own address, and the Levee deletes what it kept\n");
+            "           take it out again: friends are told its own address, and the Levee deletes what it kept\n"
+            "\n"
+            "Everything in the data folder is encrypted. A Puddle unlocks with its container secret (unlock_secret_file in\n"
+            "puddle.yaml, or PUDDLE_UNLOCK_SECRET_FILE), or the system's keychain, or else asks for its passphrase in the\n"
+            "terminal. With none of those it waits, locked. Your recovery phrase always unlocks it too.\n"
+            "  --unlock-methods\n"
+            "           the ways this Puddle unlocks\n"
+            "  --passphrase\n"
+            "           set or change the passphrase\n"
+            "  --add-secret\n"
+            "           let the container secret named in the config unlock it (a Docker or Kubernetes secret)\n"
+            "  --forget KIND\n"
+            "           take a way to unlock away: passphrase, secret or keychain\n"
+            "  --owner-token\n"
+            "           print the owner token (for scripts that use the owner API here; keep it secret)\n");
 }
 
 /* The phrase goes to the terminal and nowhere else: never to the log, which a service manager keeps. */
@@ -123,6 +143,180 @@ static int read_secret(const char *prompt, char *out, size_t cap)
     return 0;
 }
 
+/* ---- unlocking the data folder (service/unlock.h, core/keyring.h) ---- */
+
+/* Unlock it for this process: quietly (a container secret, the system's keychain), else by asking for the passphrase in a
+ * terminal. 0 unlocked; 1 locked and no terminal to ask in; 2 no keyring yet (an install from before encryption: nothing to
+ * unlock); -1 failed, said why. */
+static int unlock_here(const puddle_config *cfg)
+{
+    char err[512];
+    unsigned char hk[32];
+    puddle_unlock_result r = puddle_unlock_start(cfg, hk, err, sizeof err);
+    OPENSSL_cleanse(hk, sizeof hk); /* remembered for the process; not needed here */
+    if (r == PUDDLE_UNLOCKED)
+        return 0;
+    if (r == PUDDLE_UNLOCK_NO_KEYRING)
+        return 2;
+    if (r == PUDDLE_UNLOCK_FAILED) {
+        fprintf(stderr, "puddled: %s\n", err);
+        return -1;
+    }
+    if (!puddle_console_interactive())
+        return 1;
+    for (int tries = 0; tries < 3; tries++) {
+        char pass[512];
+        if (read_secret("Passphrase to unlock this Puddle (or your recovery phrase): ", pass, sizeof pass) != 0)
+            return -1;
+        int rc = puddle_unlock_typed(cfg, pass, hk, NULL, err, sizeof err);
+        OPENSSL_cleanse(pass, sizeof pass);
+        OPENSSL_cleanse(hk, sizeof hk);
+        if (rc == 0)
+            return 0;
+        fprintf(stderr, "%s\n", err);
+    }
+    return -1;
+}
+
+/* For a command that needs the data folder unlocked: 0, or 1 having said why not. */
+static int need_unlocked(const puddle_config *cfg)
+{
+    int r = unlock_here(cfg);
+    if (r == 1)
+        fprintf(stderr, "puddled: this Puddle is locked, and there is no terminal to ask for its passphrase in (or give it a "
+                        "container secret: unlock_secret_file in puddle.yaml).\n");
+    return r == 0 || r == 2 ? 0 : 1;
+}
+
+/* A new passphrase, typed twice. 0, or -1. */
+static int new_passphrase(char *out, size_t cap)
+{
+    for (;;) {
+        char again[512];
+        if (read_secret("A passphrase to unlock this Puddle with (at least 8 characters): ", out, cap) != 0)
+            return -1;
+        if (strlen(out) < PUDDLE_PASSPHRASE_MIN) {
+            fprintf(stderr, "That's too short.\n");
+            continue;
+        }
+        if (read_secret("The same again: ", again, sizeof again) != 0)
+            return -1;
+        int same = strcmp(out, again) == 0;
+        OPENSSL_cleanse(again, sizeof again);
+        if (same)
+            return 0;
+        fprintf(stderr, "They're not the same; again.\n");
+    }
+}
+
+/* No keyring yet (a new identity, or one from before encryption): make one. The container secret if the config names one;
+ * otherwise, in a terminal, a passphrase. 0 set up; 1 can't be now (no terminal, no secret), said why; -1 failed. */
+static int setup_here(const puddle_config *cfg)
+{
+    char err[512], pass[512] = "";
+    unsigned char hk[32];
+    int has_secret = *puddle_config_secret_file(cfg) != '\0';
+    if (!has_secret) {
+        if (!puddle_console_interactive()) {
+            fprintf(stderr, "puddled: the data folder isn't encrypted yet, and there is nothing to unlock it with: run puddled in a "
+                            "terminal once to choose a passphrase, or give it a container secret (unlock_secret_file in "
+                            "puddle.yaml).\n");
+            return 1;
+        }
+        printf("\nEverything this Puddle keeps is encrypted. Choose a passphrase to unlock it with when it starts.\n"
+               "If you forget it, your recovery phrase unlocks it too.\n\n");
+        if (new_passphrase(pass, sizeof pass) != 0)
+            return -1;
+    }
+    int rc = puddle_unlock_setup(cfg, has_secret ? NULL : pass, 0, hk, err, sizeof err);
+    OPENSSL_cleanse(pass, sizeof pass);
+    OPENSSL_cleanse(hk, sizeof hk);
+    if (rc != 0) {
+        fprintf(stderr, "puddled: %s\n", err);
+        return -1;
+    }
+    printf("Encrypted. It unlocks with %s.\n", has_secret ? "its container secret" : "your passphrase");
+    return 0;
+}
+
+/* Locked, and nobody to ask: say so once, and wait for a stop. (ezp2p/puddle#141 unlocks it from here.) */
+static int wait_locked(void)
+{
+    puddle_on_stop_signal(on_stop);
+    puddle_log(PUDDLE_LOG_WARN, "locked: this Puddle's data is encrypted and nothing here could unlock it. Start it in a terminal to "
+                                "type its passphrase, or give it a container secret (unlock_secret_file in puddle.yaml, or "
+                                "PUDDLE_UNLOCK_SECRET_FILE). It answers nothing until then.");
+    while (!g_stop)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    return 0;
+}
+
+/* The ways in there are, and changing them: --unlock-methods, --passphrase, --add-secret, --forget KIND. */
+static int unlock_methods(const puddle_config *cfg, const char *change)
+{
+    char err[512], kinds[256];
+    if (need_unlocked(cfg) != 0)
+        return 1;
+    puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, sizeof err);
+    if (!st) {
+        fprintf(stderr, "puddled: %s\n", err);
+        return 1;
+    }
+    int rc = 1;
+    unsigned char hk[32];
+    if (!puddle_keyring_exists(st)) {
+        puddle_storage_close(st);
+        return setup_here(cfg) == 0 ? 0 : 1;
+    }
+    if (puddle_storage_history_key(st, hk) != 0) {
+        fprintf(stderr, "puddled: it isn't unlocked.\n");
+        goto out;
+    }
+    if (!strcmp(change, "list")) {
+        rc = 0;
+    } else if (!strcmp(change, "passphrase")) {
+        char pass[512];
+        if (!puddle_console_interactive()) {
+            fprintf(stderr, "puddled: --passphrase needs a terminal.\n");
+            goto out;
+        }
+        rc = new_passphrase(pass, sizeof pass) == 0 && puddle_keyring_set_passphrase(st, hk, pass, 0, err, sizeof err) == 0 ? 0 : 1;
+        OPENSSL_cleanse(pass, sizeof pass);
+    } else if (!strcmp(change, "secret")) {
+        const char *file = puddle_config_secret_file(cfg);
+        if (!*file) {
+            fprintf(stderr, "puddled: say where the secret is first: unlock_secret_file in puddle.yaml, or PUDDLE_UNLOCK_SECRET_FILE.\n");
+            goto out;
+        }
+        FILE *f = fopen(file, "rb");
+        char secret[4096];
+        size_t n = f ? fread(secret, 1, sizeof secret, f) : 0;
+        if (f)
+            fclose(f);
+        while (n && (secret[n - 1] == '\n' || secret[n - 1] == '\r'))
+            n--;
+        if (!f || n == sizeof secret) {
+            fprintf(stderr, "puddled: cannot read %s\n", file);
+            goto out;
+        }
+        rc = puddle_keyring_set_secret(st, hk, secret, n, err, sizeof err) == 0 ? 0 : 1;
+        OPENSSL_cleanse(secret, sizeof secret);
+    } else {
+        int r = puddle_keyring_remove(st, change, err, sizeof err);
+        if (r == 1)
+            snprintf(err, sizeof err, "there is no way in of the kind \"%s\"", change);
+        rc = r == 0 ? 0 : 1;
+    }
+    if (rc != 0 && err[0])
+        fprintf(stderr, "puddled: %s\n", err);
+    if (puddle_keyring_kinds(st, kinds, sizeof kinds) == 0)
+        printf("This Puddle unlocks with: %s\n(identity: your recovery phrase, always.)\n", kinds);
+out:
+    OPENSSL_cleanse(hk, sizeof hk);
+    puddle_storage_close(st);
+    return rc;
+}
+
 /* Change the keys. Two steps, so that quitting part way costs nothing: the old phrase keeps working until
  * the new one has been written down. */
 static int roll_keys(const puddle_config *cfg)
@@ -136,6 +330,10 @@ static int roll_keys(const puddle_config *cfg)
     puddle_store *lock = puddle_store_open(cfg->data_dir, err, sizeof err);
     if (!lock) {
         fprintf(stderr, "puddled: %s\n(Stop the running Puddle first; it would keep using the old keys.)\n", err);
+        return 1;
+    }
+    if (need_unlocked(cfg) != 0) {
+        puddle_store_close(lock);
         return 1;
     }
     puddle_identity *id = puddle_identity_open(cfg->data_dir, err, sizeof err);
@@ -470,6 +668,8 @@ static int levee_leave(const puddle_config *cfg)
 static int write_backup(const puddle_config *cfg, const char *path)
 {
     char err[512];
+    if (need_unlocked(cfg) != 0)
+        return 1;
     puddle_identity *id = puddle_identity_open(cfg->data_dir, err, sizeof err);
     if (!id) {
         fprintf(stderr, "puddled: %s\n", err);
@@ -515,6 +715,8 @@ static int restore_backup(const puddle_config *cfg, const char *path)
         fprintf(stderr, "puddled: %s\n", err);
         return 1;
     }
+    if (setup_here(cfg) < 0)
+        return 1;
     printf("Restored your Puddle %s here: identity, friends, chats, files, phones and profiles.\n"
            "This computer's puddle.yaml is unchanged; the one from the backup is beside it, as puddle.yaml.from-backup.\n"
            "Make sure `advertise` says where friends reach you now: when it changes, they are told.\n"
@@ -571,6 +773,8 @@ static int restore_identity(const puddle_config *cfg, const char *chain_path)
     puddle_identity_id(id, uid);
     puddle_identity_public(id, NULL, NULL, &seq);
     puddle_identity_close(id);
+    if (setup_here(cfg) < 0)
+        return 1;
     printf("Restored your identity %s here.\n"
            "Your recovery phrase is unchanged. If the old computer might be in someone else's hands, change your\n"
            "keys now with `puddled --roll`, so that anything left on it stops working.\n", uid);
@@ -583,6 +787,8 @@ int main(int argc, char **argv)
     int init = 0, roll = 0, restore = 0, wait = 0;
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
     int pair = 0, levee = 0, leave_levee = 0;
+    const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
+    int show_token = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
             path = argv[++i];
@@ -606,6 +812,16 @@ int main(int argc, char **argv)
             levee_link = argv[++i];
         } else if (!strcmp(argv[i], "--leave-levee")) {
             leave_levee = 1;
+        } else if (!strcmp(argv[i], "--owner-token")) {
+            show_token = 1;
+        } else if (!strcmp(argv[i], "--unlock-methods")) {
+            ways = "list";
+        } else if (!strcmp(argv[i], "--passphrase")) {
+            ways = "passphrase";
+        } else if (!strcmp(argv[i], "--add-secret")) {
+            ways = "secret";
+        } else if (!strcmp(argv[i], "--forget") && i + 1 < argc) {
+            ways = argv[++i];
         } else if (!strcmp(argv[i], "--backup") && i + 1 < argc) {
             backup_path = argv[++i];
         } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
@@ -625,10 +841,28 @@ int main(int argc, char **argv)
     }
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
-    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) > 1) {
+    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) +
+            (ways != NULL) + show_token > 1) {
         usage(stderr);
         return 2;
     }
+    if (ways)
+        return unlock_methods(&cfg, ways);
+    if (show_token) { /* for scripts at this computer (curl to the owner API); it is encrypted with the rest */
+        char token[65];
+        if (need_unlocked(&cfg) != 0)
+            return 1;
+        if (puddle_auth_read_token(cfg.data_dir, token) != 0) {
+            fprintf(stderr, "puddled: there is no owner token yet: it is made when the Puddle first starts.\n");
+            return 1;
+        }
+        printf("%s\n", token);
+        OPENSSL_cleanse(token, sizeof token);
+        return 0;
+    }
+    /* what goes through the running Puddle's owner API needs its token, which is encrypted: unlocked here first */
+    if ((pair || accept_digits || levee || levee_link || leave_levee) && need_unlocked(&cfg) != 0)
+        return 1;
     if (roll)
         return roll_keys(&cfg);
     if (restore)
@@ -679,6 +913,8 @@ int main(int argc, char **argv)
         show_phrase(phrase, interactive);
         memset(phrase, 0, sizeof phrase);
         puddle_identity_confirm(cfg.data_dir); /* shown, and (in a terminal) acknowledged */
+        if (setup_here(&cfg) < 0)
+            return 1;
     } else if (init) {
         printf("puddled: an identity already exists in %s; nothing to do.\n", cfg.data_dir);
     }
@@ -686,7 +922,26 @@ int main(int argc, char **argv)
         return 0;
 
 serve:;
-    puddle_server *srv = puddle_server_create(&cfg, err, sizeof err);
+    /* unlock the data folder: quietly, or by asking here; with nothing to unlock it, wait locked */
+    unsigned char hk[32];
+    int unlocked;
+    unlocked = unlock_here(&cfg);
+    if (unlocked == 2 && setup_here(&cfg) == 0) /* from before encryption: encrypted now, if it can be */
+        unlocked = 0;
+    if (unlocked == 1)
+        return wait_locked();
+    if (unlocked < 0)
+        return 1;
+    {
+        puddle_storage *st = puddle_storage_open_files(cfg.data_dir, NULL, 0); /* the key unlocking remembered, if any */
+        int have = st && puddle_storage_history_key(st, hk) == 0;
+        puddle_storage_close(st);
+        if (!have)
+            OPENSSL_cleanse(hk, sizeof hk);
+        unlocked = have;
+    }
+    puddle_server *srv = puddle_server_create_unlocked(&cfg, unlocked ? hk : NULL, err, sizeof err);
+    OPENSSL_cleanse(hk, sizeof hk);
     if (!srv) {
         puddle_log(PUDDLE_LOG_CRITICAL, "cannot start: %s", err);
         return 1;

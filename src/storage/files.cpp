@@ -185,15 +185,15 @@ puddle_file_state puddle_files_state(puddle_files *f, const char *id, int64_t *s
     return PUDDLE_FILE_PARTIAL;
 }
 
-int puddle_files_path(puddle_files *f, const char *id, char *out, size_t cap)
+puddle_reader *puddle_files_reader(puddle_files *f, const char *id)
 {
     if (!puddle_file_id_valid(id))
-        return 1;
+        return NULL;
     std::string p = f->dir + "/" + id;
     if (!puddle_path_is_file(p.c_str()))
-        return 1;
-    snprintf(out, cap, "%s", p.c_str());
-    return 0;
+        return NULL;
+    int fd = puddle_fd_open(p.c_str(), PUDDLE_F_READ);
+    return fd < 0 ? NULL : puddle_reader_from_fd(fd);
 }
 
 int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsigned char **hashes, uint32_t *count)

@@ -122,9 +122,14 @@ To run the headless Puddle in Docker, take [compose.yaml](compose.yaml) and [.en
 and see [Docker](https://www.ezp2p.org/wiki/puddle/docker/) on the wiki:
 
 ```sh
+head -c 32 /dev/urandom | base64 > puddle-unlock.secret   # once: the secret that unlocks it (keep a copy)
 docker compose up -d                      # with PUDDLE_ADVERTISE set in .env
 docker exec -it puddle puddled --init     # once: shows your recovery phrase, then the Puddle starts
 ```
+
+Everything a Puddle keeps is encrypted. The desktop app keeps its key in the system's keychain, or asks you to choose a
+passphrase; a headless one unlocks with a container secret or asks for its passphrase in the terminal. Your recovery
+phrase always unlocks it too.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

@@ -100,8 +100,9 @@ static size_t route_big(void *u, const puddle_request *r, int owner_ok, const un
 {
     (void)u; (void)owner_ok; (void)body; (void)n;
     if (!strcmp(r->path, "/disk") || !strcmp(r->path, "/disk-lost")) { /* read from disk as it is sent */
-        big->fd = puddle_fd_open(disk_path, PUDDLE_F_READ);
-        big->has_file = big->fd >= 0;
+        int fd = puddle_fd_open(disk_path, PUDDLE_F_READ);
+        big->reader = fd < 0 ? NULL : puddle_reader_from_fd(fd);
+        big->has_file = big->reader != NULL;
         big->file_len = 150000;
         if (!strcmp(r->path, "/disk-lost"))
             return 0; /* failed after opening it: it must still be closed */

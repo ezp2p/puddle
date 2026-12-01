@@ -43,6 +43,17 @@ static int upload(puddle_files *f, const unsigned char *b, char id[65])
     return puddle_files_upload_finish(f, tok, id);
 }
 
+/* Where a whole file is on disk, for checking it there: the file store hands out readers (puddle_files_reader), not paths. */
+static int file_path(const char *dir, puddle_files *f, const char *id, char *out, size_t cap)
+{
+    puddle_reader *rd = puddle_files_reader(f, id);
+    if (!rd)
+        return 1;
+    puddle_reader_close(rd);
+    snprintf(out, cap, "%s/files/%s", dir, id);
+    return 0;
+}
+
 int main(void)
 {
     const char *base = getenv("TMPDIR");
@@ -85,7 +96,7 @@ int main(void)
     }
     int64_t size, have;
     CHECK(puddle_files_state(s, id, &size, &have) == PUDDLE_FILE_WHOLE && size == (int64_t)SIZE && have == size);
-    CHECK(puddle_files_path(s, id, path, sizeof path) == 0 && strstr(path, id));
+    CHECK(file_path(sender_dir, s, id, path, sizeof path) == 0 && strstr(path, id));
     CHECK(upload(s, b, again) == 0 && !strcmp(again, id));                                          /* the same bytes: the same file, kept once */
 
     /* ---- notes: lines kept with a file, and thrown away with it ---- */
@@ -124,7 +135,7 @@ int main(void)
         fputs("changed", o);
         fclose(o);
         remove(orig);                                                                               /* then thrown away */
-        CHECK(puddle_files_path(s, id, kept, sizeof kept) == 0);
+        CHECK(file_path(sender_dir, s, id, kept, sizeof kept) == 0);
         unsigned char *c0 = NULL;
         size_t l0 = 0;
         CHECK(puddle_files_read_chunk(s, id, 0, &c0, &l0) == 0 && l0 == PUDDLE_FILE_CHUNK && !memcmp(c0, b, l0)); /* unchanged */
@@ -141,7 +152,7 @@ int main(void)
         close(fd);
         CHECK(puddle_files_state(s, id2, NULL, NULL) == PUDDLE_FILE_WHOLE);
         struct stat st;
-        CHECK(puddle_files_path(s, id2, kept, sizeof kept) == 0 && stat(kept, &st) == 0 && (st.st_mode & 077) == 0); /* the owner's only */
+        CHECK(file_path(sender_dir, s, id2, kept, sizeof kept) == 0 && stat(kept, &st) == 0 && (st.st_mode & 077) == 0); /* the owner's only */
         CHECK(puddle_files_remove(s, id2) == 0);
         remove(orig);
         free(b2);
@@ -190,7 +201,7 @@ int main(void)
     }
     CHECK(puddle_files_fetch_finish(r, id) == 0);
     CHECK(puddle_files_state(r, id, &size, &have) == PUDDLE_FILE_WHOLE && have == (int64_t)SIZE);
-    CHECK(puddle_files_path(r, id, path, sizeof path) == 0);
+    CHECK(file_path(receiver_dir, r, id, path, sizeof path) == 0);
     {
         FILE *fp = fopen(path, "rb");
         unsigned char *got = malloc(SIZE + 1);
@@ -213,7 +224,7 @@ int main(void)
     }
     CHECK(puddle_files_remove(r, id) == 0 && puddle_files_state(r, id, NULL, NULL) == PUDDLE_FILE_ABSENT);
     CHECK(puddle_files_remove(r, id) == 0);
-    CHECK(puddle_files_state(r, "nothex", NULL, NULL) == PUDDLE_FILE_ABSENT && puddle_files_path(r, "../etc", path, sizeof path) == 1);
+    CHECK(puddle_files_state(r, "nothex", NULL, NULL) == PUDDLE_FILE_ABSENT && puddle_files_reader(r, "../etc") == NULL);
 
     /* ---- a file stays while a message carries it ---- */
     {

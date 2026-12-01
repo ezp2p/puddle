@@ -27,6 +27,92 @@ static int collect(void *user, const char *key, const char *data, size_t len)
 static int stop_at_first(void *user, const char *key, const char *data, size_t len) { (void)key; (void)data; (void)len; ++*(int *)user; return 1; }
 static int has(const seen *s, const char *key) { for (int i = 0; i < s->n; i++) if (!strcmp(s->keys[i], key)) return 1; return 0; }
 
+typedef struct { int n; char names[16][64]; int folder[16]; } listed;
+static int list_cb(void *user, const char *name, int is_folder)
+{
+    listed *l = user;
+    if (l->n < 16) { snprintf(l->names[l->n], 64, "%s", name); l->folder[l->n++] = is_folder; }
+    return 0;
+}
+static int listed_has(const listed *l, const char *name, int folder)
+{
+    for (int i = 0; i < l->n; i++) if (!strcmp(l->names[i], name)) return l->folder[i] == folder;
+    return 0;
+}
+
+/* Blobs, readers and writers: the same for every driver. */
+static void blobs(puddle_storage *s)
+{
+    char *data;
+    size_t len;
+    CHECK(puddle_blob_get(s, "ponds/p1/pond.json", 0, &data, &len) == 1 && data == NULL);       /* nothing yet */
+    CHECK(puddle_blob_exists(s, "ponds") == 0 && puddle_blob_exists(s, "ponds/p1/pond.json") == 0);
+    CHECK(puddle_blob_put(s, "ponds/p1/pond.json", "{}", 2) == 0);                               /* folders made as needed */
+    CHECK(puddle_blob_exists(s, "ponds") == 2 && puddle_blob_exists(s, "ponds/p1") == 2 && puddle_blob_exists(s, "ponds/p1/pond.json") == 1);
+    CHECK(puddle_blob_get(s, "ponds/p1/pond.json", 0, &data, &len) == 0 && len == 2 && !strcmp(data, "{}"));
+    free(data);
+    CHECK(puddle_blob_get(s, "ponds/p1/pond.json", 1, &data, &len) == -1 && errno == EFBIG);     /* longer than asked for */
+    /* appending: made if missing, added to the end */
+    CHECK(puddle_blob_append(s, "ponds/p1/1.jsonl", "a\n", 2) == 0 && puddle_blob_append(s, "ponds/p1/1.jsonl", "b\n", 2) == 0);
+    CHECK(puddle_blob_get(s, "ponds/p1/1.jsonl", 0, &data, &len) == 0 && len == 4 && !memcmp(data, "a\nb\n", 4));
+    free(data);
+    /* listing: names once each, folders said */
+    listed l = { 0 };
+    CHECK(puddle_blob_list(s, "ponds/p1", list_cb, &l) == 0 && l.n == 2 && listed_has(&l, "pond.json", 0) && listed_has(&l, "1.jsonl", 0));
+    memset(&l, 0, sizeof l);
+    CHECK(puddle_blob_list(s, "", list_cb, &l) == 0 && listed_has(&l, "ponds", 1));
+    memset(&l, 0, sizeof l);
+    CHECK(puddle_blob_list(s, "nothing/here", list_cb, &l) == 0 && l.n == 0);
+    /* reading from any offset */
+    puddle_reader *r = puddle_blob_open(s, "ponds/p1/1.jsonl");
+    char buf[8];
+    CHECK(r && puddle_reader_size(r) == 4);
+    CHECK(r && puddle_reader_read(r, 2, buf, sizeof buf) == 2 && !memcmp(buf, "b\n", 2));
+    CHECK(r && puddle_reader_read(r, 9, buf, sizeof buf) == 0);                                   /* past the end */
+    if (r) puddle_reader_close(r);
+    errno = 0;
+    CHECK(puddle_blob_open(s, "ponds/p1/none") == NULL && errno == ENOENT);
+    CHECK(puddle_blob_open(s, "ponds/p1") == NULL);                                               /* a folder is not a blob */
+    /* moving a folder: in one step, never over something */
+    CHECK(puddle_blob_put(s, "identity.new-1/keys", "k", 1) == 0 && puddle_blob_put(s, "identity.new-1/chain.jsonl", "c", 1) == 0);
+    CHECK(puddle_blob_move(s, "identity.new-1", "identity") == 0);
+    CHECK(puddle_blob_exists(s, "identity.new-1") == 0 && puddle_blob_exists(s, "identity/keys") == 1 && puddle_blob_exists(s, "identity/chain.jsonl") == 1);
+    CHECK(puddle_blob_put(s, "other/keys", "k", 1) == 0 && puddle_blob_move(s, "other", "identity") == -1 && errno == EEXIST);
+    CHECK(puddle_blob_move(s, "ponds/p1/1.jsonl", "ponds/p1/2.jsonl") == 0 && puddle_blob_exists(s, "ponds/p1/2.jsonl") == 1);
+    /* removing */
+    CHECK(puddle_blob_remove(s, "ponds/p1/2.jsonl") == 0 && puddle_blob_exists(s, "ponds/p1/2.jsonl") == 0);
+    CHECK(puddle_blob_remove(s, "ponds/p1/2.jsonl") == 0);                                        /* also when gone */
+    CHECK(puddle_blob_remove_all(s, "ponds") == 0 && puddle_blob_exists(s, "ponds") == 0 && puddle_blob_exists(s, "ponds/p1/pond.json") == 0);
+    CHECK(puddle_blob_remove_all(s, "ponds") == 0);
+    /* writing a piece at a time: nothing there until committed, all of it after */
+    CHECK(puddle_blob_put(s, "files/f1", "old", 3) == 0);
+    puddle_blob_writer *w = puddle_blob_create(s, "files/f1");
+    CHECK(w && puddle_blob_write(w, "ne", 2) == 0 && puddle_blob_write(w, "w!", 2) == 0);
+    CHECK(puddle_blob_get(s, "files/f1", 0, &data, &len) == 0 && len == 3 && !memcmp(data, "old", 3));
+    free(data);
+    CHECK(w && puddle_blob_commit(w) == 0);
+    CHECK(puddle_blob_get(s, "files/f1", 0, &data, &len) == 0 && len == 4 && !memcmp(data, "new!", 4));
+    free(data);
+    w = puddle_blob_create(s, "files/f1");                                                         /* abandoned: nothing changes */
+    CHECK(w && puddle_blob_write(w, "x", 1) == 0);
+    if (w) puddle_blob_abort(w);
+    CHECK(puddle_blob_get(s, "files/f1", 0, &data, &len) == 0 && len == 4);
+    free(data);
+    memset(&l, 0, sizeof l);
+    CHECK(puddle_blob_list(s, "files", list_cb, &l) == 0 && l.n == 1);                              /* no temp file left behind */
+    /* records are blobs at their places */
+    CHECK(puddle_record_put(s, "people", "bob", "{}", 2) == 0 && puddle_blob_exists(s, "state/people/bob.json") == 1);
+    CHECK(puddle_record_put(s, "state", "levee.json", "{}", 2) == 0 && puddle_blob_exists(s, "state/levee.json") == 1);
+    /* paths that could reach outside the data folder are refused */
+    const char *bad[] = { "", "/etc/passwd", "../x", "a/../b", "a//b", "a/", ".hidden", "a/.b", "a b", "x\\y" };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        errno = 0;
+        CHECK(puddle_blob_put(s, bad[i], "x", 1) == -1 && errno == EINVAL);
+        CHECK(puddle_blob_get(s, bad[i], 0, &data, &len) == -1 && puddle_blob_exists(s, bad[i]) == 0);
+        CHECK(puddle_blob_create(s, bad[i]) == NULL && puddle_blob_open(s, bad[i]) == NULL);
+    }
+}
+
 /* The same checks for every driver: what one keeps, the other keeps the same way. */
 static void contract(puddle_storage *s)
 {
@@ -80,12 +166,23 @@ int main(void)
     driver = "memory";
     puddle_storage *m = puddle_storage_open_memory();
     contract(m);
+    blobs(m);
     puddle_storage_close(m);
 
     driver = "files";
+    char nothing[700];
+    snprintf(nothing, sizeof nothing, "%s/not-yet", root);
+    puddle_storage *n = puddle_storage_open_files(nothing, err, sizeof err);                     /* opening makes nothing */
+    CHECK(n != NULL && !puddle_path_exists(nothing));
+    puddle_storage_close(n);
     puddle_storage *f = puddle_storage_open_files(root, err, sizeof err);
     CHECK(f != NULL);
     contract(f);
+    blobs(f);
+    snprintf(path, sizeof path, "%s/files/f1", root);                                            /* where blobs go: by their path */
+    CHECK(puddle_path_is_file(path));
+    snprintf(path, sizeof path, "%s/identity/keys", root);
+    CHECK(puddle_path_is_file(path));
     /* where the files driver puts things: the layout docs/storage.md describes */
     snprintf(path, sizeof path, "%s/state/streams/alice.json", root);
     CHECK(puddle_path_is_file(path));

@@ -249,7 +249,7 @@ int main(void)
     ss = puddle_streams_open(data, err, sizeof err);
     puddle_outbox_hooks hooks = { .send = puddle_federation_send, .identity = me.id, .now_ms = now_cb };
     ob = puddle_outbox_open(data, &hooks, err, sizeof err);
-    ctx = (puddle_ctx){ .courier = &puddle_federation_courier, .config = &cfg, .identity = me.id, .streams = ss, .outbox = ob, .replay = puddle_replay_new(4096), .now_ms = now_cb,
+    ctx = (puddle_ctx){ .courier = &puddle_federation_courier, .config = &cfg, .storage = puddle_storage_open_files(data, err, sizeof err), .identity = me.id, .streams = ss, .outbox = ob, .replay = puddle_replay_new(4096), .now_ms = now_cb,
                         .peer_key = puddle_streams_peer_key, .peer_key_user = ss };
     st_use(me.id);
     R = (puddle_router){ .ctx = &ctx };

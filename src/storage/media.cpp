@@ -1,6 +1,5 @@
 #include "storage/media.h"
 
-#include "platform/fsutil.h"
 #include "base/hash.h"
 
 #include <errno.h>
@@ -38,57 +37,46 @@ int puddle_media_hash_valid(const char *hash)
     return 1;
 }
 
-static int path_of(const char *data_dir, const char *hash, char *out, size_t cap)
+static int path_of(const char *hash, char out[80])
 {
     if (!puddle_media_hash_valid(hash))
         return -1;
-    int n = snprintf(out, cap, "%s/media/%s", data_dir, hash);
-    return n > 0 && (size_t)n < cap ? 0 : -1;
+    snprintf(out, 80, "media/%s", hash);
+    return 0;
 }
 
-int puddle_media_have(const char *data_dir, const char *hash)
+int puddle_media_have(puddle_storage *storage, const char *hash)
 {
-    char path[1200];
-    return path_of(data_dir, hash, path, sizeof path) == 0 && puddle_path_is_file(path);
+    char path[80];
+    return path_of(hash, path) == 0 && puddle_blob_exists(storage, path) == 1;
 }
 
-int puddle_media_read(const char *data_dir, const char *hash, size_t max, unsigned char **data, size_t *len, char mime[40])
+int puddle_media_read(puddle_storage *storage, const char *hash, size_t max, unsigned char **data, size_t *len, char mime[40])
 {
-    char path[1200];
-    if (path_of(data_dir, hash, path, sizeof path) != 0)
+    char path[80];
+    if (path_of(hash, path) != 0)
         return 1;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return errno == ENOENT ? 1 : -1;
-    int64_t fsize = puddle_path_size(path); /* named by its hash: nobody replaces it under us */
-    if (fsize <= 0 || (uint64_t)fsize > max) {
-        fclose(f);
-        return -1;
-    }
-    size_t n = (size_t)fsize;
-    unsigned char *buf = (unsigned char *)malloc(n);
-    if (!buf || fread(buf, 1, n, f) != n) {
-        free(buf);
-        fclose(f);
-        return -1;
-    }
-    fclose(f);
-    const char *m = puddle_image_sniff(buf, n);
+    char *buf;
+    size_t n;
+    int rc = puddle_blob_get(storage, path, max, &buf, &n);
+    if (rc != 0)
+        return rc; /* 1 none, -1 unreadable or longer than `max` */
+    const char *m = n ? puddle_image_sniff((const unsigned char *)buf, n) : NULL;
     if (!m) { /* not an image: it is not served as one */
         free(buf);
         return -1;
     }
     snprintf(mime, 40, "%s", m);
-    *data = buf;
+    *data = (unsigned char *)buf;
     *len = n;
     return 0;
 }
 
-int puddle_media_store(const char *data_dir, const char *hash, const unsigned char *data, size_t len, uint64_t expected_size,
+int puddle_media_store(puddle_storage *storage, const char *hash, const unsigned char *data, size_t len, uint64_t expected_size,
                        const char *expected_mime, char *err, size_t errlen)
 {
-    char path[1200], dir[1100], got[65];
-    if (path_of(data_dir, hash, path, sizeof path) != 0) {
+    char path[80], got[65];
+    if (path_of(hash, path) != 0) {
         seterr(err, errlen, "not a hash");
         return -1;
     }
@@ -106,10 +94,9 @@ int puddle_media_store(const char *data_dir, const char *hash, const unsigned ch
         seterr(err, errlen, "it is not an image of the kind it was said to be");
         return -1;
     }
-    if (puddle_media_have(data_dir, hash))
+    if (puddle_media_have(storage, hash))
         return 0;
-    snprintf(dir, sizeof dir, "%s/media", data_dir);
-    if (puddle_mkdir_p(dir) != 0 || puddle_write_file_atomic(dir, path, data, len) != 0) {
+    if (puddle_blob_put(storage, path, data, len) != 0) {
         seterr(err, errlen, "cannot save it");
         return -1;
     }

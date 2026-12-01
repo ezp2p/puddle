@@ -4,7 +4,7 @@
 /* Profiles: how the owner appears to others (docs/profiles.md). The owner has several (work, friends, family...), each a
  * YAML file in profiles/<id>.yaml beside puddle.yaml, and chooses which one each place sees: a direct conversation with someone,
  * a group, later a Pond. Nothing is shown anywhere the owner has not chosen a profile for: that choice is their consent
- * for it to be sent there. Images live in <data_dir>/media/<sha256> and a profile names them by hash. */
+ * for it to be sent there. Images live in media/<sha256> in the data folder (storage/media.h) and a profile names them by hash. */
 
 #include "core/config.h"
 #include "storage/storage.h"
@@ -98,6 +98,9 @@ typedef struct puddle_profiles puddle_profiles;
  * otherwise `old_default` is "". With nothing to import, one profile named after the OS account is made, shown to no one.
  * NULL with a message in `err` if the folder cannot be made or an imported file cannot be read. */
 puddle_profiles *puddle_profiles_open(const puddle_config *cfg, char old_default[PUDDLE_PROFILE_ID_MAX + 1], char *err, size_t errlen);
+/* The same, keeping what belongs in the data folder in `storage`, which must outlive it. */
+puddle_profiles *puddle_profiles_open_with(const puddle_config *cfg, puddle_storage *storage, char old_default[PUDDLE_PROFILE_ID_MAX + 1],
+                                           char *err, size_t errlen);
 void puddle_profiles_close(puddle_profiles *p);
 
 /* The ids, sorted, into `ids` (up to `cap`). Returns how many there are. */

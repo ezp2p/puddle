@@ -114,8 +114,12 @@ bool Chats::attach(const QUrl &base, const QString &tokenFile, const QString &ce
     QFile f(tokenFile);
     if (!f.open(QIODevice::ReadOnly))
         return false;
-    const QByteArray token = f.readAll().trimmed();
-    if (!api_.configure(base, token, certFile))
+    return attachWithToken(base, f.readAll().trimmed(), certFile);
+}
+
+bool Chats::attachWithToken(const QUrl &base, const QByteArray &token, const QString &certFile)
+{
+    if (token.isEmpty() || !api_.configure(base, token, certFile))
         return false;
     timer_.start();
     refresh();
