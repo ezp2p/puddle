@@ -1,4 +1,7 @@
 // The app's Backend against the real core, without a UI: the first-run state machine.
+#include <QElapsedTimer>
+#include <QThread>
+#include <QEventLoop>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -19,6 +22,19 @@ extern "C" {
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
+
+// The Puddle is made off the window's thread (it may first encrypt what it kept before): wait for it.
+static bool started(Backend &b)
+{
+    QElapsedTimer t;
+    t.start();
+    while (b.starting() && t.elapsed() < 60000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    QCoreApplication::processEvents();
+    return b.running();
+}
 
 static bool port_open(int port)
 {
@@ -108,7 +124,7 @@ int main(int argc, char **argv)
         CHECK(!b.choosePassphrase("a test passphrase", "a different one").isEmpty());
         CHECK(b.unlock("a test passphrase").isEmpty() && b.unlockState() == "choose"); /* not what is asked now */
         CHECK(b.choosePassphrase("a test passphrase", "a test passphrase").isEmpty());
-        CHECK(b.unlockState().isEmpty() && b.running() && b.error().isEmpty());
+        CHECK(b.unlockState().isEmpty() && started(b) && b.error().isEmpty());
         CHECK(QFile(dataDir + "/keyring.json").exists());
         {
             QFile keys(dataDir + "/identity/keys");
@@ -136,7 +152,7 @@ int main(int argc, char **argv)
         CHECK(!b.needsSetup() && !b.running() && b.unlockState() == "ask" && !port_open(port));
         CHECK(!b.unlock("not the passphrase").isEmpty() && !b.running());
         CHECK(b.unlock("a test passphrase").isEmpty() && b.unlockState().isEmpty());
-        CHECK(b.running() && b.error().isEmpty() && port_open(port));
+        CHECK(started(b) && b.error().isEmpty() && port_open(port));
         CHECK(b.createIdentity().isEmpty() && !b.finishSetup()); // can't be tricked into making a second one
     }
     CHECK(chain_of(dataDir) == chainBefore);                   // the identity is untouched
@@ -147,12 +163,12 @@ int main(int argc, char **argv)
         CHECK(!b.unlock(secondPhrase).isEmpty());              // an earlier identity's phrase: not this one's
         CHECK(b.unlock(thirdPhrase).isEmpty() && b.unlockState() == "choose" && !b.running());
         CHECK(b.choosePassphrase("a new passphrase", "a new passphrase").isEmpty());
-        CHECK(b.unlockState().isEmpty() && b.running() && port_open(port));
+        CHECK(b.unlockState().isEmpty() && started(b) && port_open(port));
     }
     {
         Backend b;
         CHECK(!b.unlock("a test passphrase").isEmpty());       // the old one no longer
-        CHECK(b.unlock("a new passphrase").isEmpty() && b.running());
+        CHECK(b.unlock("a new passphrase").isEmpty() && started(b));
     }
     CHECK(chain_of(dataDir) == chainBefore);
 
@@ -179,7 +195,7 @@ int main(int argc, char **argv)
         CHECK(b.restoreIdentity(thirdPhrase, QUrl::fromLocalFile(chainCopy)).isEmpty()); // restored; a passphrase before it starts
         CHECK(!b.needsSetup() && b.unlockState() == "choose" && !b.running());
         CHECK(b.choosePassphrase("a second passphrase", "a second passphrase").isEmpty());
-        CHECK(b.running() && b.hasLocalPuddle() && chain_of(dataDir2) == chainBefore);
+        CHECK(started(b) && b.hasLocalPuddle() && chain_of(dataDir2) == chainBefore);
     }
     writeConfig(QString("address: 127.0.0.1\nport: %1\ndata_dir: %2\nprofiles:\n").arg(port).arg(dataDir));
 
@@ -194,7 +210,7 @@ int main(int argc, char **argv)
     {   // ---- something wrong with the settings is an error to show, not a setup screen ----
         writeConfig("port: nope\n");
         Backend b;
-        CHECK(!b.needsSetup() && !b.running() && b.error().contains("port"));
+        CHECK(!b.needsSetup() && !started(b) && b.error().contains("port"));
     }
 
     return failures ? 1 : 0;

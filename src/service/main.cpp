@@ -18,6 +18,7 @@
 #include <chrono>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -940,7 +941,25 @@ serve:;
             OPENSSL_cleanse(hk, sizeof hk);
         unlocked = have;
     }
+    /* encrypting what an install kept before (storage/migrate.h) can take a while: a line at each tenth */
+    puddle_server_on_progress(
+        [](void *, const char *stage, uint64_t done, uint64_t total) {
+            static int last = -1;
+            static std::string was;
+            int tenth = total ? (int)(done * 10 / total) : 0;
+            if (was == stage && tenth == last)
+                return;
+            was = stage;
+            last = tenth;
+            if (strcmp(stage, "encrypt") == 0)
+                puddle_log(PUDDLE_LOG_INFO, "encrypting what was kept before: %d%%", tenth * 10);
+            else if (strcmp(stage, "chats") == 0)
+                puddle_log(PUDDLE_LOG_INFO, "moving chats to their new folders: %llu of %llu", (unsigned long long)done,
+                           (unsigned long long)total);
+        },
+        NULL);
     puddle_server *srv = puddle_server_create_unlocked(&cfg, unlocked ? hk : NULL, err, sizeof err);
+    puddle_server_on_progress(NULL, NULL);
     OPENSSL_cleanse(hk, sizeof hk);
     if (!srv) {
         puddle_log(PUDDLE_LOG_CRITICAL, "cannot start: %s", err);

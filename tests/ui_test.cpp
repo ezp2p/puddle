@@ -1,5 +1,8 @@
 // The app's window, driven like a person would: real mouse and key events on the real QML, against a real Puddle (the
 // app's Backend) and a second real Puddle that plays the friend. Offscreen.
+#include <QElapsedTimer>
+#include <QThread>
+#include <QEventLoop>
 #include <QClipboard>
 #include <QDateTime>
 #include <QFile>
@@ -36,6 +39,19 @@ extern "C" {
 #include <atomic>
 
 static int failures;
+
+// The Puddle is made off the window's thread (it may first encrypt what it kept before): wait for it.
+static bool started(Backend &b)
+{
+    QElapsedTimer t;
+    t.start();
+    while (b.starting() && t.elapsed() < 60000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    QCoreApplication::processEvents();
+    return b.running();
+}
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
 
 static QQuickWindow *win;
@@ -261,7 +277,7 @@ int main(int argc, char **argv)
         CHECK(!phrase.isEmpty());
         CHECK(backend.finishSetup());
     }
-    CHECK(backend.running() && backend.error().isEmpty() && backend.hasLocalPuddle());
+    CHECK(started(backend) && backend.error().isEmpty() && backend.hasLocalPuddle());
     CHECK(!backend.unchoose()); /* a Puddle runs here: only Settings, with a restart, asks again */
     CHECK(backend.myLink().startsWith(QString("127.0.0.1:%1?k=").arg(port)) && backend.myLink().size() == QString("127.0.0.1:%1?k=").arg(port).size() + 52);
     Chats &A = *backend.chats();

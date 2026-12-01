@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QVariantMap>
 #include <QStringListModel>
+#include <array>
 #include <memory>
 #include <thread>
 
@@ -40,6 +41,12 @@ class Backend : public QObject {
     // The data folder is encrypted (core/keyring.h): "" once unlocked (or nothing to unlock yet), "ask" for the passphrase,
     // "choose" one when there is no system keychain to keep the key in. The Puddle starts once it is unlocked.
     Q_PROPERTY(QString unlockState READ unlockState NOTIFY unlockChanged)
+    // Starting the Puddle, while it encrypts what it kept before (storage/migrate.h): the stage ("backup", "chats", "encrypt"; ""
+    // while there is none to show), how far (0 to 1, -1 unknown), and where the backup made first is
+    Q_PROPERTY(bool starting READ starting NOTIFY startingChanged)
+    Q_PROPERTY(QString startStage READ startStage NOTIFY startingChanged)
+    Q_PROPERTY(double startProgress READ startProgress NOTIFY startingChanged)
+    Q_PROPERTY(QString migrationBackup READ migrationBackup NOTIFY startingChanged)
     // An earlier setup showed a phrase but was never confirmed; it will be started again.
     Q_PROPERTY(bool setupRedo READ setupRedo NOTIFY needsSetupChanged)
     // True once the app has been asked to quit (Cmd+Q, session end, ...), so the
@@ -110,6 +117,10 @@ public:
     double micLevel() const { return micLevel_; }
     bool needsSetup() const { return needsSetup_; }
     QString unlockState() const { return unlockState_; }
+    bool starting() const { return launcher_.joinable(); }
+    QString startStage() const { return startStage_; }
+    double startProgress() const { return startProgress_; }
+    QString migrationBackup() const { return migrationBackup_; }
     bool setupRedo() const { return setupRedo_; }
     bool quitting() const { return quitting_; }
     QVariantMap themeValues() const { return theme_; }
@@ -176,6 +187,7 @@ signals:
     void errorChanged();
     void needsSetupChanged();
     void unlockChanged();
+    void startingChanged();
     void modeChanged();
     void backingUpChanged();
     void backupFinished(const QString &error, const QString &file, bool handover);
@@ -190,7 +202,8 @@ protected:
 private:
     Phone *phone_ = nullptr;
     void startServer();                        // unlocks the data folder first, or asks to (unlockState)
-    void launchServer(const unsigned char *hk); // the Puddle itself, with the history key
+    void launchServer(const unsigned char *hk); // the Puddle itself, with the history key, made off the window's thread
+    void launched(puddle_server *srv, const QString &err); // then, back on it
     void stopServer();
     QString retireHere(const QString &address, const QByteArray &seed); // after a handover's backup: this Puddle is put away
     void startHere();   // the owner's Puddle runs in this app: load the config, then set up or start
@@ -223,6 +236,9 @@ private:
     puddle_config cfg_;
     puddle_server *srv_ = nullptr;
     std::thread worker_;
+    std::thread launcher_; // making the Puddle, which may first encrypt what it kept before
+    QString startStage_, migrationBackup_;
+    double startProgress_ = -1;
     QThreadPool takePool_;    // files handed to the Puddle (Chats::setTakeFile), one at a time
     CallAudio audio_;         // a call's microphone and speaker; its frames go through the Puddle (federation/calls.h)
     CallVideo video_;         // and its camera and pictures

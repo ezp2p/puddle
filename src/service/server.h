@@ -5,6 +5,8 @@
 #include "core/identity.h"
 #include "core/profile.h"
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,6 +20,14 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
  * through it, and what should be encrypted and isn't yet is, at start. NULL `hk` is puddle_server_create: nothing is
  * encrypted (tests, and an install that has no way in yet). */
 puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const unsigned char *hk, char *err, size_t errlen);
+
+/* Told how far encrypting a data folder from before has got (storage/migrate.h: `stage` "backup", "chats" or "encrypt"), on the
+ * thread that creates the Puddle, while it does. One listener for the process; NULL stops it. */
+typedef void (*puddle_server_progress_fn)(void *user, const char *stage, uint64_t done, uint64_t total);
+void puddle_server_on_progress(puddle_server_progress_fn fn, void *user);
+/* Where the backup made before encrypting a data folder from before is, if this start made one or carried on from one: "" if
+ * not. */
+const char *puddle_server_migration_backup(puddle_server *s);
 
 struct puddle_store;
 /* Opened by puddle_server_create; valid until puddle_server_destroy. */

@@ -13,6 +13,10 @@
 #include <stdarg.h>
 #include <mutex>
 #include <new>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -911,4 +915,160 @@ int puddle_store_chunks(puddle_store *s, const char *chat_id, puddle_chunk_list 
     }
     s->mu.unlock();
     return rc;
+}
+
+/* ----------------------------------------------------------- chats kept before the history key */
+
+/* A name the shape of a tag (storage.h, puddle_storage_tag): PUDDLE_TAG_LEN of base32 */
+static int tag_shaped(const char *n)
+{
+    if (strlen(n) != PUDDLE_TAG_LEN)
+        return 0;
+    for (const char *p = n; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '2' && *p <= '7')))
+            return 0;
+    return 1;
+}
+
+static std::vector<std::pair<std::string, bool>> names_of(puddle_storage *st, const std::string &dir)
+{
+    std::vector<std::pair<std::string, bool>> out;
+    puddle_blob_list(
+        st, dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            ((std::vector<std::pair<std::string, bool>> *)u)->emplace_back(name, is_folder != 0);
+            return 0;
+        },
+        &out);
+    return out;
+}
+
+/* A day file, whole records only (what follows the last newline is an append that never finished). 0, 1 none, -1. */
+static int day_records(puddle_storage *st, const std::string &path, std::string &out)
+{
+    char *buf;
+    size_t n;
+    int rc = puddle_blob_get_log(st, path.c_str(), MAX_DAYFILE_BYTES, 0, &buf, &n);
+    if (rc != 0)
+        return rc;
+    while (n > 0 && buf[n - 1] != '\n')
+        n--;
+    out.assign(buf, n);
+    OPENSSL_cleanse(buf, n);
+    free(buf);
+    return 0;
+}
+
+/* Is "chats/<name>" a chat kept by its id, from before? Its records say whose they are: a chat's own id there is one from
+ * before, the id whose tag it is a tag folder. With none to go by, a name the shape of a tag is taken for one. */
+static int legacy_folder(puddle_store *s, const char *name)
+{
+    char tag[PUDDLE_TAG_LEN + 1];
+    if (!valid_chat_id(name) || puddle_storage_tag(s->st, "chat", name, tag) != 0 || strcmp(tag, name) == 0)
+        return 0;
+    std::string dir = std::string("chats/") + name;
+    for (const auto &[day, folder] : names_of(s->st, dir)) {
+        if (folder || !is_day_file(day.c_str()))
+            continue;
+        std::string recs;
+        if (day_records(s->st, dir + "/" + day, recs) != 0)
+            continue;
+        for (size_t pos = 0; pos < recs.size();) {
+            size_t nl = recs.find('\n', pos);
+            record r;
+            int ok = parse_record(recs.data() + pos, nl - pos, &r) == 0;
+            pos = nl + 1;
+            if (ok) {
+                OPENSSL_cleanse(&recs[0], recs.size());
+                return strcmp(r.chat, name) == 0;
+            }
+        }
+        OPENSSL_cleanse(&recs[0], recs.size());
+    }
+    return !tag_shaped(name);
+}
+
+static std::vector<std::string> legacy_folders(puddle_store *s)
+{
+    std::vector<std::string> out;
+    if (!puddle_storage_keyed(s->st))
+        return out;
+    for (const auto &[name, folder] : names_of(s->st, "chats"))
+        if (folder && legacy_folder(s, name.c_str()))
+            out.push_back(name);
+    return out;
+}
+
+/* A day in both folders: the old one's records that the new one hasn't, then the new one's, put in its place; then the old one
+ * removed. Stopped between the two, it is done again: the old records are all there then, and nothing is added twice. */
+static int merge_day(puddle_storage *st, const std::string &from, const std::string &to)
+{
+    std::string old_recs, new_recs, out;
+    if (day_records(st, from, old_recs) < 0 || day_records(st, to, new_recs) < 0)
+        return -1;
+    std::unordered_set<std::string_view> have;
+    for (size_t pos = 0; pos < new_recs.size();) {
+        size_t nl = new_recs.find('\n', pos);
+        have.emplace(new_recs.data() + pos, nl - pos);
+        pos = nl + 1;
+    }
+    for (size_t pos = 0; pos < old_recs.size();) {
+        size_t nl = old_recs.find('\n', pos);
+        std::string_view line(old_recs.data() + pos, nl - pos);
+        if (!line.empty() && !have.count(line))
+            out.append(line).push_back('\n');
+        pos = nl + 1;
+    }
+    int rc = 0;
+    if (!out.empty()) {
+        out += new_recs;
+        rc = puddle_blob_put(st, to.c_str(), out.data(), out.size());
+    }
+    if (rc == 0)
+        rc = puddle_blob_remove(st, from.c_str());
+    for (std::string *b : { &old_recs, &new_recs, &out })
+        if (!b->empty())
+            OPENSSL_cleanse(&(*b)[0], b->size());
+    return rc;
+}
+
+size_t puddle_store_legacy_chats(puddle_store *s)
+{
+    std::lock_guard<std::mutex> hold(s->mu);
+    return legacy_folders(s).size();
+}
+
+int puddle_store_move_legacy_chats(puddle_store *s, int (*step)(void *user), void *user)
+{
+    std::lock_guard<std::mutex> hold(s->mu);
+    for (const std::string &name : legacy_folders(s)) {
+        char tag[PUDDLE_TAG_LEN + 1];
+        if (puddle_storage_tag(s->st, "chat", name.c_str(), tag) != 0)
+            return -1;
+        std::string from = "chats/" + name, to = std::string("chats/") + tag;
+        if (puddle_blob_exists(s->st, to.c_str()) == 0) { /* the whole folder, in one step */
+            if (puddle_blob_move(s->st, from.c_str(), to.c_str()) != 0)
+                return -1;
+        } else {
+            for (const auto &[file, folder] : names_of(s->st, from)) {
+                std::string a = from + "/" + file, b = to + "/" + file;
+                int rc = 0;
+                if (!folder && is_day_file(file.c_str()) && puddle_blob_exists(s->st, b.c_str()) == 1)
+                    rc = merge_day(s->st, a, b);
+                else if (puddle_blob_exists(s->st, b.c_str()) == 0)
+                    rc = puddle_blob_move(s->st, a.c_str(), b.c_str());
+                else
+                    puddle_log(PUDDLE_LOG_WARN, "store: %s is in both of a chat's folders: the old one is kept", file.c_str());
+                if (rc != 0)
+                    return -1;
+                if (step && step(user))
+                    return 1;
+            }
+            if (names_of(s->st, from).empty() && puddle_blob_remove_all(s->st, from.c_str()) != 0)
+                return -1;
+        }
+        if (step && step(user))
+            return 1;
+    }
+    return 0;
 }

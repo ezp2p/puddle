@@ -106,6 +106,13 @@ ApplicationWindow {
         backend: root.backend
     }
 
+    // the first start after encryption came in, while what was kept before is encrypted
+    Starting {
+        anchors.fill: parent
+        visible: root.backend.starting && root.backend.startStage !== ""
+        backend: root.backend
+    }
+
     // a phone, or this app using a Puddle elsewhere, before that Puddle has let it in (docs/identity.md, "Devices")
     Loader {
         anchors.fill: parent
