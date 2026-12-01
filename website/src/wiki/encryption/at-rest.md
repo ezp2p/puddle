@@ -144,18 +144,21 @@ arrive while every device is off wait in its inbox, sealed as they came.
 | One key, or one per chat? | One history key per person, shared by their devices. |
 | Hide names? | Chat ids are hidden behind keyed tags on a Nimbus. The day of each chunk, and sizes, stay visible. |
 | State | Becomes an account log, encrypted like the chats. |
+| Ways to unlock, desktop app | The system's keychain (macOS Keychain, Windows DPAPI, the Linux Secret Service), nothing to type. With no keychain (a Linux desktop without a keyring running), a passphrase chosen at setup and typed at each start. *(2026-12-01)* |
+| Ways to unlock, headless | A container secret, from a file (`unlock_secret_file:`, or `PUDDLE_UNLOCK_SECRET_FILE`), so it restarts unattended; otherwise a passphrase typed in the terminal. *(2026-12-01)* |
+| The recovery phrase | Always unlocks it too, wherever a passphrase is asked for: a lost keychain or a forgotten passphrase is never the end. *(2026-12-01)* |
+| A Puddle that can't unlock | Waits, locked, answering nothing, until it is started where it can be. *(2026-12-01)* |
+| The owner token | Encrypted with the rest. So a locked Puddle can't be unlocked over the owner API; that waits for the phone unlock below. *(2026-12-01)* |
+| A phone unlocking a Puddle | Yes, next ([ezp2p/puddle#141](https://github.com/ezp2p/puddle/issues/141)): the phone keeps a wrapping key of its own and seals it to a fresh key the locked Puddle signs, so no passphrase travels. `puddled --unlock` uses the same way. *(2026-12-01)* |
+| Passphrases | scrypt; Argon2id to be assessed ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)). *(2026-12-01)* |
 
 ## Still open
 
-These become issues of their own:
-
-1. **Ways to unlock, and the default for each kind of install.** *Leaning:* the keychain or Keystore on desktops and
-   phones, nothing to type; a passphrase or a container secret for headless `puddled` and a Nimbus on a server; the
-   recovery phrase always as the way back.
-2. **What a locked device does**, and whether a phone may unlock a Puddle Master.
-3. **The owner token**: encrypted with the rest, or left as it is (it works only on that machine, while it runs).
-4. **Migration**: encrypting an existing data folder in place, crash-safe, on first start of the new version.
-5. **Pond and Levee key files** (`pond.key`, `levee.key`): out of scope for this, except perhaps wrapping them.
+1. **Migration** of everything else in an existing data folder, crash-safe ([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139)).
+   The identity's keys and the owner token are already encrypted at the first start that can unlock.
+2. **Pond and Levee key files** ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53),
+   [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)).
+3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
 
 ## Related
 
