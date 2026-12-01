@@ -227,9 +227,23 @@ int puddle_keyring_create(puddle_storage *st, const unsigned char enc_pub[32], u
         seterr(err, errlen, "this data folder has a keyring already");
         return -1;
     }
+    if (puddle_history_key_new(hk) != 0) {
+        seterr(err, errlen, "cannot make a history key");
+        return -1;
+    }
+    return puddle_keyring_create_with(st, enc_pub, hk, err, errlen);
+}
+
+int puddle_keyring_create_with(puddle_storage *st, const unsigned char enc_pub[32], const unsigned char hk[32], char *err,
+                               size_t errlen)
+{
+    if (puddle_keyring_exists(st)) {
+        seterr(err, errlen, "this data folder has a keyring already");
+        return -1;
+    }
     Ring r;
     char kid[PUDDLE_HISTORY_KID_LEN + 1];
-    if (puddle_history_key_new(hk) != 0 || puddle_history_kid(hk, kid) != 0) {
+    if (puddle_history_kid(hk, kid) != 0) {
         seterr(err, errlen, "cannot make a history key");
         return -1;
     }

@@ -2,7 +2,9 @@
 
 #include "base/encoding.h"
 #include "base/json.h"
+#include "base/history.h"
 #include "base/seal.h"
+#include "core/keyring.h"
 #include "storage/storage.h"
 
 #include <openssl/crypto.h>
@@ -383,7 +385,9 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
         std::sort(blobs.begin(), blobs.end());
         for (size_t i = 0; ok && i < blobs.size(); i++) {
             const std::string &rel = blobs[i];
-            bool skip = rel == "state/owner-token" || rel == "keyring.json" || /* a new computer makes its own ways in */ (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
+            /* keyring.json goes: it holds the history key sealed to the identity, which the phrase opens, so what is restored is
+             * kept under the same key (and its chats under the same tags). The other ways in are the old computer's. */
+            bool skip = rel == "state/owner-token" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
                         (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0) ||
                         std::find(skip_files.begin(), skip_files.end(), rel) != skip_files.end();
             for (const auto &f : skip_folders)
@@ -470,9 +474,9 @@ extern "C" int puddle_backup_restore(const puddle_config *cfg, const char *path,
     const std::string hinfo = info_of(info.id, info.seq, info.made_ms);
     puddle_hpke ctx;
     int rc = puddle_hpke_receiver(enc, sk, hinfo.data(), hinfo.size(), &ctx) || puddle_hpke_export(&ctx, LABEL, strlen(LABEL), key, 32);
-    OPENSSL_cleanse(sk, sizeof sk);
     OPENSSL_cleanse(&ctx, sizeof ctx);
     if (rc) {
+        OPENSSL_cleanse(sk, sizeof sk);
         seterr(err, errlen, "cannot open that backup");
         return -1;
     }
@@ -487,6 +491,7 @@ extern "C" int puddle_backup_restore(const puddle_config *cfg, const char *path,
         fs::permissions(stage, fs::perms::owner_all, ec);
     if (ec) {
         OPENSSL_cleanse(key, sizeof key);
+        OPENSSL_cleanse(sk, sizeof sk);
         seterr(err, errlen, "cannot make %s: %s", stage.string().c_str(), ec.message().c_str());
         return -1;
     }
@@ -600,6 +605,7 @@ extern "C" int puddle_backup_restore(const puddle_config *cfg, const char *path,
     }
     OPENSSL_cleanse(key, sizeof key);
     if (failed || !fs::is_directory(stage / "data" / "identity")) {
+        OPENSSL_cleanse(sk, sizeof sk);
         fs::remove_all(stage, ec);
         seterr(err, errlen, "%s", why.empty() ? "that backup has no identity in it" : why.c_str());
         return -1;
@@ -626,11 +632,56 @@ extern "C" int puddle_backup_restore(const puddle_config *cfg, const char *path,
             moves.push_back(std::move(m));
     }
     std::stable_partition(moves.begin(), moves.end(), [](const Move &m) { return m.blob.rfind("identity/", 0) != 0; }); /* identity/ last */
+
+    /* the history key: the backup's, which the phrase opens (sealed to the identity in its keyring), so everything comes back
+     * under the key it was kept under; a backup from before encryption has none, and a new one is made */
+    unsigned char hk[PUDDLE_HISTORY_KEY_LEN];
+    {
+        const fs::path kr = stage / "data" / "keyring.json";
+        int got = 1;
+        if (fs::exists(kr, ec)) {
+            std::ifstream in(kr, std::ios::binary);
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            puddle_storage *mem = puddle_storage_open_memory();
+            got = mem && puddle_blob_put(mem, PUDDLE_KEYRING_FILE, text.data(), text.size()) == 0
+                      ? puddle_keyring_open_identity(mem, sk, hk, err, errlen)
+                      : -1;
+            puddle_storage_close(mem);
+            if (got != 0) {
+                OPENSSL_cleanse(sk, sizeof sk);
+                fs::remove_all(stage, ec);
+                if (got == 1 || !err || !*err)
+                    seterr(err, errlen, "that backup's history key doesn't open with this recovery phrase");
+                return -1;
+            }
+        } else if (puddle_history_key_new(hk) != 0) {
+            OPENSSL_cleanse(sk, sizeof sk);
+            fs::remove_all(stage, ec);
+            seterr(err, errlen, "cannot make a history key");
+            return -1;
+        }
+    }
+    OPENSSL_cleanse(sk, sizeof sk);
+    moves.erase(std::remove_if(moves.begin(), moves.end(), [](const Move &m) { return m.blob == PUDDLE_KEYRING_FILE; }), moves.end());
+
     puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
     if (!st) {
+        OPENSSL_cleanse(hk, sizeof hk);
         fs::remove_all(stage, ec);
         return -1;
     }
+    /* a keyring of the identity's way in alone (this computer adds its own: core/keyring.h), then everything else written
+     * under the key, encrypted; and the key remembered, so whatever sets up the ways in next finds it unlocked */
+    puddle_blob_remove(st, PUDDLE_KEYRING_FILE); /* one left by a restore cut short: there is no identity here (checked above) */
+    if (puddle_keyring_create_with(st, pk, hk, err, errlen) != 0) {
+        OPENSSL_cleanse(hk, sizeof hk);
+        puddle_storage_close(st);
+        fs::remove_all(stage, ec);
+        return -1;
+    }
+    puddle_storage_set_history_key(st, hk);
+    puddle_storage_remember_history_key(cfg->data_dir, hk);
+    OPENSSL_cleanse(hk, sizeof hk);
     for (auto &m : moves) {
         if (!m.blob.empty()) { /* into the data folder, through its storage */
             if (!copy_into(st, m.from, m.blob)) {

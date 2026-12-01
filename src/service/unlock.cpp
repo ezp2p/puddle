@@ -31,8 +31,12 @@ puddle_unlock_result puddle_unlock_start(const puddle_config *cfg, unsigned char
     if (!st)
         return PUDDLE_UNLOCK_FAILED;
     puddle_unlock_result r;
+    char kinds[256] = "";
     if (!puddle_keyring_exists(st)) {
         r = PUDDLE_UNLOCK_NO_KEYRING;
+    } else if (puddle_storage_history_key(st, hk) == 0 && puddle_keyring_kinds(st, kinds, sizeof kinds) == 0 &&
+               !strcmp(kinds, "identity")) {
+        r = PUDDLE_UNLOCK_NO_KEYRING; /* just restored, unlocked by the recovery phrase: no way in of its own yet */
     } else {
         int rc = puddle_keyring_unlock_quietly(st, puddle_config_secret_file(cfg), hk, err, errlen);
         r = rc == 0 ? PUDDLE_UNLOCKED : rc == 1 ? PUDDLE_UNLOCK_ASK : PUDDLE_UNLOCK_FAILED;
@@ -109,15 +113,22 @@ int puddle_unlock_setup(const puddle_config *cfg, const char *passphrase, int ke
     puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, errlen);
     if (!st)
         return -1;
-    int rc = -1;
-    unsigned char enc_pub[32];
-    puddle_identity *id = puddle_identity_open_with(st, err, errlen); /* its keys are not encrypted yet: no keyring */
-    if (!id)
-        goto out;
-    puddle_identity_public(id, NULL, enc_pub, NULL);
-    puddle_identity_close(id);
-    if (puddle_keyring_create(st, enc_pub, hk, err, errlen) != 0)
-        goto out;
+    int rc = -1, had = puddle_keyring_exists(st);
+    if (had) { /* one a restore made, already unlocked (puddle_backup_restore): only the ways in are added */
+        if (puddle_storage_history_key(st, hk) != 0) {
+            seterr(err, errlen, "this Puddle has a keyring already: unlock it first");
+            goto out;
+        }
+    } else {
+        unsigned char enc_pub[32];
+        puddle_identity *id = puddle_identity_open_with(st, err, errlen); /* its keys are not encrypted yet: no keyring */
+        if (!id)
+            goto out;
+        puddle_identity_public(id, NULL, enc_pub, NULL);
+        puddle_identity_close(id);
+        if (puddle_keyring_create(st, enc_pub, hk, err, errlen) != 0)
+            goto out;
+    }
     if (*secret_file) {
         char secret[4096];
         size_t len = 0;
@@ -142,10 +153,11 @@ int puddle_unlock_setup(const puddle_config *cfg, const char *passphrase, int ke
     unlocked(cfg, hk);
     rc = 0;
     goto out;
-undo: /* nothing was encrypted yet: as it was */
-    if (puddle_keychain_available())
+undo: /* nothing was encrypted yet (or, for a keyring there was, nothing else changed): as it was */
+    if (puddle_keychain_available() && want_keychain)
         puddle_keyring_remove(st, "keychain", NULL, 0);
-    puddle_blob_remove(st, PUDDLE_KEYRING_FILE);
+    if (!had)
+        puddle_blob_remove(st, PUDDLE_KEYRING_FILE);
     OPENSSL_cleanse(hk, 32);
 out:
     puddle_storage_close(st);

@@ -63,17 +63,45 @@ static void *run_thread(void *arg)
     return NULL;
 }
 
+/* Every Puddle here keeps its data encrypted, under a history key of its own (storage/storage.h). */
+static void history_key_of(const char *name, unsigned char hk[32])
+{
+    size_t n = strlen(name);
+    for (int i = 0; i < 32; i++) hk[i] = (unsigned char)(name[(size_t)i % n] * 31 + i);
+}
+
+static const char *g_needle;
+static int g_found;
+static int grep_cb(const char *p, const struct stat *sb, int t, struct FTW *f)
+{
+    (void)f;
+    if (t != FTW_F || sb->st_size <= 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    char *buf = malloc((size_t)sb->st_size);
+    size_t n = fp && buf ? fread(buf, 1, (size_t)sb->st_size, fp) : 0, k = strlen(g_needle);
+    if (fp) fclose(fp);
+    for (size_t i = 0; buf && i + k <= n && !g_found; i++) g_found = !memcmp(buf + i, g_needle, k);
+    free(buf);
+    return 0;
+}
+
+/* is `needle` anywhere in the files under `dir`, in the clear? */
+static int in_the_clear(const char *dir, const char *needle)
+{
+    g_needle = needle;
+    g_found = 0;
+    nftw(dir, grep_cb, 16, FTW_PHYS);
+    return g_found;
+}
+
 static int node_up(node *n)
 {
     char err[300];
-    n->srv = puddle_server_create(&n->cfg, err, sizeof err);
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    n->srv = puddle_server_create_unlocked(&n->cfg, hk, err, sizeof err);
     if (!n->srv) { fprintf(stderr, "%s: %s\n", n->name, err); return -1; }
-    char path[900];
-    snprintf(path, sizeof path, "%s/state/owner-token", n->cfg.data_dir);
-    FILE *f = fopen(path, "r");
-    if (!f || !fgets(n->token, sizeof n->token, f)) return -1;
-    fclose(f);
-    n->token[strcspn(n->token, "\r\n")] = 0;
+    snprintf(n->token, sizeof n->token, "%s", puddle_server_owner_token(n->srv));
     pthread_create(&n->th, NULL, run_thread, n);
     n->running = 1;
     return 0;
@@ -485,6 +513,7 @@ int main(void)
         CHECK(stream_state_of(&b, c.uid, &s) && s == PUDDLE_STREAM_ACTIVE);                     /* bob and carol are friends now, and stay so */
     }
 
+    CHECK(!in_the_clear(root, "hello trio") && !in_the_clear(root, "carol is gone") && !in_the_clear(root, gid));
     node_down(&a); node_down(&b); node_down(&c);
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     return failures ? 1 : 0;

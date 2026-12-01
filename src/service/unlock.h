@@ -8,7 +8,8 @@
  *                             keychain
  *   puddle_unlock_passphrase  what the owner typed
  *   puddle_unlock_setup       a keyring for the identity here, the first time (a new identity, or one from before
- *                             encryption), with the ways in chosen; and what should be encrypted, encrypted */
+ *                             encryption), with the ways in chosen; and what should be encrypted, encrypted. After a
+ *                             restore, which brings the keyring and leaves it unlocked, only the ways in. */
 
 #include "core/config.h"
 
@@ -21,7 +22,7 @@ extern "C" {
 typedef enum {
     PUDDLE_UNLOCKED = 0,
     PUDDLE_UNLOCK_ASK = 1,         /* a keyring, but nothing quiet opens it: ask for the passphrase, or wait locked */
-    PUDDLE_UNLOCK_NO_KEYRING = 2,  /* none yet: set one up (puddle_unlock_setup) */
+    PUDDLE_UNLOCK_NO_KEYRING = 2,  /* none yet, or (just restored) only the recovery phrase's: set one up (puddle_unlock_setup) */
     PUDDLE_UNLOCK_FAILED = -1      /* with why */
 } puddle_unlock_result;
 

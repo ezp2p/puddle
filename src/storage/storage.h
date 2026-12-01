@@ -16,9 +16,11 @@
  *   files    the default: plain files under the data directory, the layout docs/storage.md describes
  *   memory   everything in memory, gone when closed: for tests, which then need no folder
  *
- * The chat logs (storage/store.h) and chat files (storage/files.h) are storage too, with their own interfaces; they have
- * only the files driver so far. Media (storage/media.h) is kept as blobs. A driver is safe to use from several threads
- * at once. */
+ * The chat logs (storage/store.h), chat files (storage/files.h) and media (storage/media.h) are kept as blobs too, with
+ * interfaces of their own. A driver is safe to use from several threads at once.
+ *
+ * Encryption is above the drivers, the same for both: once the history key is given, blobs are written encrypted (below,
+ * "the history key"). */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -110,11 +112,32 @@ int puddle_blob_write(puddle_blob_writer *w, const void *data, size_t len);
 int puddle_blob_commit(puddle_blob_writer *w);
 void puddle_blob_abort(puddle_blob_writer *w);
 
+/* How long a blob is (what it holds, not what it takes on disk): its size, or -1 (errno ENOENT if there is none). */
+int64_t puddle_blob_size(puddle_storage *s, const char *path);
+
+/* Written and read in place, for a file that arrives a piece at a time in any order (storage/files.h): `offset` a multiple
+ * of PUDDLE_BLOB_PIECE. Every piece but the last must be whole multiples of it too, so an encrypted blob written so is laid
+ * out as one written whole. A piece not written yet reads as an error, never as zeros. Write: 0 or -1. Read: exactly `len`
+ * bytes into `out`: 0, 1 if there is no blob, -1. */
+#define PUDDLE_BLOB_PIECE 65536
+int puddle_blob_write_at(puddle_storage *s, const char *path, int64_t offset, const void *data, size_t len);
+int puddle_blob_read_at(puddle_storage *s, const char *path, int64_t offset, size_t len, void *out);
+
+/* A new blob at `path` (none may be there), a copy of the open file `fd` from its start: in the clear a copy-on-write clone
+ * where the file system can (`*cloned` 1), encrypted a copy. 0, or -1 with nothing left at `path`. */
+int puddle_blob_put_fd(puddle_storage *s, const char *path, int fd, int *cloned);
+
+/* A blob that is appended to (a log of records ending in newlines), read whole, as puddle_blob_get, but record by record: an
+ * encrypted frame that is damaged is left out and logged, and the rest read (never deleted on suspicion). With `trim`, an
+ * append that never finished is cut off on disk as well, so the next one lands after whole records: an encrypted blob's last
+ * frame cut short, or in one kept in the clear whatever follows its last newline. */
+int puddle_blob_get_log(puddle_storage *s, const char *path, size_t max, int trim, char **data, size_t *len);
+
 /* ---- the history key (the wiki's protocol/storage) ----
- * Some blobs are kept encrypted: for now the identity's keys and the owner token (ezp2p/puddle#136), everything but the
- * keyring next (ezp2p/puddle#137). Once the history key is given, they are written encrypted and read through it; an
- * encrypted one can't be read without it (-1, errno EACCES). Before it is given they are read and written as they are:
- * an install that isn't encrypted yet. Give NULL to forget it. */
+ * Once the history key is given, every blob is written encrypted, but the keyring (keyring.json, what unlocks the rest) and
+ * the identity's chain (identity/chain.jsonl: public, and how an identity is rebuilt from its recovery phrase). An encrypted
+ * blob can't be read without it (-1, errno EACCES). One kept in the clear (an install from before, or written before it was
+ * unlocked) is still read as it is, and appending to it encrypts it first. Give NULL to forget it. */
 void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk);
 int puddle_storage_keyed(const puddle_storage *s); /* 1 or 0 */
 /* The history key it has: 0, or -1 if none. (For sealing it again when the identity's keys change, core/keyring.h.) */
@@ -125,6 +148,10 @@ int puddle_storage_seal_pending(puddle_storage *s);
  * this process, is given it, so what opens the data folder by its path (puddled's commands, the app) reads it unlocked. One
  * folder at a time; NULL `hk` forgets it. */
 void puddle_storage_remember_history_key(const char *data_dir, const unsigned char *hk);
+/* The tag that stands for `name` on disk, so the name itself isn't shown (`kind` "chat": a chat's folder). 0, or -1 if there
+ * is no history key (then the name is used as it is). */
+#define PUDDLE_TAG_LEN 52
+int puddle_storage_tag(const puddle_storage *s, const char *kind, const char *name, char out[PUDDLE_TAG_LEN + 1]);
 
 /* ---- readers ---- */
 

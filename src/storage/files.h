@@ -6,6 +6,8 @@
  * So a file can be fetched a chunk at a time from anyone who has it, each chunk checked as it arrives, and picked up again
  * where it stopped. Profile pictures are not kept here (storage/media.h).
  *
+ * Blobs in the Puddle's storage (storage/storage.h), so encrypted with the rest of the data folder once it has the history key:
+ *
  *   <data_dir>/files/<id>                  a whole file
  *   <data_dir>/files/<id>.chunks           its chunk hashes, 32 bytes each
  *   <data_dir>/files/partial/<id>          a download in progress, written where each chunk goes
@@ -34,7 +36,9 @@ extern "C" {
 
 typedef struct puddle_files puddle_files;
 
-/* NULL with a message in `err` if the folders cannot be made. */
+/* Kept in `st` (the caller's, open for as long as this is), or in a storage of its own on `data_dir`. NULL with a message in
+ * `err`. */
+puddle_files *puddle_files_open_with(puddle_storage *st, char *err, size_t errlen);
 puddle_files *puddle_files_open(const char *data_dir, char *err, size_t errlen);
 void puddle_files_close(puddle_files *f);
 

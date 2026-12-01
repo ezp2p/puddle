@@ -5,7 +5,8 @@
  *
  * What goes in: everything in the data folder (keys, chats, friends, files, phones), the profiles, and theme.yaml; puddle.yaml
  * too, for reference. What stays out: the TLS certificate (it only carries bytes, and a new one is made) and the owner token
- * (a new one is made where the backup is restored).
+ * (a new one is made where the backup is restored). The keyring goes in, for the history key sealed to the identity: what is
+ * restored is encrypted under the same key, and only its way in through the recovery phrase is kept (core/keyring.h).
  *
  * It is sealed to the Puddle's own encryption key, which the recovery phrase makes: so only the phrase opens it, and the file
  * can be kept anywhere. A backup made before a key change opens with the phrase from before it.
@@ -51,7 +52,8 @@ int puddle_backup_is(const char *path);
 /* Open the backup at `path` with `phrase` and put its Puddle where `cfg` keeps one: the data folder, the profiles beside the
  * config (one of the same name is replaced), theme.yaml if there is none, and its puddle.yaml as puddle.yaml.from-backup (this
  * computer's own settings stay). Refuses if an identity is already there. Nothing is put in place unless the whole file opened.
- * 0, or -1 with `err`. */
+ * The data folder is left unlocked for the process (puddle_storage_remember_history_key), with a keyring of the recovery
+ * phrase's way in alone: puddle_unlock_setup (service/unlock.h) adds this computer's. 0, or -1 with `err`. */
 int puddle_backup_restore(const puddle_config *cfg, const char *path, const char *phrase, puddle_backup_info *out, char *err,
                           size_t errlen);
 
