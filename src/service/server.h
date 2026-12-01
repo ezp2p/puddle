@@ -14,12 +14,18 @@ typedef struct puddle_server puddle_server;
 /* Open the data directory (locked: a second Puddle on the same directory fails), load/generate
  * TLS material and bind the listening socket. NULL + message in `err` on failure. */
 puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t errlen);
+/* The same, with the history key (core/keyring.h) that unlocks the data folder: what is kept encrypted is read and written
+ * through it, and what should be encrypted and isn't yet is, at start. NULL `hk` is puddle_server_create: nothing is
+ * encrypted (tests, and an install that has no way in yet). */
+puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const unsigned char *hk, char *err, size_t errlen);
 
 struct puddle_store;
 /* Opened by puddle_server_create; valid until puddle_server_destroy. */
 struct puddle_store *puddle_server_store(puddle_server *s);
 struct puddle_profiles *puddle_server_profiles(puddle_server *s);
 puddle_identity *puddle_server_identity(puddle_server *s);
+/* The owner token (core/auth.h): for the app that runs this Puddle, which talks to it over the owner API. Secret. */
+const char *puddle_server_owner_token(puddle_server *s);
 puddle_assignments *puddle_server_assignments(puddle_server *s);
 struct puddle_streams *puddle_server_streams(puddle_server *s);
 struct puddle_people *puddle_server_people(puddle_server *s);

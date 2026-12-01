@@ -204,6 +204,13 @@ int main(int argc, char **argv)
     CHECK(cf.open(QIODevice::WriteOnly));
     cf.write(QString("address: \"127.0.0.1\"\nport: %1\nfiles:\n  auto_download: 1 KiB\n").arg(port).toUtf8()); /* files over 1 KiB wait to be asked for */
     cf.close();
+    { /* no system keychain in tests (PUDDLE_NO_KEYCHAIN): this Puddle unlocks with a container secret, so it starts by itself.
+       * Choosing and typing a passphrase is backend_test's. */
+        QFile sf(home.path() + "/unlock-secret");
+        CHECK(sf.open(QIODevice::WriteOnly) && sf.write("a container secret for the ui test\n") > 0);
+        sf.close();
+        qputenv("PUDDLE_UNLOCK_SECRET_FILE", (home.path() + "/unlock-secret").toUtf8());
+    }
 
     Node bob;
     CHECK(bob.up(home.path() + "/friends", "Bob"));

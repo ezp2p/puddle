@@ -110,6 +110,22 @@ int puddle_blob_write(puddle_blob_writer *w, const void *data, size_t len);
 int puddle_blob_commit(puddle_blob_writer *w);
 void puddle_blob_abort(puddle_blob_writer *w);
 
+/* ---- the history key (the wiki's protocol/storage) ----
+ * Some blobs are kept encrypted: for now the identity's keys and the owner token (ezp2p/puddle#136), everything but the
+ * keyring next (ezp2p/puddle#137). Once the history key is given, they are written encrypted and read through it; an
+ * encrypted one can't be read without it (-1, errno EACCES). Before it is given they are read and written as they are:
+ * an install that isn't encrypted yet. Give NULL to forget it. */
+void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk);
+int puddle_storage_keyed(const puddle_storage *s); /* 1 or 0 */
+/* The history key it has: 0, or -1 if none. (For sealing it again when the identity's keys change, core/keyring.h.) */
+int puddle_storage_history_key(const puddle_storage *s, unsigned char out[32]);
+/* Encrypt the blobs that should be and aren't yet (an install from before). How many, or -1 (also without the key). */
+int puddle_storage_seal_pending(puddle_storage *s);
+/* The history key of the data folder `data_dir`, once it is unlocked: every files driver opened on that folder from now on, in
+ * this process, is given it, so what opens the data folder by its path (puddled's commands, the app) reads it unlocked. One
+ * folder at a time; NULL `hk` forgets it. */
+void puddle_storage_remember_history_key(const char *data_dir, const unsigned char *hk);
+
 /* ---- readers ---- */
 
 int64_t puddle_reader_size(const puddle_reader *r);

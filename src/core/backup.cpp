@@ -383,7 +383,7 @@ extern "C" int puddle_backup_write(const puddle_config *cfg, puddle_identity *me
         std::sort(blobs.begin(), blobs.end());
         for (size_t i = 0; ok && i < blobs.size(); i++) {
             const std::string &rel = blobs[i];
-            bool skip = rel == "state/owner-token" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
+            bool skip = rel == "state/owner-token" || rel == "keyring.json" || /* a new computer makes its own ways in */ (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
                         (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0) ||
                         std::find(skip_files.begin(), skip_files.end(), rel) != skip_files.end();
             for (const auto &f : skip_folders)

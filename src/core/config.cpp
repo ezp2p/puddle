@@ -35,6 +35,11 @@ static const char DEFAULT_CONFIG[] =
     "# (Your profiles are files beside this one, in the profiles folder, one each: docs/profiles.md.)\n"
     "# data_dir: /path/to/puddle-data\n"
     "\n"
+    "# Everything in the data folder is encrypted. A Puddle with no terminal and no system keychain (a server, Docker) can\n"
+    "# unlock with a secret kept in a file apart from the data folder: a Docker or Kubernetes secret, say. Give it to\n"
+    "# `puddled --add-secret` once; PUDDLE_UNLOCK_SECRET_FILE, if set, is used instead of this.\n"
+    "# unlock_secret_file: /run/secrets/puddle-unlock\n"
+    "\n"
     "# Files sent in chats (docs/files.md): the largest this Puddle sends or fetches, and the largest it fetches by\n"
     "# itself (bigger ones wait until you ask; \"never\" waits for every one).\n"
     "# files:\n"
@@ -261,6 +266,13 @@ int puddle_config_load(puddle_config *cfg, const char *path, char *err, size_t e
                     goto fail;
                 }
             }
+        } else if (strcmp(key, "unlock_secret_file") == 0) {
+            if (ynode_is_null(v))
+                continue;
+            if (!s || !*s || puddle_resolve_path(cfg->dir, s, cfg->unlock_secret_file, sizeof cfg->unlock_secret_file) != 0) {
+                bad(err, errlen, path, v, "unlock_secret_file must be a file path");
+                goto fail;
+            }
         } else if (strcmp(key, "log") == 0) {
             if (ynode_is_null(v))
                 continue;
@@ -336,6 +348,12 @@ int puddle_parse_size(const char *s, int64_t *out)
             return 0;
         }
     return -1;
+}
+
+const char *puddle_config_secret_file(const puddle_config *c)
+{
+    const char *env = getenv("PUDDLE_UNLOCK_SECRET_FILE");
+    return env && *env ? env : c->unlock_secret_file;
 }
 
 int puddle_config_log_level(const puddle_config *c)

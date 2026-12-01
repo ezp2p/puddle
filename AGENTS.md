@@ -75,6 +75,13 @@ from your most recent key change, or from the start if you never changed them) a
 which is `identity/chain.jsonl` in your data folder. The chain is not secret, so it is worth keeping a copy
 somewhere. Your id comes back unchanged. An older phrase is refused.
 
+**Everything in the data folder is encrypted** (the wiki's `encryption/at-rest`). The desktop app keeps the key that
+unlocks it in the system's keychain (macOS Keychain, Windows DPAPI, the Linux Secret Service), or, where there is none,
+asks you to choose a passphrase and asks for it at each start. `puddled` unlocks with a container secret
+(`unlock_secret_file:` in `puddle.yaml`, or `PUDDLE_UNLOCK_SECRET_FILE`), or asks for its passphrase in the terminal; with
+neither it waits, locked. `puddled --unlock-methods` shows the ways in; `--passphrase`, `--add-secret` and `--forget KIND`
+change them. Your recovery phrase always unlocks it too. Tests never touch the system keychain (`PUDDLE_NO_KEYCHAIN=1`).
+
 **Changing your keys** is optional and never happens by itself. Stop the Puddle and run `puddled --roll`
 from a terminal: it asks for your *current* phrase (not echoed), gives you a **new** phrase, and only
 once you confirm the new one is written down does it change anything. From then on the new phrase is the

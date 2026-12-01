@@ -99,6 +99,13 @@ ApplicationWindow {
         backend: root.backend
     }
 
+    // the data folder is encrypted, and nothing unlocked it by itself: the passphrase, or choosing one
+    Unlock {
+        anchors.fill: parent
+        visible: root.backend.mode === "here" && !root.backend.needsSetup && root.backend.unlockState !== ""
+        backend: root.backend
+    }
+
     // a phone, or this app using a Puddle elsewhere, before that Puddle has let it in (docs/identity.md, "Devices")
     Loader {
         anchors.fill: parent
@@ -111,7 +118,7 @@ ApplicationWindow {
     }
 
     Label {
-        visible: root.backend.error !== "" && !root.backend.needsSetup && root.backend.mode !== ""
+        visible: root.backend.error !== "" && !root.backend.needsSetup && root.backend.unlockState === "" && root.backend.mode !== ""
         anchors.centerIn: parent
         width: parent.width - 2 * root.margin
         horizontalAlignment: Text.AlignHCenter

@@ -37,6 +37,9 @@ class Backend : public QObject {
     // Shows what is normally hidden (user IDs, codes), as Discord's Developer Mode does. Off unless the owner turns it on.
     Q_PROPERTY(bool developerMode READ developerMode WRITE setDeveloperMode NOTIFY developerModeChanged)
     Q_PROPERTY(bool needsSetup READ needsSetup NOTIFY needsSetupChanged)
+    // The data folder is encrypted (core/keyring.h): "" once unlocked (or nothing to unlock yet), "ask" for the passphrase,
+    // "choose" one when there is no system keychain to keep the key in. The Puddle starts once it is unlocked.
+    Q_PROPERTY(QString unlockState READ unlockState NOTIFY unlockChanged)
     // An earlier setup showed a phrase but was never confirmed; it will be started again.
     Q_PROPERTY(bool setupRedo READ setupRedo NOTIFY needsSetupChanged)
     // True once the app has been asked to quit (Cmd+Q, session end, ...), so the
@@ -106,6 +109,7 @@ public:
     void setVideoOrder(const QString &order);
     double micLevel() const { return micLevel_; }
     bool needsSetup() const { return needsSetup_; }
+    QString unlockState() const { return unlockState_; }
     bool setupRedo() const { return setupRedo_; }
     bool quitting() const { return quitting_; }
     QVariantMap themeValues() const { return theme_; }
@@ -121,6 +125,11 @@ public:
 
     // The owner has written the phrase down: confirm the identity and start the Puddle.
     Q_INVOKABLE bool finishSetup();
+
+    // Unlock with the passphrase (unlockState "ask"), or choose one (unlockState "choose", typed twice), then start the Puddle.
+    // "" when done, else what went wrong.
+    Q_INVOKABLE QString unlock(const QString &passphrase);
+    Q_INVOKABLE QString choosePassphrase(const QString &passphrase, const QString &again);
 
     // Bring the Puddle back here, then start it: from a backup (core/backup.h) and the phrase that sealed it, which brings back
     // everything; or from a copy of its chain (identity/chain.jsonl, not secret) and the latest phrase, which brings back the
@@ -166,6 +175,7 @@ signals:
     void startedChanged();
     void errorChanged();
     void needsSetupChanged();
+    void unlockChanged();
     void modeChanged();
     void backingUpChanged();
     void backupFinished(const QString &error, const QString &file, bool handover);
@@ -179,7 +189,8 @@ protected:
 
 private:
     Phone *phone_ = nullptr;
-    void startServer();
+    void startServer();                        // unlocks the data folder first, or asks to (unlockState)
+    void launchServer(const unsigned char *hk); // the Puddle itself, with the history key
     void stopServer();
     QString retireHere(const QString &address, const QByteArray &seed); // after a handover's backup: this Puddle is put away
     void startHere();   // the owner's Puddle runs in this app: load the config, then set up or start
@@ -204,6 +215,7 @@ private:
     bool developerMode_ = false;
     bool needsSetup_ = false;
     bool setupRedo_ = false;
+    QString unlockState_;
     bool haveConfig_ = false;
     QString mode_;
     QString configError_;

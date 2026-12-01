@@ -2,7 +2,11 @@
  * paths, so both drivers lay them out the same way. */
 #include "storage/storage.h"
 
+#include "base/history.h"
 #include "platform/fsutil.h"
+
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
 
 #include <atomic>
 #include <errno.h>
@@ -42,6 +46,10 @@ struct puddle_storage {
     virtual int list(const std::string &path, std::vector<std::pair<std::string, bool>> &out) = 0;
     virtual puddle_reader *open(const std::string &path) = 0;
     virtual puddle_blob_writer *create(const std::string &path) = 0;
+
+    /* the history key, once given (puddle_storage_set_history_key) */
+    unsigned char hk[PUDDLE_HISTORY_KEY_LEN] = { 0 };
+    bool keyed = false;
 };
 
 namespace {
@@ -552,6 +560,179 @@ puddle_blob_writer *Memory::create(const std::string &path)
     return new (std::nothrow) MemoryWriter(this, path);
 }
 
+/* ---- encryption at rest (the wiki's protocol/storage) ----
+ * Which blobs are kept encrypted: for now the identity's keys and the owner token (ezp2p/puddle#136); everything but the
+ * keyring is next (ezp2p/puddle#137). Once the history key is given they are written encrypted, and an encrypted one can
+ * only be read with it. Before then they are read and written as they are: an install that isn't encrypted yet. */
+
+bool encrypted_path(const std::string &p)
+{
+    if (p == "state/owner-token")
+        return true;
+    size_t slash = p.find('/');
+    return slash != std::string::npos && p.compare(0, 8, "identity") == 0 && p.compare(slash, std::string::npos, "/keys") == 0; /* and a new one, being put in place */
+}
+
+const char *const kEncryptedNow[] = { "identity/keys", "state/owner-token" }; /* what puddle_storage_seal_pending looks at */
+
+bool is_sealed(const char *raw, size_t n)
+{
+    return n >= PUDDLE_BLOB_HEADER_LEN && memcmp(raw, PUDDLE_BLOB_MAGIC, 4) == 0;
+}
+
+/* the whole of `data`, as an encrypted blob: a header with a new salt, then whole frames */
+bool seal_blob(const unsigned char hk[32], const void *data, size_t len, std::string &out)
+{
+    unsigned char salt[PUDDLE_BLOB_SALT_LEN], header[PUDDLE_BLOB_HEADER_LEN], key[32];
+    if (RAND_bytes(salt, sizeof salt) != 1 || puddle_blob_header(salt, header) != 0 || puddle_blob_key(hk, salt, key) != 0)
+        return false;
+    size_t frames = (len + PUDDLE_FRAME_MAX - 1) / PUDDLE_FRAME_MAX;
+    out.assign((const char *)header, sizeof header);
+    out.resize(sizeof header + len + frames * PUDDLE_FRAME_OVERHEAD);
+    size_t at = sizeof header;
+    bool ok = true;
+    for (size_t i = 0; ok && i < frames; i++) {
+        size_t take = len - i * PUDDLE_FRAME_MAX < PUDDLE_FRAME_MAX ? len - i * PUDDLE_FRAME_MAX : PUDDLE_FRAME_MAX;
+        ok = puddle_blob_seal_frame(key, NULL, (const char *)data + i * PUDDLE_FRAME_MAX, take, (unsigned char *)&out[at]) == 0;
+        at += take + PUDDLE_FRAME_OVERHEAD;
+    }
+    OPENSSL_cleanse(key, sizeof key);
+    return ok;
+}
+
+/* an encrypted blob's plaintext; a last frame cut short (a write that never finished) is left out. 0, or -1 (errno
+ * EBADMSG) if it is damaged or isn't one */
+int open_blob(const unsigned char hk[32], const char *raw, size_t n, std::string &out)
+{
+    unsigned char salt[PUDDLE_BLOB_SALT_LEN], key[32];
+    if (puddle_blob_header_parse((const unsigned char *)raw, n, salt) != 0 || puddle_blob_key(hk, salt, key) != 0) {
+        errno = EBADMSG;
+        return -1;
+    }
+    out.clear();
+    std::string frame(PUDDLE_FRAME_MAX, '\0');
+    size_t at = PUDDLE_BLOB_HEADER_LEN;
+    int rc = 0;
+    while (at < n) {
+        size_t fl = 0, pl = 0;
+        int r = puddle_blob_open_frame(key, (const unsigned char *)raw + at, n - at, &fl, (unsigned char *)&frame[0], &pl);
+        if (r == 1)
+            break; /* cut short */
+        if (r != 0) {
+            errno = EBADMSG;
+            rc = -1;
+            break;
+        }
+        out.append(frame.data(), pl);
+        at += fl;
+    }
+    OPENSSL_cleanse(key, sizeof key);
+    OPENSSL_cleanse(&frame[0], frame.size());
+    return rc;
+}
+
+size_t sealed_max(size_t max) /* the longest an encrypted blob of at most `max` bytes can be */
+{
+    return max + PUDDLE_BLOB_HEADER_LEN + (max / PUDDLE_FRAME_MAX + 1) * PUDDLE_FRAME_OVERHEAD;
+}
+
+int put_blob(puddle_storage *s, const std::string &path, const void *data, size_t len)
+{
+    if (!s->keyed || !encrypted_path(path))
+        return s->put(path, data, len);
+    std::string sealed;
+    if (!seal_blob(s->hk, data, len, sealed))
+        return -1;
+    return s->put(path, sealed.data(), sealed.size());
+}
+
+int get_blob(puddle_storage *s, const std::string &path, size_t max, char **data, size_t *len)
+{
+    if (!encrypted_path(path))
+        return s->get(path, max, data, len);
+    char *raw;
+    size_t n;
+    int rc = s->get(path, sealed_max(max), &raw, &n);
+    if (rc != 0)
+        return rc;
+    if (!is_sealed(raw, n)) { /* not encrypted yet */
+        if (n > max) {
+            free(raw);
+            errno = EFBIG;
+            return -1;
+        }
+        *data = raw;
+        *len = n;
+        return 0;
+    }
+    std::string plain;
+    rc = s->keyed ? open_blob(s->hk, raw, n, plain) : (errno = EACCES, -1);
+    free(raw);
+    if (rc == 0 && plain.size() > max) {
+        errno = EFBIG;
+        rc = -1;
+    }
+    if (rc == 0) {
+        *data = copy_out(plain.data(), plain.size());
+        *len = plain.size();
+        rc = *data ? 0 : -1;
+    }
+    OPENSSL_cleanse(&plain[0], plain.size());
+    return rc;
+}
+
+int append_blob(puddle_storage *s, const std::string &path, const void *data, size_t len)
+{
+    if (!s->keyed || !encrypted_path(path))
+        return s->append(path, data, len);
+    unsigned char salt[PUDDLE_BLOB_SALT_LEN], key[32];
+    if (s->exists(path) == 1) { /* the salt it was made with */
+        puddle_reader *rd = s->open(path);
+        unsigned char header[PUDDLE_BLOB_HEADER_LEN];
+        bool ok = rd && rd->read(0, header, sizeof header) == (int64_t)sizeof header && puddle_blob_header_parse(header, sizeof header, salt) == 0;
+        delete rd;
+        if (!ok) { /* not an encrypted blob: it can't be added to as one */
+            errno = EBADMSG;
+            return -1;
+        }
+    } else {
+        unsigned char header[PUDDLE_BLOB_HEADER_LEN];
+        if (RAND_bytes(salt, sizeof salt) != 1 || puddle_blob_header(salt, header) != 0 || s->append(path, header, sizeof header) != 0)
+            return -1;
+    }
+    if (puddle_blob_key(s->hk, salt, key) != 0)
+        return -1;
+    std::string frames;
+    for (size_t i = 0; i == 0 || i * PUDDLE_FRAME_MAX < len; i++) {
+        size_t take = len - i * PUDDLE_FRAME_MAX < PUDDLE_FRAME_MAX ? len - i * PUDDLE_FRAME_MAX : PUDDLE_FRAME_MAX;
+        size_t at = frames.size();
+        frames.resize(at + take + PUDDLE_FRAME_OVERHEAD);
+        if (puddle_blob_seal_frame(key, NULL, (const char *)data + i * PUDDLE_FRAME_MAX, take, (unsigned char *)&frames[at]) != 0) {
+            OPENSSL_cleanse(key, sizeof key);
+            return -1;
+        }
+    }
+    OPENSSL_cleanse(key, sizeof key);
+    return s->append(path, frames.data(), frames.size());
+}
+
+/* An encrypted blob is written whole, through put_blob, when committed. */
+class SealingWriter final : public puddle_blob_writer {
+public:
+    SealingWriter(puddle_storage *s, std::string path) : s_(s), path_(std::move(path)) {}
+    ~SealingWriter() override { OPENSSL_cleanse(&bytes_[0], bytes_.size()); }
+    int write(const void *data, size_t len) override
+    {
+        bytes_.append((const char *)data, len);
+        return 0;
+    }
+    int commit() override { return put_blob(s_, path_, bytes_.data(), bytes_.size()); }
+
+private:
+    puddle_storage *s_;
+    std::string path_, bytes_;
+};
+
 int einval()
 {
     errno = EINVAL;
@@ -559,6 +740,24 @@ int einval()
 }
 
 } // namespace
+
+namespace {
+std::mutex g_remembered_mu;
+unsigned char g_remembered[PUDDLE_HISTORY_KEY_LEN];
+std::string g_remembered_dir; /* "" for none */
+} // namespace
+
+void puddle_storage_remember_history_key(const char *data_dir, const unsigned char *hk)
+{
+    std::lock_guard<std::mutex> hold(g_remembered_mu);
+    if (hk && data_dir && *data_dir) {
+        memcpy(g_remembered, hk, sizeof g_remembered);
+        g_remembered_dir = data_dir;
+    } else {
+        OPENSSL_cleanse(g_remembered, sizeof g_remembered);
+        g_remembered_dir.clear();
+    }
+}
 
 puddle_storage *puddle_storage_open_files(const char *data_dir, char *err, size_t errlen)
 {
@@ -572,6 +771,9 @@ puddle_storage *puddle_storage_open_files(const char *data_dir, char *err, size_
     puddle_storage *s = new (std::nothrow) Files(data_dir);
     if (!s && err)
         snprintf(err, errlen, "out of memory");
+    std::lock_guard<std::mutex> hold(g_remembered_mu);
+    if (s && !g_remembered_dir.empty() && g_remembered_dir == data_dir)
+        puddle_storage_set_history_key(s, g_remembered);
     return s;
 }
 
@@ -582,6 +784,8 @@ puddle_storage *puddle_storage_open_memory(void)
 
 void puddle_storage_close(puddle_storage *s)
 {
+    if (s)
+        OPENSSL_cleanse(s->hk, sizeof s->hk);
     delete s;
 }
 
@@ -591,14 +795,14 @@ int puddle_record_put(puddle_storage *s, const char *collection, const char *key
 {
     if (!name_ok(collection) || !name_ok(key))
         return einval();
-    return s->put(record_path(collection, key), data, len);
+    return put_blob(s, record_path(collection, key), data, len);
 }
 
 int puddle_record_get(puddle_storage *s, const char *collection, const char *key, char **data, size_t *len)
 {
     if (!name_ok(collection) || !name_ok(key))
         return einval();
-    return s->get(record_path(collection, key), kGetMax, data, len);
+    return get_blob(s, record_path(collection, key), kGetMax, data, len);
 }
 
 int puddle_record_remove(puddle_storage *s, const char *collection, const char *key)
@@ -630,7 +834,7 @@ int puddle_record_each(puddle_storage *s, const char *collection, puddle_record_
             continue;
         char *data;
         size_t len;
-        if (s->get(folder + "/" + file, kGetMax, &data, &len) != 0)
+        if (get_blob(s, folder + "/" + file, kGetMax, &data, &len) != 0)
             continue;
         int stop = fn(user, key.c_str(), data, len);
         free(data);
@@ -654,19 +858,19 @@ int puddle_secret_get(puddle_storage *s, const char *name, char **data, size_t *
 
 int puddle_blob_put(puddle_storage *s, const char *path, const void *data, size_t len)
 {
-    return path_ok(path) ? s->put(path, data, len) : einval();
+    return path_ok(path) ? put_blob(s, path, data, len) : einval();
 }
 
 int puddle_blob_get(puddle_storage *s, const char *path, size_t max, char **data, size_t *len)
 {
     *data = NULL;
     *len = 0;
-    return path_ok(path) ? s->get(path, max ? max : kGetMax, data, len) : einval();
+    return path_ok(path) ? get_blob(s, path, max ? max : kGetMax, data, len) : einval();
 }
 
 int puddle_blob_append(puddle_storage *s, const char *path, const void *data, size_t len)
 {
-    return path_ok(path) ? s->append(path, data, len) : einval();
+    return path_ok(path) ? append_blob(s, path, data, len) : einval();
 }
 
 int puddle_blob_exists(puddle_storage *s, const char *path)
@@ -708,7 +912,21 @@ puddle_reader *puddle_blob_open(puddle_storage *s, const char *path)
         errno = EINVAL;
         return NULL;
     }
-    return s->open(path);
+    if (!encrypted_path(path))
+        return s->open(path);
+    char *data; /* small, and needed whole to open: read it all, then serve from memory */
+    size_t len;
+    int rc = get_blob(s, path, kGetMax, &data, &len);
+    if (rc != 0) {
+        if (rc == 1)
+            errno = ENOENT;
+        return NULL;
+    }
+    std::string bytes(data, len);
+    OPENSSL_cleanse(data, len);
+    free(data);
+    puddle_reader *r = new (std::nothrow) BytesReader(std::move(bytes));
+    return r;
 }
 
 puddle_blob_writer *puddle_blob_create(puddle_storage *s, const char *path)
@@ -717,7 +935,59 @@ puddle_blob_writer *puddle_blob_create(puddle_storage *s, const char *path)
         errno = EINVAL;
         return NULL;
     }
+    if (s->keyed && encrypted_path(path))
+        return new (std::nothrow) SealingWriter(s, path);
     return s->create(path);
+}
+
+/* ---- the history key ---- */
+
+void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk)
+{
+    if (hk) {
+        memcpy(s->hk, hk, PUDDLE_HISTORY_KEY_LEN);
+        s->keyed = true;
+    } else {
+        OPENSSL_cleanse(s->hk, sizeof s->hk);
+        s->keyed = false;
+    }
+}
+
+int puddle_storage_keyed(const puddle_storage *s)
+{
+    return s->keyed ? 1 : 0;
+}
+
+int puddle_storage_history_key(const puddle_storage *s, unsigned char out[32])
+{
+    if (!s->keyed)
+        return -1;
+    memcpy(out, s->hk, PUDDLE_HISTORY_KEY_LEN);
+    return 0;
+}
+
+int puddle_storage_seal_pending(puddle_storage *s)
+{
+    if (!s->keyed)
+        return -1;
+    int sealed = 0;
+    for (const char *path : kEncryptedNow) {
+        char *raw;
+        size_t n;
+        int rc = s->get(path, kGetMax, &raw, &n);
+        if (rc == 1)
+            continue;
+        if (rc != 0)
+            return -1;
+        bool plain = !is_sealed(raw, n);
+        rc = plain ? put_blob(s, path, raw, n) : 0;
+        OPENSSL_cleanse(raw, n);
+        free(raw);
+        if (rc != 0)
+            return -1;
+        sealed += plain ? 1 : 0;
+    }
+    return sealed;
 }
 
 int puddle_blob_write(puddle_blob_writer *w, const void *data, size_t len)

@@ -196,6 +196,11 @@ static int open_listener(puddle_server *s, char *err, size_t errlen)
 
 puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t errlen)
 {
+    return puddle_server_create_unlocked(cfg, NULL, err, errlen);
+}
+
+puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const unsigned char *hk, char *err, size_t errlen)
+{
     puddle_ignore_broken_pipe();
 
     puddle_server *s = new (std::nothrow) puddle_server();
@@ -213,6 +218,16 @@ puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t 
     s->storage = puddle_storage_open_files(cfg->data_dir, err, errlen);
     if (!s->storage)
         goto fail;
+    if (hk) {
+        puddle_storage_set_history_key(s->storage, hk);
+        int sealed = puddle_storage_seal_pending(s->storage);
+        if (sealed > 0)
+            puddle_log(PUDDLE_LOG_INFO, "encrypted %d file%s that were kept in the clear", sealed, sealed == 1 ? "" : "s");
+        else if (sealed < 0)
+            puddle_log(PUDDLE_LOG_WARN, "some files that should be encrypted could not be (trying again next start)");
+    } else {
+        puddle_log(PUDDLE_LOG_WARN, "the data folder is not encrypted: this Puddle has no way to unlock it yet");
+    }
     s->auth = puddle_auth_open_with(s->storage, err, errlen);
     if (!s->auth)
         goto fail;
@@ -350,6 +365,11 @@ puddle_store *puddle_server_store(puddle_server *s)
 puddle_profiles *puddle_server_profiles(puddle_server *s)
 {
     return s->profiles;
+}
+
+const char *puddle_server_owner_token(puddle_server *s)
+{
+    return puddle_auth_token(s->auth);
 }
 
 puddle_identity *puddle_server_identity(puddle_server *s)

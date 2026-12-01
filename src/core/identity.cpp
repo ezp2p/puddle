@@ -2,6 +2,7 @@
 
 #include "platform/clock.h"
 #include "core/config.h"
+#include "core/keyring.h"
 #include "base/encoding.h"
 #include "platform/fsutil.h"
 #include "platform/process.h"
@@ -531,6 +532,14 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
     if (puddle_blob_put(id->st, id->keys_path, keys_text, strlen(keys_text)) != 0) {
         seterr(err, errlen, "cannot write %s: %s", id->keys_path, strerror(errno));
         goto out;
+    }
+    if (puddle_keyring_exists(id->st)) { /* the history key, sealed again to the new encryption key (core/keyring.h) */
+        unsigned char hk[32];
+        char why[200];
+        if (puddle_storage_history_key(id->st, hk) != 0 || puddle_keyring_reseal(id->st, hk, kenc.pub, why, sizeof why) != 0)
+            puddle_log(PUDDLE_LOG_WARN, "keys changed, but the keyring still has the history key sealed to the old ones: the new "
+                                        "recovery phrase won't unlock this Puddle's history until it is sealed again");
+        OPENSSL_cleanse(hk, sizeof hk);
     }
     puddle_blob_remove(id->st, jpath);
     if (announce)

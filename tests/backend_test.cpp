@@ -101,8 +101,19 @@ int main(int argc, char **argv)
         thirdPhrase = b.createIdentity();
         CHECK(!thirdPhrase.isEmpty() && thirdPhrase != secondPhrase && thirdPhrase != firstPhrase);
 
-        CHECK(b.finishSetup());                                // "I have written it down" -> Continue
-        CHECK(!b.needsSetup() && !b.setupRedo() && b.running() && b.error().isEmpty());
+        CHECK(!b.finishSetup());                               // "I have written it down" -> Continue: confirmed, but with no system
+        CHECK(!b.needsSetup() && !b.setupRedo() && !b.running()); // keychain here (PUDDLE_NO_KEYCHAIN), a passphrase comes first
+        CHECK(b.unlockState() == "choose" && !port_open(port));
+        CHECK(!b.choosePassphrase("short", "short").isEmpty());
+        CHECK(!b.choosePassphrase("a test passphrase", "a different one").isEmpty());
+        CHECK(b.unlock("a test passphrase").isEmpty() && b.unlockState() == "choose"); /* not what is asked now */
+        CHECK(b.choosePassphrase("a test passphrase", "a test passphrase").isEmpty());
+        CHECK(b.unlockState().isEmpty() && b.running() && b.error().isEmpty());
+        CHECK(QFile(dataDir + "/keyring.json").exists());
+        {
+            QFile keys(dataDir + "/identity/keys");
+            CHECK(keys.open(QIODevice::ReadOnly) && keys.read(4) == "PDLB"); // encrypted
+        }
         CHECK(b.listenUrl() == QString("https://127.0.0.1:%1").arg(port));
         CHECK(!puddle_identity_unconfirmed(dataDir.toUtf8()));
         CHECK(port_open(port));
@@ -120,12 +131,30 @@ int main(int argc, char **argv)
     CHECK(!port_open(port));                                   // quitting stopped the server
 
     QByteArray chainBefore = chain_of(dataDir);
-    {   // ---- every launch after that ----
+    {   // ---- every launch after that: locked until the passphrase is typed ----
         Backend b;
-        CHECK(!b.needsSetup() && b.running() && b.error().isEmpty() && port_open(port));
+        CHECK(!b.needsSetup() && !b.running() && b.unlockState() == "ask" && !port_open(port));
+        CHECK(!b.unlock("not the passphrase").isEmpty() && !b.running());
+        CHECK(b.unlock("a test passphrase").isEmpty() && b.unlockState().isEmpty());
+        CHECK(b.running() && b.error().isEmpty() && port_open(port));
         CHECK(b.createIdentity().isEmpty() && !b.finishSetup()); // can't be tricked into making a second one
     }
     CHECK(chain_of(dataDir) == chainBefore);                   // the identity is untouched
+
+    {   // ---- the passphrase forgotten: the recovery phrase unlocks it, and a new passphrase is chosen ----
+        Backend b;
+        CHECK(b.unlockState() == "ask" && !b.running());
+        CHECK(!b.unlock(secondPhrase).isEmpty());              // an earlier identity's phrase: not this one's
+        CHECK(b.unlock(thirdPhrase).isEmpty() && b.unlockState() == "choose" && !b.running());
+        CHECK(b.choosePassphrase("a new passphrase", "a new passphrase").isEmpty());
+        CHECK(b.unlockState().isEmpty() && b.running() && port_open(port));
+    }
+    {
+        Backend b;
+        CHECK(!b.unlock("a test passphrase").isEmpty());       // the old one no longer
+        CHECK(b.unlock("a new passphrase").isEmpty() && b.running());
+    }
+    CHECK(chain_of(dataDir) == chainBefore);
 
     // no phrase, in any spelling, on disk anywhere under the app's home
     for (const QString &p : { firstPhrase, secondPhrase, thirdPhrase }) {
@@ -147,8 +176,10 @@ int main(int argc, char **argv)
         CHECK(!b.restoreIdentity(secondPhrase, QUrl::fromLocalFile(chainCopy)).isEmpty()); // not this identity's phrase
         CHECK(!b.restoreIdentity(thirdPhrase, QUrl::fromLocalFile(home.path() + "/nothing")).isEmpty());
         CHECK(!puddle_identity_exists(dataDir2.toUtf8()));
-        CHECK(b.restoreIdentity(thirdPhrase, QUrl::fromLocalFile(chainCopy)).isEmpty());
-        CHECK(!b.needsSetup() && b.running() && b.hasLocalPuddle() && chain_of(dataDir2) == chainBefore);
+        CHECK(b.restoreIdentity(thirdPhrase, QUrl::fromLocalFile(chainCopy)).isEmpty()); // restored; a passphrase before it starts
+        CHECK(!b.needsSetup() && b.unlockState() == "choose" && !b.running());
+        CHECK(b.choosePassphrase("a second passphrase", "a second passphrase").isEmpty());
+        CHECK(b.running() && b.hasLocalPuddle() && chain_of(dataDir2) == chainBefore);
     }
     writeConfig(QString("address: 127.0.0.1\nport: %1\ndata_dir: %2\nprofiles:\n").arg(port).arg(dataDir));
 
