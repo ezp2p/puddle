@@ -657,7 +657,7 @@ constexpr size_t kFrameLenMin = 12 + 16, kFrameLenMax = 12 + PUDDLE_FRAME_MAX + 
 
 bool encrypted_path(const std::string &p)
 {
-    if (p == "keyring.json")
+    if (p == "keyring.json" || p == "schema.json")
         return false;
     size_t slash = p.find('/');
     if (slash != std::string::npos && p.compare(0, 8, "identity") == 0 && p.compare(slash, std::string::npos, "/chain.jsonl") == 0)

@@ -28,42 +28,90 @@ void seterr(char *err, size_t errlen, const char *fmt, ...)
 constexpr size_t kLogMax = (size_t)64 * 1024 * 1024; /* a log longer than this is streamed like any other blob */
 constexpr size_t kCopy = (size_t)1024 * 1024;
 
-struct Marker {
-    bool done = false;
-    std::string backup;
+/* schema.json (storage/migrate.h) */
+struct Schema {
+    int version = -1, detected = -1, to = 0;
+    std::string step, backup;
+    bool clear = false;
 };
 
-bool read_marker(puddle_storage *st, Marker &m)
+int json_int(const char *raw, size_t n, const char *name, int dflt)
+{
+    puddle_span v;
+    if (puddle_json_member(raw, n, name, &v) != 0 || v.len == 0 || v.len > 9)
+        return dflt;
+    int x = 0;
+    for (size_t i = 0; i < v.len; i++) {
+        if (v.p[i] < '0' || v.p[i] > '9')
+            return dflt;
+        x = x * 10 + (v.p[i] - '0');
+    }
+    return x;
+}
+
+std::string json_str(const char *raw, size_t n, const char *name)
+{
+    puddle_span v;
+    char out[1024];
+    if (puddle_json_member(raw, n, name, &v) != 0 || puddle_json_string(v, out, sizeof out) != 0)
+        return "";
+    return out;
+}
+
+/* false: none, or not one this can read (then it is worked out again, as if there were none) */
+bool read_schema(puddle_storage *st, Schema &m)
 {
     char *raw;
     size_t n;
-    if (puddle_blob_get(st, PUDDLE_MIGRATION_FILE, 4096, &raw, &n) != 0)
+    if (puddle_blob_get(st, PUDDLE_SCHEMA_FILE, 8192, &raw, &n) != 0)
         return false;
+    m = Schema();
+    m.version = json_int(raw, n, "version", -1);
+    m.detected = json_int(raw, n, "detected", -1);
+    m.to = json_int(raw, n, "to", 0);
+    m.step = json_str(raw, n, "step");
+    m.backup = json_str(raw, n, "backup");
     puddle_span v;
-    char path[1024];
-    int done = 0;
-    if (puddle_json_member(raw, n, "done", &v) == 0)
-        done = v.len == 4 && memcmp(v.p, "true", 4) == 0;
-    if (puddle_json_member(raw, n, "backup", &v) == 0 && puddle_json_string(v, path, sizeof path) == 0)
-        m.backup = path;
-    m.done = done;
+    m.clear = puddle_json_member(raw, n, "clear", &v) == 0 && v.len == 4 && memcmp(v.p, "true", 4) == 0;
     free(raw);
-    return true;
+    if (m.to <= m.version)
+        m.to = 0, m.step.clear();
+    return m.version >= 0;
 }
 
-int write_marker(puddle_storage *st, const Marker &m)
+void quote(std::string &out, const std::string &s)
 {
-    std::string out = "{\"done\":";
-    out += m.done ? "true" : "false";
-    out += ",\"backup\":\"";
-    for (char c : m.backup) {
+    out += '"';
+    for (char c : s) {
         if (c == '"' || c == '\\')
             out += '\\';
         if ((unsigned char)c >= 0x20)
             out += c;
     }
-    out += "\"}\n";
-    return puddle_blob_put(st, PUDDLE_MIGRATION_FILE, out.data(), out.size());
+    out += '"';
+}
+
+int write_schema(puddle_storage *st, const Schema &m, char *err, size_t errlen)
+{
+    std::string out = "{\"version\":" + std::to_string(m.version);
+    if (m.detected >= 0)
+        out += ",\"detected\":" + std::to_string(m.detected);
+    if (!m.backup.empty()) {
+        out += ",\"backup\":";
+        quote(out, m.backup);
+    }
+    if (m.to > m.version) {
+        out += ",\"to\":" + std::to_string(m.to) + ",\"step\":";
+        quote(out, m.step);
+    }
+    if (m.clear)
+        out += ",\"clear\":true";
+    out += "}\n";
+    if (puddle_blob_put(st, PUDDLE_SCHEMA_FILE, out.data(), out.size()) != 0) {
+        seterr(err, errlen, "cannot write %s: %s", PUDDLE_SCHEMA_FILE, strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 
 /* every blob under `dir`, as paths in the data folder */
@@ -86,12 +134,8 @@ void all_blobs(puddle_storage *st, const std::string &dir, std::vector<std::stri
     }
 }
 
-struct Pending {
-    std::vector<std::string> paths;
-    uint64_t bytes = 0;
-};
-
-bool in_clear(puddle_storage *st, Pending &p, char *err, size_t errlen)
+/* every blob in the clear that should be encrypted, with its size: "<size> <path>" a line */
+bool list_clear(puddle_storage *st, std::string &todo, char *err, size_t errlen)
 {
     std::vector<std::string> all;
     all_blobs(st, "", all);
@@ -102,9 +146,8 @@ bool in_clear(puddle_storage *st, Pending &p, char *err, size_t errlen)
             return false;
         }
         if (c == 1) {
-            p.paths.push_back(path);
             int64_t sz = puddle_blob_size(st, path.c_str());
-            p.bytes += sz > 0 ? (uint64_t)sz : 0;
+            todo += std::to_string(sz > 0 ? sz : 0) + " " + path + "\n";
         }
     }
     return true;
@@ -161,24 +204,166 @@ int seal_one(puddle_storage *st, const std::string &path, int64_t size)
     return puddle_blob_commit(w);
 }
 
-struct Step {
+struct Run {
+    puddle_storage *st;
+    puddle_store *store;
     const puddle_migrate_hooks *h;
-    uint64_t done, total;
+    char *err;
+    size_t errlen;
 };
-
-int chat_step(void *u)
-{
-    Step *s = (Step *)u;
-    s->done++;
-    return s->h && s->h->progress ? s->h->progress(s->h->user, "chats", s->done < s->total ? s->done : s->total, s->total) : 0;
-}
 
 int report(const puddle_migrate_hooks *h, const char *stage, uint64_t done, uint64_t total)
 {
     return h && h->progress ? h->progress(h->user, stage, done, total) : 0;
 }
 
+struct ChatProgress {
+    const puddle_migrate_hooks *h;
+    uint64_t done, total;
+};
+
+int chat_step(void *u)
+{
+    ChatProgress *s = (ChatProgress *)u;
+    s->done++;
+    return report(s->h, "chats", s->done < s->total ? s->done : s->total, s->total);
+}
+
+/* 0 to 1, "chats": each chat from the folder named by its id to its tag's (one at a time, each all or nothing; one moved already
+ * isn't found again) */
+int step_chats(Run &r)
+{
+    size_t n = r.store ? puddle_store_legacy_chats(r.store) : 0;
+    if (n == 0)
+        return report(r.h, "chats", 1, 1);
+    ChatProgress p = { r.h, 0, n };
+    if (report(r.h, "chats", 0, n))
+        return 1;
+    int rc = puddle_store_move_legacy_chats(r.store, chat_step, &p);
+    if (rc < 0)
+        seterr(r.err, r.errlen, "cannot move the chats to their new folders: %s", strerror(errno));
+    return rc;
+}
+
+/* 0 to 1, "encrypt": the list of what is in the clear (made once, then kept in upgrade.todo), each looked at again and
+ * encrypted if it still has to be */
+int step_encrypt(Run &r)
+{
+    std::string todo;
+    char *raw;
+    size_t n;
+    if (puddle_blob_get(r.st, PUDDLE_SCHEMA_TODO, (size_t)1 << 30, &raw, &n) == 0) {
+        todo.assign(raw, n);
+        OPENSSL_cleanse(raw, n);
+        free(raw);
+    } else {
+        if (!list_clear(r.st, todo, r.err, r.errlen))
+            return -1;
+        if (puddle_blob_put(r.st, PUDDLE_SCHEMA_TODO, todo.data(), todo.size()) != 0) {
+            seterr(r.err, r.errlen, "cannot write %s: %s", PUDDLE_SCHEMA_TODO, strerror(errno));
+            return -1;
+        }
+    }
+    std::vector<std::pair<uint64_t, std::string>> items;
+    uint64_t total = 0, done = 0;
+    for (size_t at = 0; at < todo.size();) {
+        size_t nl = todo.find('\n', at), sp = todo.find(' ', at);
+        if (nl == std::string::npos)
+            break;
+        if (sp != std::string::npos && sp < nl) {
+            uint64_t size = strtoull(todo.c_str() + at, NULL, 10);
+            items.emplace_back(size, todo.substr(sp + 1, nl - sp - 1));
+            total += size;
+        }
+        at = nl + 1;
+    }
+    if (!items.empty())
+        puddle_log(PUDDLE_LOG_INFO, "encrypting %zu file%s (%llu bytes) kept in the clear", items.size(), items.size() == 1 ? "" : "s",
+                   (unsigned long long)total);
+    if (report(r.h, "encrypt", 0, total))
+        return 1;
+    for (auto &[size, path] : items) {
+        int c = puddle_blob_in_clear(r.st, path.c_str());
+        if (c == 1 && seal_one(r.st, path, puddle_blob_size(r.st, path.c_str())) != 0) {
+            seterr(r.err, r.errlen, "cannot encrypt %s: %s", path.c_str(), strerror(errno));
+            return -1;
+        }
+        done += size;
+        if (report(r.h, "encrypt", done < total ? done : total, total))
+            return 1;
+    }
+    return 0;
+}
+
+struct Step {
+    const char *name;
+    int (*run)(Run &);
+    bool encrypts; /* done again after a start without the key ("clear") */
+};
+
+struct Upgrade {
+    int to;
+    std::vector<Step> steps;
+};
+
+/* upgrades[v] takes a folder from version v to v + 1 */
+const std::vector<Upgrade> &upgrades()
+{
+    static const std::vector<Upgrade> all = {
+        { 1, { { "chats", step_chats, true }, { "encrypt", step_encrypt, true } } },
+    };
+    return all;
+}
+
+/* the steps of `u` from `from` (by name; "" or unknown: the first), each written down as it is begun; the list a step leaves
+ * is dropped before the next */
+int run_steps(Run &r, Schema &m, const Upgrade &u, const std::string &from, bool only_encrypting)
+{
+    size_t i = 0;
+    while (i < u.steps.size() && !from.empty() && from != u.steps[i].name)
+        i++;
+    if (i == u.steps.size())
+        i = 0;
+    for (; i < u.steps.size(); i++) {
+        const Step &s = u.steps[i];
+        if (only_encrypting && !s.encrypts)
+            continue;
+        if (!only_encrypting && m.step != s.name) {
+            m.step = s.name;
+            if (write_schema(r.st, m, r.err, r.errlen) != 0)
+                return -1;
+        }
+        int rc = s.run(r);
+        if (rc != 0)
+            return rc;
+        if (puddle_blob_exists(r.st, PUDDLE_SCHEMA_TODO) == 1 && puddle_blob_remove(r.st, PUDDLE_SCHEMA_TODO) != 0) {
+            seterr(r.err, r.errlen, "cannot remove %s: %s", PUDDLE_SCHEMA_TODO, strerror(errno));
+            return -1;
+        }
+    }
+    return 0;
+}
+
 } // namespace
+
+extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen)
+{
+    if (store && puddle_store_legacy_chats(store) > 0)
+        return 0;
+    std::string clear;
+    if (!list_clear(st, clear, err, errlen))
+        return -1;
+    return clear.empty() ? 1 : 0;
+}
+
+extern "C" int puddle_migrate_version(puddle_storage *st, int *to)
+{
+    Schema m;
+    bool ok = read_schema(st, m);
+    if (to)
+        *to = ok ? m.to : 0;
+    return ok ? m.version : -1;
+}
 
 extern "C" int puddle_migrate(puddle_storage *st, puddle_store *store, const puddle_migrate_hooks *h, char *backup_path,
                               size_t pathlen, char *err, size_t errlen)
@@ -189,84 +374,82 @@ extern "C" int puddle_migrate(puddle_storage *st, puddle_store *store, const pud
         seterr(err, errlen, "the data folder isn't unlocked");
         return -1;
     }
-    Marker m;
-    bool had = read_marker(st, m);
-    if (had && m.done)
-        return 0;
-
-    size_t chats = store ? puddle_store_legacy_chats(store) : 0;
-    Pending p;
-    if (!in_clear(st, p, err, errlen))
-        return -1;
-    if (chats == 0 && p.paths.empty()) {
-        m.done = true;
-        if (write_marker(st, m) != 0) {
-            seterr(err, errlen, "cannot write %s: %s", PUDDLE_MIGRATION_FILE, strerror(errno));
+    Run r = { st, store, h, err, errlen };
+    Schema m;
+    if (!read_schema(st, m)) { /* a folder from before schema.json: which version it is in, written down */
+        int v = puddle_migrate_detect(st, store, err, errlen);
+        if (v < 0)
             return -1;
+        m = Schema();
+        m.version = m.detected = v;
+        if (write_schema(st, m, err, errlen) != 0)
+            return -1;
+        puddle_log(PUDDLE_LOG_INFO, "this data folder is in format version %d%s", v, v < PUDDLE_SCHEMA_VERSION ? ": upgrading it" : "");
+    }
+    if (m.version > PUDDLE_SCHEMA_VERSION) {
+        seterr(err, errlen, "this data folder is in format version %d, newer than this Puddle knows (%d)", m.version,
+               PUDDLE_SCHEMA_VERSION);
+        return -1;
+    }
+    while (m.version < PUDDLE_SCHEMA_VERSION) {
+        const Upgrade &u = upgrades()[(size_t)m.version];
+        std::string from;
+        if (m.to == u.to) { /* begun already: carried on, with the backup made then */
+            from = m.step;
+            puddle_log(PUDDLE_LOG_INFO, "carrying on upgrading this data folder to version %d, from \"%s\"", u.to, from.c_str());
+        } else {
+            if (puddle_blob_exists(st, PUDDLE_SCHEMA_TODO) == 1)
+                puddle_blob_remove(st, PUDDLE_SCHEMA_TODO); /* not this upgrade's */
+            if (report(h, "backup", 0, 1))
+                return 1;
+            m.backup.clear();
+            if (h && h->backup) {
+                char path[1024] = "";
+                if (h->backup(h->user, u.to, path, sizeof path, err, errlen) != 0)
+                    return -1;
+                m.backup = path;
+                puddle_log(PUDDLE_LOG_INFO, "a backup of everything from before is in %s", path);
+            }
+            m.to = u.to;
+            m.step = u.steps.front().name;
+            if (write_schema(st, m, err, errlen) != 0)
+                return -1;
         }
-        return 0;
-    }
-    puddle_log(PUDDLE_LOG_INFO, "encrypting what this Puddle kept before: %zu chat%s to move, %zu file%s (%llu bytes) to encrypt", chats,
-               chats == 1 ? "" : "s", p.paths.size(), p.paths.size() == 1 ? "" : "s", (unsigned long long)p.bytes);
-
-    /* the backup, before anything changes */
-    if (!had && h && h->backup) {
-        if (report(h, "backup", 0, 1))
+        if (backup_path && pathlen)
+            snprintf(backup_path, pathlen, "%s", m.backup.c_str());
+        if (report(h, "backup", 1, 1))
             return 1;
-        char path[1024] = "";
-        if (h->backup(h->user, path, sizeof path, err, errlen) != 0)
-            return -1;
-        m.backup = path;
-        puddle_log(PUDDLE_LOG_INFO, "a backup of everything from before is in %s", path);
-    }
-    if (!had && write_marker(st, m) != 0) {
-        seterr(err, errlen, "cannot write %s: %s", PUDDLE_MIGRATION_FILE, strerror(errno));
-        return -1;
-    }
-    if (backup_path && pathlen)
-        snprintf(backup_path, pathlen, "%s", m.backup.c_str());
-    if (report(h, "backup", 1, 1))
-        return 1;
-
-    /* the chats, to their tags' folders; then whatever they moved is still in the clear, so it is counted again */
-    if (chats) {
-        Step s = { h, 0, chats };
-        int rc = puddle_store_move_legacy_chats(store, chat_step, &s);
-        if (rc != 0) {
-            if (rc < 0)
-                seterr(err, errlen, "cannot move the chats to their new folders: %s", strerror(errno));
+        int rc = run_steps(r, m, u, from, false);
+        if (rc != 0)
             return rc;
+        m.version = u.to;
+        m.to = 0;
+        m.step.clear();
+        m.clear = false; /* the steps encrypted all there was */
+        if (write_schema(st, m, err, errlen) != 0)
+            return -1;
+        puddle_log(PUDDLE_LOG_INFO, "this data folder is in format version %d now", m.version);
+    }
+    if (m.clear) { /* a start without the key since: what it wrote in the clear, encrypted */
+        for (const Upgrade &u : upgrades()) {
+            int rc = run_steps(r, m, u, "", true);
+            if (rc != 0)
+                return rc;
         }
-        p = Pending();
-        if (!in_clear(st, p, err, errlen))
+        m.clear = false;
+        if (write_schema(st, m, err, errlen) != 0)
             return -1;
     }
-
-    uint64_t done = 0;
-    if (report(h, "encrypt", 0, p.bytes))
-        return 1;
-    for (const std::string &path : p.paths) {
-        int64_t size = puddle_blob_size(st, path.c_str());
-        if (puddle_blob_in_clear(st, path.c_str()) == 1 && seal_one(st, path, size) != 0) {
-            seterr(err, errlen, "cannot encrypt %s: %s", path.c_str(), strerror(errno));
-            return -1;
-        }
-        done += size > 0 ? (uint64_t)size : 0;
-        if (report(h, "encrypt", done < p.bytes ? done : p.bytes, p.bytes))
-            return 1;
-    }
-
-    m.done = true;
-    if (write_marker(st, m) != 0) {
-        seterr(err, errlen, "cannot write %s: %s", PUDDLE_MIGRATION_FILE, strerror(errno));
-        return -1;
-    }
-    puddle_log(PUDDLE_LOG_INFO, "everything this Puddle keeps is encrypted now");
     return 0;
 }
 
 extern "C" void puddle_migrate_unkeyed(puddle_storage *st)
 {
-    if (puddle_blob_exists(st, PUDDLE_MIGRATION_FILE) == 1)
-        puddle_blob_remove(st, PUDDLE_MIGRATION_FILE);
+    Schema m;
+    if (puddle_blob_exists(st, PUDDLE_SCHEMA_TODO) == 1)
+        puddle_blob_remove(st, PUDDLE_SCHEMA_TODO); /* what it writes now isn't on it */
+    if (read_schema(st, m) && !m.clear) {
+        m.clear = true;
+        write_schema(st, m, NULL, 0);
+    }
 }

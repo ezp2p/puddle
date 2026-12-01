@@ -135,7 +135,8 @@ int puddle_blob_get_log(puddle_storage *s, const char *path, size_t max, int tri
 
 /* ---- the history key (the wiki's protocol/storage) ----
  * Once the history key is given, every blob is written encrypted, but the keyring (keyring.json, what unlocks the rest) and
- * the identity's chain (identity/chain.jsonl: public, and how an identity is rebuilt from its recovery phrase). An encrypted
+ * the identity's chain (identity/chain.jsonl: public, and how an identity is rebuilt from its recovery phrase), and the
+ * folder's format version (schema.json, storage/migrate.h: read before it is unlocked). An encrypted
  * blob can't be read without it (-1, errno EACCES). One kept in the clear (an install from before, or written before it was
  * unlocked) is still read as it is, and appending to it encrypts it first. Give NULL to forget it. */
 void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk);
