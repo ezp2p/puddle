@@ -7,7 +7,7 @@ nav_order: 12
 
 Implemented in `src/storage/store.cpp` (with `json.c`, `fsutil.c`) and covered by `tests/store_test.c`:
 data directory and lock, day-file logs, event ids, crash recovery, dedupe, tail, get by id and
-chunk hashes. **Not built yet:** signatures and encryption (`sig` is stored but not checked),
+chunk hashes, and encryption at rest (below). **Not built yet:** checking signatures here (`sig` is stored but not checked),
 `redact` handling, media, `state.json`, the profile, and the persisted index sidecar.
 
 Scope: **group chats and direct messages**. Each chat is an append-only transaction log, split into
@@ -33,9 +33,20 @@ an encrypted driver replaces the files one without the rest of the Puddle changi
   as something is kept.
 - The server opens one storage and hands it to every module, and the context carries it. A module that takes a data
   directory instead opens the files driver for itself.
-- The chat logs (`store.cpp`) and chat files (`files.cpp`) are part of `storage/` and still keep their own paths inside
-  it, until the encrypted driver ([ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)) moves them onto these
-  primitives.
+- The chat logs (`store.cpp`), chat files (`files.cpp`) and media are kept as blobs too, through the same storage.
+- **Encrypted** ([ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)): once the history key is given, every
+  blob is written in the format of [Protocol: Storage at rest](/wiki/protocol/storage/), but two that stay in the clear:
+  `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public). Encryption sits above the drivers, so both
+  drivers do it the same way. A blob is told apart by its header, so one kept in the clear before (an install from
+  before encryption) is still read as it is; appending to one encrypts it first.
+  - **Replaced whole** (a record, a keys file): a header, then frames of 64 KiB.
+  - **Appended to** (a chat's day file, call history, a Pond's cache): one frame per append. A last frame cut short by a
+    crash is dropped, and cut off before the next append, as an unfinished last line was. A damaged frame in a log is
+    skipped and logged, like a damaged line, and never deleted.
+  - **Written in place** (a file arriving a chunk at a time, in any order): a chunk is 16 whole frames, so a download
+    is laid out on disk as a file written whole, and a `Range` read decrypts only the frames it covers.
+  - **Chats are filed under a tag**: `chats/<tag>/`, the tag of the chat's id, so the folder doesn't name it. A chat
+    kept before is still read from `chats/<chat id>/`, beside it.
 - The `data_paths` test fails on code outside `storage/` that joins the data folder to a name.
 
 ## Layout
@@ -45,7 +56,9 @@ certificate, and the owner's profiles, `profiles/<id>.yaml` ([profiles.md](/wiki
 itself is in the data folder:
 
     <data_dir>/
-      chats/<chat-id>/<YYYY-MM-DD>.jsonl   one file per chat per UTC day (= one federation chunk)
+      keyring.json                         the history key, wrapped for each way in (in the clear: protocol/storage)
+      chats/<tag>/<YYYY-MM-DD>.jsonl       one file per chat per UTC day (= one federation chunk); <tag> stands for the
+                                           chat id (chats/<chat-id>/ before encryption)
       identity/                            keys, contacts (see [identity.md](/wiki/puddle/design/identity/))
       media/<sha256>                       profile pictures, banners and backgrounds, named by content hash
       files/<id>, files/<id>.chunks        files sent in chats, and their chunk hashes ([docs/files.md](/wiki/puddle/design/files/), storage/files.h)
