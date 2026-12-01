@@ -1,0 +1,32 @@
+{
+  "about": "Keeping history at rest (the wiki's protocol/storage): from `history_key`, its `kid` and the `tags` of two chats; an encrypted blob made of `blob_salt` and two frames with the nonces given (the first PP_FRAME_MAX bytes of i*7 mod 256, the second `frame2_plain`), given as its SHA-256 and its first frame's last 48 bytes; the history key `wrapped` under `wrap_key` as `wrap_kind`; `sealed` to the identity key whose secret is `identity_secret`, with the ephemeral `ephemeral_secret`; and the keys a passphrase (scrypt, the cost given) and a container secret give with `unlock_salt`. All hex but the texts.",
+  "history_key": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+  "kid": "af3c0bd2e56a3cce119fe169afcb0559",
+  "tags": [
+    {"kind": "chat", "name": "ldhq3r6x5ycw2wv7mny4bscxk3yb6qxhm2uqp7hz4zqhf2fyd2ka", "tag": "jbl5t25our7wkefdu3d56o7u25twjv3ks5xnmuwxyr3xjywhwwdq"},
+    {"kind": "chat", "name": "ff6mqrg3vyp2xshcxvu4wyl3j2ws3wnajkvpa3zsl3pl7ejk2fca", "tag": "nl3zxu6jejhc4nwtye4n5nyw5ffoeqrjjzjiey7d5rupmwrdogyq"}
+  ],
+  "blob_salt": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "blob_key": "0bb174dbc57b5cc40eb84467de755946de9b0c0b0b9ba5acebcec6506ceb3711",
+  "frame1_nonce": "707172737475767778797a7b",
+  "frame2_nonce": "808182838485868788898a8b",
+  "frame2_plain": "one line of a log, as a frame of its own\n",
+  "frame2": "00000045808182838485868788898a8b08108d36eb108e591d52fae0718582a68839f601f0c557f00b622baa737caf87702b785e0ca0cbe8d10c4e94d244bf54a9cbfdc3e64793a2bb",
+  "frame1_tail": "437624a8c7ff99eaa3cad24ae90c807799dfccf97d9a2e2da707ea087997caf346b1f2d9a4b94813aed3f516424ab73f",
+  "blob_sha256": "03a8b5f2a48ffc6f4aac8ed98955c2886f042b8128397da203b3271de11f0aa7",
+  "wrap_kind": "passphrase",
+  "wrap_key": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+  "wrap_nonce": "b0b1b2b3b4b5b6b7b8b9babb",
+  "wrapped": "b0b1b2b3b4b5b6b7b8b9babb5f05d1e3a80e2456a3dec6aff4a45b9cb3a351488190237fd97384704ca63bc11a6f936d534a27822a51ccc6836f455c",
+  "identity_secret": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "identity_public": "07a37cbc142093c8b755dc1b10e86cb426374ad16aa853ed0bdfc0b2b86d1c7c",
+  "ephemeral_secret": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  "enc": "5869aff450549732cbaaed5e5df9b30a6da31cb0e5742bad5ad4a1a768f1a67b",
+  "sealed": "dfa7f8ab32f58d14060fbd998403d022a36eedcd2844361d26e0b6f79e35973299ebc67b71713712c1d67e0fc1a402d2",
+  "unlock_salt": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+  "passphrase": "correct horse battery staple",
+  "scrypt": {"log2_n": 10, "r": 8, "p": 1},
+  "passphrase_key": "22cdfda50d5994f0c666767bc3f582b1750367a01fdda4f33bf3f5f88d4e3594",
+  "secret": "a container secret of some length",
+  "secret_key": "59ea2e7546c773bad1ba2a54cc8ef163b8a1abdd5a884d948e3c9bf41add7d8a"
+}

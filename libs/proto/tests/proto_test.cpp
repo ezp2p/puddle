@@ -1,5 +1,6 @@
 /* libpuddle-proto against the protocol's vectors (../vectors), RFC 9180's own, and round trips of everything else.
- * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json and chains.json afresh (only when the protocol changes). */
+ * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json, chains.json and history.json afresh (only when the protocol
+ * changes). */
 
 #include "puddle_proto.h"
 #include "../src/json.h"
@@ -502,6 +503,168 @@ static void test_pieces(void)
     }
 }
 
+/* ------------------------------------------------------------------ keeping history */
+
+static void fill(unsigned char *b, size_t n, unsigned char start)
+{
+    for (size_t i = 0; i < n; i++)
+        b[i] = (unsigned char)(start + i);
+}
+
+static void test_history(void)
+{
+    /* fixed inputs, so another implementation can make the same bytes */
+    unsigned char hk[32], salt[32], nonce1[12], nonce2[12], kw[32], wnonce[12], usalt[16], sk_r[32], pk_r[32], sk_e[32];
+    fill(hk, 32, 0x10);
+    fill(salt, 32, 0x40);
+    fill(nonce1, 12, 0x70);
+    fill(nonce2, 12, 0x80);
+    fill(kw, 32, 0x90);
+    fill(wnonce, 12, 0xb0);
+    fill(usalt, 16, 0xc0);
+    fill(sk_r, 32, 0x01);
+    fill(sk_e, 32, 0x21);
+    CHECK(pp_x25519_public(sk_r, pk_r) == 0);
+
+    char kid[PP_HISTORY_KID_LEN + 1], tag_dm[PP_ID_LEN + 1], tag_group[PP_ID_LEN + 1];
+    CHECK(pp_history_kid(hk, kid) == 0 && strlen(kid) == PP_HISTORY_KID_LEN);
+    const char *dm = "ldhq3r6x5ycw2wv7mny4bscxk3yb6qxhm2uqp7hz4zqhf2fyd2ka", *group = "ff6mqrg3vyp2xshcxvu4wyl3j2ws3wnajkvpa3zsl3pl7ejk2fca";
+    CHECK(pp_history_tag(hk, "chat", dm, tag_dm) == 0 && pp_history_tag(hk, "chat", group, tag_group) == 0 && strcmp(tag_dm, tag_group) != 0);
+    char other[PP_ID_LEN + 1];
+    CHECK(pp_history_tag(hk, "pond", dm, other) == 0 && strcmp(other, tag_dm) != 0); /* the kind counts */
+    CHECK(pp_history_tag(hk, "Chat", dm, other) == -1 && pp_history_tag(hk, "", dm, other) == -1);
+
+    /* a blob of two frames: one full, one short */
+    unsigned char header[PP_BLOB_HEADER_LEN], key[32], back_salt[32];
+    CHECK(pp_blob_header(salt, header) == 0 && pp_blob_header_parse(header, sizeof header, back_salt) == 0 && !memcmp(back_salt, salt, 32));
+    CHECK(pp_blob_key(hk, salt, key) == 0);
+    std::vector<unsigned char> pt1(PP_FRAME_MAX), blob(header, header + sizeof header);
+    for (size_t i = 0; i < pt1.size(); i++)
+        pt1[i] = (unsigned char)(i * 7);
+    const char pt2[] = "one line of a log, as a frame of its own\n";
+    std::vector<unsigned char> f1(pt1.size() + PP_FRAME_OVERHEAD), f2(sizeof pt2 - 1 + PP_FRAME_OVERHEAD);
+    CHECK(pp_blob_seal_frame(key, nonce1, pt1.data(), pt1.size(), f1.data()) == 0);
+    CHECK(pp_blob_seal_frame(key, nonce2, pt2, sizeof pt2 - 1, f2.data()) == 0);
+    blob.insert(blob.end(), f1.begin(), f1.end());
+    blob.insert(blob.end(), f2.begin(), f2.end());
+    unsigned char digest[32];
+    pp_sha256(blob.data(), blob.size(), digest);
+
+    /* reading it back: frame by frame, a cut-off frame, a changed byte, the wrong key */
+    {
+        std::vector<unsigned char> out(PP_FRAME_MAX);
+        size_t at = PP_BLOB_HEADER_LEN, fl = 0, ol = 0;
+        CHECK(pp_blob_open_frame(key, blob.data() + at, blob.size() - at, &fl, out.data(), &ol) == 0 && ol == pt1.size() &&
+              !memcmp(out.data(), pt1.data(), ol) && fl == f1.size());
+        at += fl;
+        CHECK(at == PP_BLOB_HEADER_LEN + (PP_FRAME_MAX + PP_FRAME_OVERHEAD)); /* where a whole blob's second frame starts */
+        CHECK(pp_blob_open_frame(key, blob.data() + at, blob.size() - at, &fl, out.data(), &ol) == 0 && ol == sizeof pt2 - 1 &&
+              !memcmp(out.data(), pt2, ol) && at + fl == blob.size());
+        CHECK(pp_blob_open_frame(key, blob.data() + at, blob.size() - at - 1, &fl, out.data(), &ol) == 1); /* cut short */
+        CHECK(pp_blob_open_frame(key, blob.data() + at, 3, &fl, out.data(), &ol) == 1);
+        std::vector<unsigned char> bad(blob);
+        bad[at + 20] ^= 1;
+        CHECK(pp_blob_open_frame(key, bad.data() + at, bad.size() - at, &fl, out.data(), &ol) == -1);
+        unsigned char wrong[32];
+        memcpy(wrong, key, 32);
+        wrong[0] ^= 1;
+        CHECK(pp_blob_open_frame(wrong, blob.data() + at, blob.size() - at, &fl, out.data(), &ol) == -1);
+        unsigned char huge[4] = { 0x7f, 0, 0, 0 };
+        CHECK(pp_blob_open_frame(key, huge, 4, &fl, out.data(), &ol) == -1); /* longer than a frame can be */
+        unsigned char nothing[PP_FRAME_OVERHEAD];
+        CHECK(pp_blob_seal_frame(key, NULL, "", 0, nothing) == 0 &&
+              pp_blob_open_frame(key, nothing, sizeof nothing, &fl, out.data(), &ol) == 0 && ol == 0); /* an empty frame */
+        std::vector<unsigned char> big(PP_FRAME_MAX + 1 + PP_FRAME_OVERHEAD);
+        CHECK(pp_blob_seal_frame(key, NULL, big.data(), PP_FRAME_MAX + 1, big.data()) == -1);
+        unsigned char hdr2[PP_BLOB_HEADER_LEN];
+        memcpy(hdr2, header, sizeof hdr2);
+        hdr2[4] = 2;
+        CHECK(pp_blob_header_parse(hdr2, sizeof hdr2, back_salt) == -1 && pp_blob_header_parse(header, 39, back_salt) == -1);
+    }
+
+    /* wrapping: under a key a way of unlocking gives, and sealed to the identity */
+    unsigned char wrapped[PP_WRAP_LEN], got[32], enc[32], sealed[48];
+    CHECK(pp_wrap_history_key(kw, "passphrase", hk, wnonce, wrapped) == 0);
+    CHECK(pp_unwrap_history_key(kw, "passphrase", kid, wrapped, got) == 0 && !memcmp(got, hk, 32));
+    CHECK(pp_unwrap_history_key(kw, "keychain", kid, wrapped, got) == -1); /* the kind counts */
+    CHECK(pp_unwrap_history_key(kw, "passphrase", "00000000000000000000000000000000", wrapped, got) == -1);
+    {
+        unsigned char wrong[32];
+        memcpy(wrong, kw, 32);
+        wrong[31] ^= 1;
+        CHECK(pp_unwrap_history_key(wrong, "passphrase", kid, wrapped, got) == -1);
+    }
+    CHECK(pp_seal_history_key(pk_r, hk, sk_e, enc, sealed) == 0);
+    CHECK(pp_open_history_key(enc, sk_r, kid, sealed, got) == 0 && !memcmp(got, hk, 32));
+    CHECK(pp_open_history_key(enc, sk_e, kid, sealed, got) == -1);
+    {
+        unsigned char enc2[32], sealed2[48];
+        CHECK(pp_seal_history_key(pk_r, hk, NULL, enc2, sealed2) == 0 && memcmp(enc2, enc, 32) != 0 &&
+              pp_open_history_key(enc2, sk_r, kid, sealed2, got) == 0 && !memcmp(got, hk, 32));
+    }
+
+    /* the keys the ways of unlocking give (a small scrypt cost here; a real one is log2_n 17) */
+    unsigned char pkw[32], skw[32], again[32];
+    const char *pass = "correct horse battery staple", *secret = "a container secret of some length";
+    CHECK(pp_passphrase_key(pass, strlen(pass), usalt, 10, 8, 1, pkw) == 0);
+    CHECK(pp_passphrase_key(pass, strlen(pass), usalt, 10, 8, 1, again) == 0 && !memcmp(again, pkw, 32));
+    CHECK(pp_passphrase_key("Correct horse battery staple", strlen(pass), usalt, 10, 8, 1, again) == 0 && memcmp(again, pkw, 32) != 0);
+    CHECK(pp_passphrase_key(pass, strlen(pass), usalt, 9, 8, 1, again) == -1);
+    CHECK(pp_secret_key(secret, strlen(secret), usalt, skw) == 0 && pp_secret_key("too short", 9, usalt, again) == -1);
+    unsigned char fresh[32], fresh2[32];
+    CHECK(pp_history_key_new(fresh) == 0 && pp_history_key_new(fresh2) == 0 && memcmp(fresh, fresh2, 32) != 0);
+
+    /* the vectors */
+    std::string j = slurp(vectors_dir + "/history.json");
+    const char *w = getenv("PP_WRITE_VECTORS");
+    if (w && *w) {
+        std::string out = "{\n  \"about\": \"Keeping history at rest (the wiki's protocol/storage): from `history_key`, its `kid` and the "
+                          "`tags` of two chats; an encrypted blob made of `blob_salt` and two frames with the nonces given (the first "
+                          "PP_FRAME_MAX bytes of i*7 mod 256, the second `frame2_plain`), given as its SHA-256 and its first frame's last "
+                          "48 bytes; the history key `wrapped` under `wrap_key` as `wrap_kind`; `sealed` to the identity key whose secret is "
+                          "`identity_secret`, with the ephemeral `ephemeral_secret`; and the keys a passphrase (scrypt, the cost given) and a "
+                          "container secret give with `unlock_salt`. All hex but the texts.\",\n";
+        out += "  \"history_key\": \"" + hexs(hk, 32) + "\",\n  \"kid\": \"" + kid + "\",\n";
+        out += "  \"tags\": [\n    {\"kind\": \"chat\", \"name\": \"" + std::string(dm) + "\", \"tag\": \"" + tag_dm + "\"},\n" +
+               "    {\"kind\": \"chat\", \"name\": \"" + group + "\", \"tag\": \"" + tag_group + "\"}\n  ],\n";
+        out += "  \"blob_salt\": \"" + hexs(salt, 32) + "\",\n  \"blob_key\": \"" + hexs(key, 32) + "\",\n  \"frame1_nonce\": \"" +
+               hexs(nonce1, 12) + "\",\n  \"frame2_nonce\": \"" + hexs(nonce2, 12) + "\",\n  \"frame2_plain\": \"" +
+               std::string(pt2, sizeof pt2 - 2) + "\\n\",\n  \"frame2\": \"" + hexs(f2.data(), f2.size()) + "\",\n  \"frame1_tail\": \"" +
+               hexs(f1.data() + f1.size() - 48, 48) + "\",\n  \"blob_sha256\": \"" + hexs(digest, 32) + "\",\n";
+        out += "  \"wrap_kind\": \"passphrase\",\n  \"wrap_key\": \"" + hexs(kw, 32) + "\",\n  \"wrap_nonce\": \"" + hexs(wnonce, 12) +
+               "\",\n  \"wrapped\": \"" + hexs(wrapped, sizeof wrapped) + "\",\n";
+        out += "  \"identity_secret\": \"" + hexs(sk_r, 32) + "\",\n  \"identity_public\": \"" + hexs(pk_r, 32) + "\",\n  \"ephemeral_secret\": \"" +
+               hexs(sk_e, 32) + "\",\n  \"enc\": \"" + hexs(enc, 32) + "\",\n  \"sealed\": \"" + hexs(sealed, sizeof sealed) + "\",\n";
+        out += "  \"unlock_salt\": \"" + hexs(usalt, 16) + "\",\n  \"passphrase\": \"" + pass + "\",\n  \"scrypt\": {\"log2_n\": 10, \"r\": 8, \"p\": 1},\n" +
+               "  \"passphrase_key\": \"" + hexs(pkw, 32) + "\",\n  \"secret\": \"" + secret + "\",\n  \"secret_key\": \"" + hexs(skw, 32) + "\"\n}\n";
+        FILE *f = fopen((std::string(w) + "/history.json").c_str(), "wb");
+        CHECK(f != NULL);
+        if (f) {
+            fwrite(out.data(), 1, out.size(), f);
+            fclose(f);
+        }
+        j = out;
+    }
+    CHECK(!j.empty());
+    const char *t = j.c_str();
+    size_t n = j.size();
+    CHECK(str(t, n, "history_key") == hexs(hk, 32) && str(t, n, "kid") == kid);
+    int tags = 0;
+    for (pp_span it : items(t, n, "tags")) {
+        char tg[PP_ID_LEN + 1];
+        CHECK(pp_history_tag(hk, str(it.p, it.len, "kind").c_str(), str(it.p, it.len, "name").c_str(), tg) == 0 &&
+              str(it.p, it.len, "tag") == tg);
+        tags++;
+    }
+    CHECK(tags == 2);
+    CHECK(str(t, n, "blob_key") == hexs(key, 32) && str(t, n, "frame2") == hexs(f2.data(), f2.size()) &&
+          str(t, n, "frame1_tail") == hexs(f1.data() + f1.size() - 48, 48) && str(t, n, "blob_sha256") == hexs(digest, 32));
+    CHECK(str(t, n, "frame2_plain") == pt2);
+    CHECK(str(t, n, "wrapped") == hexs(wrapped, sizeof wrapped));
+    CHECK(str(t, n, "identity_public") == hexs(pk_r, 32) && str(t, n, "enc") == hexs(enc, 32) && str(t, n, "sealed") == hexs(sealed, sizeof sealed));
+    CHECK(str(t, n, "passphrase_key") == hexs(pkw, 32) && str(t, n, "secret_key") == hexs(skw, 32));
+}
+
 int main(int argc, char **argv)
 {
     vectors_dir = argc > 1 ? argv[1] : "../vectors";
@@ -512,6 +675,7 @@ int main(int argc, char **argv)
     test_levee();
     test_sealed_request();
     test_pieces();
+    test_history();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     else

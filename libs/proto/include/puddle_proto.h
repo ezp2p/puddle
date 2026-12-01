@@ -254,6 +254,63 @@ int pp_seal_piece(const unsigned char key[32], uint64_t piece, int status, const
 int pp_open_piece(const unsigned char key[32], uint64_t piece, int status, const unsigned char *ct, size_t len, unsigned char *out,
                   size_t *out_len);
 
+/* ------------------------------------------------------------------ keeping history (the wiki's protocol/storage) */
+
+/* One history key, shared by a person's devices, encrypts what they keep. It is never kept in the clear: each device keeps
+ * it wrapped for its own ways of unlocking, and it is always also sealed to the identity's encryption key. */
+#define PP_HISTORY_KEY_LEN 32
+#define PP_HISTORY_KID_LEN 32 /* hex: which history key (HKDF of it), safe to show */
+int pp_history_key_new(unsigned char hk[PP_HISTORY_KEY_LEN]);
+int pp_history_kid(const unsigned char hk[PP_HISTORY_KEY_LEN], char out[PP_HISTORY_KID_LEN + 1]);
+
+/* A name that hides another: base32 of HMAC-SHA256 under a key made from the history key, over `kind` "\n" `name`. `kind`
+ * is a-z and '-' ("chat"). Used for what is kept by name (a chat's folder), so the name doesn't show. 0 or -1. */
+int pp_history_tag(const unsigned char hk[PP_HISTORY_KEY_LEN], const char *kind, const char *name, char out[PP_ID_LEN + 1]);
+
+/* An encrypted blob: a header, then frames. The header is "PDLB", a version byte (1), three zero bytes, and a random salt;
+ * the blob's key is HKDF(history key, salt, "puddle-blob-v1"). A frame is its length (4 bytes, big-endian: what follows),
+ * a random 12-byte nonce, and up to PP_FRAME_MAX bytes sealed with ChaCha20-Poly1305 (aad "puddle-blob-v1"). A blob
+ * written whole has full frames but the last, so frame i starts at PP_BLOB_HEADER_LEN + i * (PP_FRAME_MAX + PP_FRAME_OVERHEAD). */
+#define PP_BLOB_MAGIC "PDLB"
+#define PP_BLOB_SALT_LEN 32
+#define PP_BLOB_HEADER_LEN 40
+#define PP_FRAME_MAX 65536
+#define PP_FRAME_OVERHEAD (4 + 12 + 16)
+int pp_blob_header(const unsigned char salt[PP_BLOB_SALT_LEN], unsigned char out[PP_BLOB_HEADER_LEN]);
+int pp_blob_header_parse(const unsigned char *in, size_t len, unsigned char salt[PP_BLOB_SALT_LEN]); /* 0, or -1 not one */
+int pp_blob_key(const unsigned char hk[PP_HISTORY_KEY_LEN], const unsigned char salt[PP_BLOB_SALT_LEN], unsigned char key[32]);
+/* Seal `len` (at most PP_FRAME_MAX) bytes into a frame of len + PP_FRAME_OVERHEAD bytes. `nonce` NULL: a random one (always,
+ * but in test vectors). 0 or -1. */
+int pp_blob_seal_frame(const unsigned char key[32], const unsigned char *nonce, const void *pt, size_t len, unsigned char *out);
+/* Open the frame `in` starts with (`avail` bytes there): 0 and its plaintext in `out` (room for PP_FRAME_MAX), its length in
+ * *out_len and the frame's in *frame_len; 1 if it is cut short (a write that never finished: drop it); -1 damaged. */
+int pp_blob_open_frame(const unsigned char key[32], const unsigned char *in, size_t avail, size_t *frame_len, unsigned char *out,
+                       size_t *out_len);
+
+/* Wrapping the history key under a 32-byte key `kw` that a way of unlocking gives (a passphrase, a container secret, a key
+ * the OS keychain keeps): a random nonce, then ChaCha20-Poly1305 of the key, with aad
+ * "puddle-history-wrap-v1\n" `kind` "\n" `kid`. `kind` names the way ("passphrase"), a-z and '-'. Unwrapping checks that
+ * what comes out is the key `kid` names. */
+#define PP_WRAP_LEN (12 + PP_HISTORY_KEY_LEN + 16)
+int pp_wrap_history_key(const unsigned char kw[32], const char *kind, const unsigned char hk[PP_HISTORY_KEY_LEN], const unsigned char *nonce,
+                        unsigned char out[PP_WRAP_LEN]);
+int pp_unwrap_history_key(const unsigned char kw[32], const char *kind, const char kid[PP_HISTORY_KID_LEN + 1],
+                          const unsigned char in[PP_WRAP_LEN], unsigned char hk[PP_HISTORY_KEY_LEN]);
+/* Sealed to the identity's encryption key, so the recovery phrase always gets it back: HPKE (as sealing), info
+ * "puddle-history-key-v1\n" `kid`, no aad. `sk_e` NULL: a fresh ephemeral key (always, but in test vectors). */
+int pp_seal_history_key(const unsigned char enc_pub[32], const unsigned char hk[PP_HISTORY_KEY_LEN], const unsigned char *sk_e,
+                        unsigned char enc[PP_SEAL_ENC_LEN], unsigned char ct[PP_HISTORY_KEY_LEN + PP_SEAL_TAG_LEN]);
+int pp_open_history_key(const unsigned char enc[PP_SEAL_ENC_LEN], const unsigned char sk[32], const char kid[PP_HISTORY_KID_LEN + 1],
+                        const unsigned char ct[PP_HISTORY_KEY_LEN + PP_SEAL_TAG_LEN], unsigned char hk[PP_HISTORY_KEY_LEN]);
+
+/* The keys the ways of unlocking give. A passphrase: scrypt with a random 16-byte salt (log2_n 10..22; the default is 17,
+ * r 8, p 1: about 128 MiB and a fraction of a second). A container secret (at least 16 bytes): HKDF(secret, salt,
+ * "puddle-unlock-secret-v1"). 0 or -1. */
+#define PP_UNLOCK_SALT_LEN 16
+int pp_passphrase_key(const char *passphrase, size_t len, const unsigned char salt[PP_UNLOCK_SALT_LEN], unsigned log2_n, unsigned r,
+                      unsigned p, unsigned char kw[32]);
+int pp_secret_key(const void *secret, size_t len, const unsigned char salt[PP_UNLOCK_SALT_LEN], unsigned char kw[32]);
+
 #ifdef __cplusplus
 }
 #endif
