@@ -1,5 +1,6 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
 #include "core/config.h"
+#include "core/auth.h"
 #include "core/backup.h"
 #include "core/identity.h"
 #include "core/keyring.h"
@@ -54,7 +55,7 @@ static void usage(FILE *out)
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
             "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
-            "                --unlock-methods | --passphrase | --add-secret | --forget KIND]\n"
+            "                --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
             "  --wait   with no identity yet and no terminal, wait for `puddled --init` to be run (in a\n"
@@ -94,7 +95,9 @@ static void usage(FILE *out)
             "  --add-secret\n"
             "           let the container secret named in the config unlock it (a Docker or Kubernetes secret)\n"
             "  --forget KIND\n"
-            "           take a way to unlock away: passphrase, secret or keychain\n");
+            "           take a way to unlock away: passphrase, secret or keychain\n"
+            "  --owner-token\n"
+            "           print the owner token (for scripts that use the owner API here; keep it secret)\n");
 }
 
 /* The phrase goes to the terminal and nowhere else: never to the log, which a service manager keeps. */
@@ -785,6 +788,7 @@ int main(int argc, char **argv)
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
     int pair = 0, levee = 0, leave_levee = 0;
     const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
+    int show_token = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
             path = argv[++i];
@@ -808,6 +812,8 @@ int main(int argc, char **argv)
             levee_link = argv[++i];
         } else if (!strcmp(argv[i], "--leave-levee")) {
             leave_levee = 1;
+        } else if (!strcmp(argv[i], "--owner-token")) {
+            show_token = 1;
         } else if (!strcmp(argv[i], "--unlock-methods")) {
             ways = "list";
         } else if (!strcmp(argv[i], "--passphrase")) {
@@ -836,12 +842,24 @@ int main(int argc, char **argv)
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
     if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) +
-            (ways != NULL) > 1) {
+            (ways != NULL) + show_token > 1) {
         usage(stderr);
         return 2;
     }
     if (ways)
         return unlock_methods(&cfg, ways);
+    if (show_token) { /* for scripts at this computer (curl to the owner API); it is encrypted with the rest */
+        char token[65];
+        if (need_unlocked(&cfg) != 0)
+            return 1;
+        if (puddle_auth_read_token(cfg.data_dir, token) != 0) {
+            fprintf(stderr, "puddled: there is no owner token yet: it is made when the Puddle first starts.\n");
+            return 1;
+        }
+        printf("%s\n", token);
+        OPENSSL_cleanse(token, sizeof token);
+        return 0;
+    }
     /* what goes through the running Puddle's owner API needs its token, which is encrypted: unlocked here first */
     if ((pair || accept_digits || levee || levee_link || leave_levee) && need_unlocked(&cfg) != 0)
         return 1;
