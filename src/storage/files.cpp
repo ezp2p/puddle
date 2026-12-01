@@ -16,7 +16,9 @@
 #include <vector>
 
 struct puddle_files {
-    std::string dir, partial, uploads, refs, notes; /* <data_dir>/files, and its folders */
+    puddle_storage *st;
+    bool own_st = false;
+    std::string dir, partial, uploads, refs, notes; /* "files", and its folders: blobs in `st` */
     std::mutex mu;
     std::unordered_map<std::string, int64_t> touched; /* upload token -> when a chunk last came (0: not since we started) */
 };
@@ -49,31 +51,32 @@ size_t puddle_file_chunk_len(int64_t size, uint32_t n)
 
 /* ---------------------------------------------------------------- small helpers */
 
-/* the whole of a small file (at most `max` bytes); empty on failure */
-static std::string slurp(const std::string &path, size_t max)
+/* All of these are blobs in the Puddle's storage (storage/storage.h), so they are encrypted with everything else. A file's
+ * chunks are written and read in place (puddle_blob_write_at): PUDDLE_FILE_CHUNK is a whole number of pieces, so a download
+ * that arrives in any order is laid out on disk as a file written whole. */
+static_assert(PUDDLE_FILE_CHUNK % PUDDLE_BLOB_PIECE == 0, "a chunk is whole pieces");
+
+/* the whole of a small blob (at most `max` bytes); empty on failure */
+static std::string slurp(puddle_files *f, const std::string &path, size_t max)
 {
     std::string out;
-    int fd = puddle_fd_open(path.c_str(), PUDDLE_F_READ);
-    if (fd < 0)
-        return out;
-    int64_t size = puddle_fd_size(fd);
-    if (size > 0 && (size_t)size <= max) {
-        out.resize((size_t)size);
-        if (puddle_fd_read(fd, &out[0], (size_t)size) != size)
-            out.clear();
+    char *data;
+    size_t len;
+    if (puddle_blob_get(f->st, path.c_str(), max, &data, &len) == 0) {
+        out.assign(data, len);
+        free(data);
     }
-    puddle_fd_close(fd);
     return out;
 }
 
-static int put_small(const std::string &dir, const std::string &path, const void *data, size_t len)
+static int put_small(puddle_files *f, const std::string &path, const void *data, size_t len)
 {
-    return puddle_write_file_atomic(dir.c_str(), path.c_str(), data, len);
+    return puddle_blob_put(f->st, path.c_str(), data, len);
 }
 
-static int64_t read_size(const std::string &path)
+static int64_t read_size(puddle_files *f, const std::string &path)
 {
-    std::string s = slurp(path, 32);
+    std::string s = slurp(f, path, 32);
     if (s.empty())
         return -1;
     char *end;
@@ -81,39 +84,63 @@ static int64_t read_size(const std::string &path)
     return end != s.c_str() && v > 0 && v <= PUDDLE_FILE_HARD_MAX ? (int64_t)v : -1;
 }
 
-static int write_size(const std::string &dir, const std::string &path, int64_t size)
+static int write_size(puddle_files *f, const std::string &path, int64_t size)
 {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%lld", (long long)size);
-    return put_small(dir, path, buf, (size_t)n);
+    return put_small(f, path, buf, (size_t)n);
 }
 
-/* write `len` bytes at `offset` of the file at `path` (made if missing) */
-static int write_at(const std::string &path, int64_t offset, const unsigned char *data, size_t len)
+/* write `len` bytes at `offset` of the blob at `path` (made if missing) */
+static int write_at(puddle_files *f, const std::string &path, int64_t offset, const unsigned char *data, size_t len)
 {
-    int fd = puddle_fd_open(path.c_str(), PUDDLE_F_WRITE | PUDDLE_F_CREATE);
-    if (fd < 0)
-        return -1;
-    int rc = puddle_fd_seek(fd, offset) == offset && puddle_fd_write_all(fd, data, len) == 0 ? 0 : -1;
-    puddle_fd_close(fd);
-    return rc;
+    return puddle_blob_write_at(f->st, path.c_str(), offset, data, len);
 }
 
-/* read chunk `n` of the file at `path`, `len` bytes long */
-static int read_at(const std::string &path, int64_t offset, size_t len, unsigned char **out)
+/* `len` bytes at `offset` of the blob at `path` (malloc'd): 0, 1 none, -1 */
+static int read_at(puddle_files *f, const std::string &path, int64_t offset, size_t len, unsigned char **out)
 {
-    int fd = puddle_fd_open(path.c_str(), PUDDLE_F_READ);
-    if (fd < 0)
-        return 1;
     unsigned char *buf = (unsigned char *)malloc(len ? len : 1);
-    int rc = buf && puddle_fd_seek(fd, offset) == offset && puddle_fd_read(fd, buf, len) == (int64_t)len ? 0 : -1;
-    puddle_fd_close(fd);
+    if (!buf)
+        return -1;
+    int rc = puddle_blob_read_at(f->st, path.c_str(), offset, len, buf);
     if (rc != 0) {
         free(buf);
-        return -1;
+        return rc;
     }
     *out = buf;
     return 0;
+}
+
+/* the size of a whole file, or -1 if it is not one */
+static int64_t whole_size(puddle_files *f, const std::string &path)
+{
+    return puddle_blob_exists(f->st, path.c_str()) == 1 ? puddle_blob_size(f->st, path.c_str()) : -1;
+}
+
+static bool is_blob(puddle_files *f, const std::string &path)
+{
+    return puddle_blob_exists(f->st, path.c_str()) == 1;
+}
+
+static void remove_blob(puddle_files *f, const std::string &path, int *rc = nullptr)
+{
+    if (puddle_blob_remove(f->st, path.c_str()) != 0 && rc)
+        *rc = -1;
+}
+
+/* the names in a folder */
+static std::vector<std::pair<std::string, bool>> names_in(puddle_files *f, const std::string &dir)
+{
+    std::vector<std::pair<std::string, bool>> out;
+    puddle_blob_list(
+        f->st, dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            ((std::vector<std::pair<std::string, bool>> *)u)->emplace_back(name, is_folder != 0);
+            return 0;
+        },
+        &out);
+    return out;
 }
 
 /* the id the chunk hashes make */
@@ -124,35 +151,43 @@ static void id_of(const unsigned char *hashes, uint32_t count, char id[PUDDLE_FI
 
 /* ---------------------------------------------------------------- open */
 
-puddle_files *puddle_files_open(const char *data_dir, char *err, size_t errlen)
+puddle_files *puddle_files_open_with(puddle_storage *st, char *err, size_t errlen)
 {
     puddle_files *f = new (std::nothrow) puddle_files();
     if (!f) {
         snprintf(err, errlen, "out of memory");
         return NULL;
     }
-    f->dir = std::string(data_dir) + "/files";
+    f->st = st;
+    f->dir = "files";
     f->partial = f->dir + "/partial";
     f->uploads = f->dir + "/uploads";
     f->refs = f->dir + "/refs";
     f->notes = f->dir + "/notes";
-    if (puddle_mkdir_p(f->partial.c_str()) != 0 || puddle_mkdir_p(f->uploads.c_str()) != 0 || puddle_mkdir_p(f->refs.c_str()) != 0 ||
-        puddle_mkdir_p(f->notes.c_str()) != 0) {
-        snprintf(err, errlen, "cannot make %s: %s", f->dir.c_str(), strerror(errno));
-        delete f;
+    for (const auto &[name, folder] : names_in(f, f->uploads)) /* uploads from before a restart: counted from now */
+        if (!folder && name.size() == PUDDLE_UPLOAD_TOKEN_LEN + 5 && !name.compare(PUDDLE_UPLOAD_TOKEN_LEN, 5, ".size"))
+            f->touched[name.substr(0, PUDDLE_UPLOAD_TOKEN_LEN)] = 0;
+    return f;
+}
+
+puddle_files *puddle_files_open(const char *data_dir, char *err, size_t errlen)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_files *f = puddle_files_open_with(st, err, errlen);
+    if (!f) {
+        puddle_storage_close(st);
         return NULL;
     }
-    puddle_dir *d = puddle_dir_open(f->uploads.c_str());
-    for (const char *name; d && (name = puddle_dir_next(d));) /* uploads from before a restart: counted from now */
-        if (strlen(name) == PUDDLE_UPLOAD_TOKEN_LEN + 5 && !strcmp(name + PUDDLE_UPLOAD_TOKEN_LEN, ".size"))
-            f->touched[std::string(name, PUDDLE_UPLOAD_TOKEN_LEN)] = 0;
-    if (d)
-        puddle_dir_close(d);
+    f->own_st = true;
     return f;
 }
 
 void puddle_files_close(puddle_files *f)
 {
+    if (f && f->own_st)
+        puddle_storage_close(f->st);
     delete f;
 }
 
@@ -165,17 +200,17 @@ puddle_file_state puddle_files_state(puddle_files *f, const char *id, int64_t *s
     if (!puddle_file_id_valid(id))
         return PUDDLE_FILE_ABSENT;
     std::lock_guard<std::mutex> hold(f->mu);
-    int64_t whole = puddle_path_size((f->dir + "/" + id).c_str());
+    int64_t whole = whole_size(f, f->dir + "/" + id);
     if (whole >= 0) {
         if (size) *size = whole;
         if (have) *have = whole;
         return PUDDLE_FILE_WHOLE;
     }
     std::string p = f->partial + "/" + id;
-    int64_t sz = read_size(p + ".size");
+    int64_t sz = read_size(f, p + ".size");
     if (sz < 0)
         return PUDDLE_FILE_ABSENT;
-    std::string map = slurp(p + ".have", puddle_file_chunk_count(sz));
+    std::string map = slurp(f, p + ".have", puddle_file_chunk_count(sz));
     int64_t got = 0;
     for (uint32_t i = 0; i < map.size(); i++)
         if (map[i] == 1)
@@ -190,10 +225,7 @@ puddle_reader *puddle_files_reader(puddle_files *f, const char *id)
     if (!puddle_file_id_valid(id))
         return NULL;
     std::string p = f->dir + "/" + id;
-    if (!puddle_path_is_file(p.c_str()))
-        return NULL;
-    int fd = puddle_fd_open(p.c_str(), PUDDLE_F_READ);
-    return fd < 0 ? NULL : puddle_reader_from_fd(fd);
+    return is_blob(f, p) ? puddle_blob_open(f->st, p.c_str()) : NULL;
 }
 
 int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsigned char **hashes, uint32_t *count)
@@ -202,15 +234,15 @@ int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsi
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string base = f->dir + "/" + id;
-    int64_t sz = puddle_path_size(base.c_str());
+    int64_t sz = whole_size(f, base);
     if (sz < 0) {
         base = f->partial + "/" + id;
-        sz = read_size(base + ".size");
+        sz = read_size(f, base + ".size");
     }
     if (sz <= 0)
         return 1;
     uint32_t n = puddle_file_chunk_count(sz);
-    std::string list = slurp(base + ".chunks", (size_t)n * 32);
+    std::string list = slurp(f, base + ".chunks", (size_t)n * 32);
     if (list.size() != (size_t)n * 32)
         return 1;
     *hashes = (unsigned char *)malloc(list.size());
@@ -228,18 +260,18 @@ int puddle_files_read_chunk(puddle_files *f, const char *id, uint32_t n, unsigne
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->dir + "/" + id;
-    int64_t sz = puddle_path_size(p.c_str());
+    int64_t sz = whole_size(f, p);
     if (sz < 0) { /* a download that may have this chunk already */
         p = f->partial + "/" + id;
-        sz = read_size(p + ".size");
-        std::string map = slurp(p + ".have", puddle_file_chunk_count(sz > 0 ? sz : 0));
+        sz = read_size(f, p + ".size");
+        std::string map = slurp(f, p + ".have", puddle_file_chunk_count(sz > 0 ? sz : 0));
         if (sz <= 0 || n >= map.size() || map[n] != 1)
             return 1;
     }
     if (n >= puddle_file_chunk_count(sz))
         return 1;
     *len = puddle_file_chunk_len(sz, n);
-    return read_at(p, (int64_t)n * PUDDLE_FILE_CHUNK, *len, data);
+    return read_at(f, p, (int64_t)n * PUDDLE_FILE_CHUNK, *len, data);
 }
 
 int puddle_files_remove(puddle_files *f, const char *id)
@@ -250,8 +282,7 @@ int puddle_files_remove(puddle_files *f, const char *id)
     std::string w = f->dir + "/" + id, p = f->partial + "/" + id;
     int rc = 0;
     for (const std::string &x : { w, w + ".chunks", p, p + ".chunks", p + ".have", p + ".size", f->notes + "/" + id })
-        if (puddle_remove_file(x.c_str()) != 0)
-            rc = -1;
+        remove_blob(f, x, &rc);
     return rc;
 }
 
@@ -260,14 +291,10 @@ void puddle_files_each(puddle_files *f, puddle_file_fn fn, void *user)
     std::vector<std::pair<std::string, puddle_file_state>> all;
     {
         std::lock_guard<std::mutex> hold(f->mu);
-        for (int pass = 0; pass < 2; pass++) {
-            puddle_dir *d = puddle_dir_open(pass ? f->partial.c_str() : f->dir.c_str());
-            for (const char *name; d && (name = puddle_dir_next(d));)
-                if (puddle_file_id_valid(name) && (pass || puddle_path_is_file((f->dir + "/" + name).c_str())))
+        for (int pass = 0; pass < 2; pass++)
+            for (const auto &[name, folder] : names_in(f, pass ? f->partial : f->dir))
+                if (!folder && puddle_file_id_valid(name.c_str()))
                     all.emplace_back(name, pass ? PUDDLE_FILE_PARTIAL : PUDDLE_FILE_WHOLE);
-            if (d)
-                puddle_dir_close(d);
-        }
     }
     for (const auto &e : all)
         if (fn(user, e.first.c_str(), e.second))
@@ -286,16 +313,14 @@ int puddle_files_fetch_begin(puddle_files *f, const char *id, int64_t size, cons
         return -1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->partial + "/" + id;
-    if (puddle_path_is_file((f->dir + "/" + id).c_str()) || read_size(p + ".size") > 0)
+    if (is_blob(f, f->dir + "/" + id) || read_size(f, p + ".size") > 0)
         return 0; /* here, or on its way */
     std::string none((size_t)count, '\0');
-    if (put_small(f->partial, p + ".chunks", hashes, (size_t)count * 32) != 0 || put_small(f->partial, p + ".have", none.data(), none.size()) != 0)
+    if (put_small(f, p + ".chunks", hashes, (size_t)count * 32) != 0 || put_small(f, p + ".have", none.data(), none.size()) != 0)
         return -1;
-    int fd = puddle_fd_open(p.c_str(), PUDDLE_F_WRITE | PUDDLE_F_CREATE | PUDDLE_F_TRUNC);
-    if (fd < 0)
+    if (put_small(f, p, "", 0) != 0)
         return -1;
-    puddle_fd_close(fd);
-    return write_size(f->partial, p + ".size", size); /* last: until it is there, there is no download */
+    return write_size(f, p + ".size", size); /* last: until it is there, there is no download */
 }
 
 int puddle_files_fetch_put(puddle_files *f, const char *id, uint32_t n, const unsigned char *data, size_t len)
@@ -304,14 +329,14 @@ int puddle_files_fetch_put(puddle_files *f, const char *id, uint32_t n, const un
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->partial + "/" + id;
-    int64_t size = read_size(p + ".size");
+    int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
     uint32_t count = puddle_file_chunk_count(size);
     if (n >= count || len != puddle_file_chunk_len(size, n))
         return -1;
-    std::string list = slurp(p + ".chunks", (size_t)count * 32);
-    std::string map = slurp(p + ".have", count);
+    std::string list = slurp(f, p + ".chunks", (size_t)count * 32);
+    std::string map = slurp(f, p + ".have", count);
     if (list.size() != (size_t)count * 32 || map.size() != count)
         return -2;
     unsigned char h[32];
@@ -320,10 +345,10 @@ int puddle_files_fetch_put(puddle_files *f, const char *id, uint32_t n, const un
         return -1;
     if (map[n] == 1)
         return 0;
-    if (write_at(p, (int64_t)n * PUDDLE_FILE_CHUNK, data, len) != 0)
+    if (write_at(f, p, (int64_t)n * PUDDLE_FILE_CHUNK, data, len) != 0)
         return -2;
     map[n] = 1;
-    return put_small(f->partial, p + ".have", map.data(), map.size()) == 0 ? 0 : -2;
+    return put_small(f, p + ".have", map.data(), map.size()) == 0 ? 0 : -2;
 }
 
 int64_t puddle_files_fetch_next(puddle_files *f, const char *id)
@@ -332,10 +357,10 @@ int64_t puddle_files_fetch_next(puddle_files *f, const char *id)
         return -1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->partial + "/" + id;
-    int64_t size = read_size(p + ".size");
+    int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return -1;
-    std::string map = slurp(p + ".have", puddle_file_chunk_count(size));
+    std::string map = slurp(f, p + ".have", puddle_file_chunk_count(size));
     for (size_t i = 0; i < map.size(); i++)
         if (map[i] != 1)
             return (int64_t)i;
@@ -348,16 +373,23 @@ int puddle_files_fetch_finish(puddle_files *f, const char *id)
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->partial + "/" + id, w = f->dir + "/" + id;
-    int64_t size = read_size(p + ".size");
+    int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
-    std::string map = slurp(p + ".have", puddle_file_chunk_count(size));
+    std::string map = slurp(f, p + ".have", puddle_file_chunk_count(size));
     if (map.size() != puddle_file_chunk_count(size) || map.find('\0') != std::string::npos)
         return 1;
-    if (puddle_rename((p + ".chunks").c_str(), (w + ".chunks").c_str()) != 0 || puddle_rename(p.c_str(), w.c_str()) != 0)
+    if (is_blob(f, w)) { /* here whole already, by another way */
+        for (const char *x : { "", ".chunks", ".have", ".size" })
+            remove_blob(f, p + x);
+        return 0;
+    }
+    remove_blob(f, w + ".chunks"); /* left by a finish cut short */
+    if (puddle_blob_move(f->st, (p + ".chunks").c_str(), (w + ".chunks").c_str()) != 0 ||
+        puddle_blob_move(f->st, p.c_str(), w.c_str()) != 0)
         return -1;
-    puddle_remove_file((p + ".have").c_str());
-    puddle_remove_file((p + ".size").c_str());
+    remove_blob(f, p + ".have");
+    remove_blob(f, p + ".size");
     return 0;
 }
 
@@ -376,11 +408,9 @@ int puddle_files_upload_create(puddle_files *f, int64_t size, char token[PUDDLE_
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->uploads + "/" + token;
     std::string none((size_t)puddle_file_chunk_count(size), '\0');
-    int fd = puddle_fd_open(p.c_str(), PUDDLE_F_WRITE | PUDDLE_F_CREATE | PUDDLE_F_TRUNC);
-    if (fd < 0)
+    if (put_small(f, p, "", 0) != 0)
         return -1;
-    puddle_fd_close(fd);
-    if (put_small(f->uploads, p + ".have", none.data(), none.size()) != 0 || write_size(f->uploads, p + ".size", size) != 0)
+    if (put_small(f, p + ".have", none.data(), none.size()) != 0 || write_size(f, p + ".size", size) != 0)
         return -1;
     f->touched[token] = 0;
     return 0;
@@ -400,16 +430,16 @@ int puddle_files_upload_adopt(puddle_files *f, int src, int64_t max_size, char t
         return -1;
     puddle_hex_encode(raw, sizeof raw, token);
     std::string p = f->uploads + "/" + token;
-    int how = puddle_fd_clone_to(src, p.c_str()); /* outside the lock: a copy of a big file takes a while */
-    if (how < 0)
+    int how = 0; /* outside the lock: a copy of a big file takes a while */
+    if (puddle_blob_put_fd(f->st, p.c_str(), src, &how) != 0)
         return -1;
-    if (puddle_path_size(p.c_str()) != size) { /* it changed while being copied: send nothing rather than half of each */
-        puddle_remove_file(p.c_str());
+    if (puddle_blob_size(f->st, p.c_str()) != size) { /* it changed while being copied: send nothing rather than half of each */
+        remove_blob(f, p);
         return -1;
     }
     std::lock_guard<std::mutex> hold(f->mu);
     std::string all((size_t)puddle_file_chunk_count(size), '\1');
-    if (put_small(f->uploads, p + ".have", all.data(), all.size()) != 0 || write_size(f->uploads, p + ".size", size) != 0) {
+    if (put_small(f, p + ".have", all.data(), all.size()) != 0 || write_size(f, p + ".size", size) != 0) {
         drop_upload_locked(f, token);
         return -1;
     }
@@ -425,18 +455,18 @@ int puddle_files_upload_put(puddle_files *f, const char *token, uint32_t n, cons
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->uploads + "/" + token;
-    int64_t size = read_size(p + ".size");
+    int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
     uint32_t count = puddle_file_chunk_count(size);
     if (n >= count || len != puddle_file_chunk_len(size, n))
         return -1;
-    std::string map = slurp(p + ".have", count);
-    if (map.size() != count || write_at(p, (int64_t)n * PUDDLE_FILE_CHUNK, data, len) != 0)
+    std::string map = slurp(f, p + ".have", count);
+    if (map.size() != count || write_at(f, p, (int64_t)n * PUDDLE_FILE_CHUNK, data, len) != 0)
         return -2;
     map[n] = 1;
     f->touched[token] = 0; /* counted again from the next expiry pass */
-    return put_small(f->uploads, p + ".have", map.data(), map.size()) == 0 ? 0 : -2;
+    return put_small(f, p + ".have", map.data(), map.size()) == 0 ? 0 : -2;
 }
 
 int puddle_files_upload_info(puddle_files *f, const char *token, int64_t *size, uint32_t *have, uint32_t *count)
@@ -445,10 +475,10 @@ int puddle_files_upload_info(puddle_files *f, const char *token, int64_t *size, 
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->uploads + "/" + token;
-    int64_t sz = read_size(p + ".size");
+    int64_t sz = read_size(f, p + ".size");
     if (sz <= 0)
         return 1;
-    std::string map = slurp(p + ".have", puddle_file_chunk_count(sz));
+    std::string map = slurp(f, p + ".have", puddle_file_chunk_count(sz));
     uint32_t got = 0;
     for (char c : map)
         got += c == 1;
@@ -462,7 +492,7 @@ static void drop_upload_locked(puddle_files *f, const std::string &token)
 {
     std::string p = f->uploads + "/" + token;
     for (const std::string &x : { p, p + ".have", p + ".size", p + ".chunks" })
-        puddle_remove_file(x.c_str());
+        remove_blob(f, x);
     f->touched.erase(token);
 }
 
@@ -472,33 +502,30 @@ int puddle_files_upload_finish(puddle_files *f, const char *token, char id[PUDDL
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
     std::string p = f->uploads + "/" + token;
-    int64_t size = read_size(p + ".size");
+    int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
     uint32_t count = puddle_file_chunk_count(size);
-    std::string map = slurp(p + ".have", count);
+    std::string map = slurp(f, p + ".have", count);
     if (map.size() != count || map.find('\0') != std::string::npos)
         return 2;
     /* hash each chunk as it is: the file's id comes from what is on disk, not from anything the owner said */
     std::vector<unsigned char> hashes((size_t)count * 32);
-    int fd = puddle_fd_open(p.c_str(), PUDDLE_F_READ);
     unsigned char *buf = (unsigned char *)malloc(PUDDLE_FILE_CHUNK);
-    int bad = fd < 0 || !buf;
+    int bad = !buf;
     for (uint32_t i = 0; !bad && i < count; i++) {
         size_t len = puddle_file_chunk_len(size, i);
-        bad = puddle_fd_read(fd, buf, len) != (int64_t)len;
+        bad = puddle_blob_read_at(f->st, p.c_str(), (int64_t)i * PUDDLE_FILE_CHUNK, len, buf) != 0;
         if (!bad)
             puddle_sha256(buf, len, &hashes[(size_t)i * 32]);
     }
     free(buf);
-    if (fd >= 0)
-        puddle_fd_close(fd);
     if (bad)
         return -1;
     id_of(hashes.data(), count, id);
     std::string w = f->dir + "/" + id;
-    if (!puddle_path_is_file(w.c_str())) { /* the same bytes may be here already, sent or received before */
-        if (put_small(f->dir, w + ".chunks", hashes.data(), hashes.size()) != 0 || puddle_rename(p.c_str(), w.c_str()) != 0)
+    if (!is_blob(f, w)) { /* the same bytes may be here already, sent or received before */
+        if (put_small(f, w + ".chunks", hashes.data(), hashes.size()) != 0 || puddle_blob_move(f->st, p.c_str(), w.c_str()) != 0)
             return -1;
     }
     drop_upload_locked(f, token);
@@ -534,7 +561,7 @@ int puddle_files_upload_expire(puddle_files *f, int64_t now_ms, int64_t max_age_
 static std::vector<std::string> read_notes(puddle_files *f, const char *id)
 {
     std::vector<std::string> out;
-    std::string text = slurp(f->notes + "/" + id, 1 << 20), line;
+    std::string text = slurp(f, f->notes + "/" + id, 1 << 20), line;
     for (char ch : text) {
         if (ch == '\n') {
             if (!line.empty())
@@ -553,11 +580,11 @@ static int write_notes(puddle_files *f, const char *id, const std::vector<std::s
 {
     std::string p = f->notes + "/" + id;
     if (lines.empty())
-        return puddle_remove_file(p.c_str());
+        return puddle_blob_remove(f->st, p.c_str());
     std::string text;
     for (const auto &l : lines)
         text += l + "\n";
-    return put_small(f->notes, p, text.data(), text.size());
+    return put_small(f, p, text.data(), text.size());
 }
 
 int puddle_files_note_add(puddle_files *f, const char *id, const char *line)
@@ -617,7 +644,7 @@ struct Refs {
 static Refs read_refs(puddle_files *f, const char *id)
 {
     Refs r;
-    std::string text = slurp(f->refs + "/" + id, 1 << 20);
+    std::string text = slurp(f, f->refs + "/" + id, 1 << 20);
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -636,7 +663,7 @@ static int write_refs(puddle_files *f, const char *id, const Refs &r)
     std::string text = "made " + std::to_string(r.made) + "\n";
     for (const auto &l : r.lines)
         text += l + "\n";
-    return put_small(f->refs, f->refs + "/" + id, text.data(), text.size());
+    return put_small(f, f->refs + "/" + id, text.data(), text.size());
 }
 
 int puddle_files_ref(puddle_files *f, const char *id, const char *chat, const char *message, int64_t now_ms)
@@ -666,7 +693,7 @@ int puddle_files_unref(puddle_files *f, const char *id, const char *chat, const 
         if (r.lines[i] == line) {
             r.lines.erase(r.lines.begin() + (long)i);
             if (r.lines.empty())
-                return puddle_remove_file((f->refs + "/" + id).c_str()) == 0 ? 0 : -1;
+                return puddle_blob_remove(f->st, (f->refs + "/" + id).c_str()) == 0 ? 0 : -1;
             if (write_refs(f, id, r) != 0)
                 return -1;
             break;
@@ -712,7 +739,7 @@ int puddle_files_sweep(puddle_files *f, int64_t now_ms, int64_t grace_ms, void (
             }
         }
         if (drop && puddle_files_remove(f, id.c_str()) == 0) {
-            puddle_remove_file((f->refs + "/" + id).c_str());
+            remove_blob(f, f->refs + "/" + id);
             removed++;
             if (gone)
                 gone(user, id.c_str());

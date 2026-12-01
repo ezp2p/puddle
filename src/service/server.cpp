@@ -212,11 +212,11 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
     s->listener = PUDDLE_SOCK_NONE;
     s->stop.read_end = s->stop.write_end = PUDDLE_SOCK_NONE;
 
-    s->store = puddle_store_open(cfg->data_dir, err, errlen); /* first: it holds the data folder's lock */
-    if (!s->store)
-        goto fail;
-    s->storage = puddle_storage_open_files(cfg->data_dir, err, errlen);
+    s->storage = puddle_storage_open_files(cfg->data_dir, err, errlen); /* opening it makes nothing */
     if (!s->storage)
+        goto fail;
+    s->store = puddle_store_open_with(s->storage, cfg->data_dir, err, errlen); /* before anything is read: it holds the lock */
+    if (!s->store)
         goto fail;
     if (hk) {
         puddle_storage_set_history_key(s->storage, hk);
@@ -257,7 +257,7 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
     s->people = puddle_people_open_with(s->storage, err, errlen);
     if (!s->people)
         goto fail;
-    s->files = puddle_files_open(cfg->data_dir, err, errlen);
+    s->files = puddle_files_open_with(s->storage, err, errlen);
     if (!s->files)
         goto fail;
     s->conversations = puddle_conversations_open_with(s->storage, err, errlen);

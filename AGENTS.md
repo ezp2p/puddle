@@ -81,6 +81,9 @@ asks you to choose a passphrase and asks for it at each start. `puddled` unlocks
 (`unlock_secret_file:` in `puddle.yaml`, or `PUDDLE_UNLOCK_SECRET_FILE`), or asks for its passphrase in the terminal; with
 neither it waits, locked. `puddled --unlock-methods` shows the ways in; `--passphrase`, `--add-secret` and `--forget KIND`
 change them. Your recovery phrase always unlocks it too. Tests never touch the system keychain (`PUDDLE_NO_KEYCHAIN=1`).
+Only `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public) stay in the clear, and a chat's folder is
+named by a tag, not its id (`src/storage/storage.h`). What an install kept before it was encrypted is still read as it is,
+until ezp2p/puddle#139 converts it.
 
 **Changing your keys** is optional and never happens by itself. Stop the Puddle and run `puddled --roll`
 from a terminal: it asks for your *current* phrase (not echoed), gives you a **new** phrase, and only

@@ -32,6 +32,9 @@ int puddle_keyring_exists(puddle_storage *st);
 /* Make a history key, and a keyring holding it sealed to `enc_pub` (the identity's encryption key). Refuses if there is one
  * already. 0 and the key in `hk`, or -1 with why. */
 int puddle_keyring_create(puddle_storage *st, const unsigned char enc_pub[32], unsigned char hk[32], char *err, size_t errlen);
+/* The same around a history key there is already (one a backup brought). */
+int puddle_keyring_create_with(puddle_storage *st, const unsigned char enc_pub[32], const unsigned char hk[32], char *err,
+                               size_t errlen);
 
 /* Is there a way in of this kind? 1 or 0. */
 int puddle_keyring_has(puddle_storage *st, const char *kind);

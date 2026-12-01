@@ -1,6 +1,9 @@
 /* A Puddle in one file (core/backup.h): it comes back whole with the phrase, and not at all without it. */
 #include "core/backup.h"
 #include "core/identity.h"
+#include "storage/storage.h"
+#include "core/keyring.h"
+#include "service/unlock.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +52,31 @@ static int same(const char *a, const char *b)
     free(x);
     free(y);
     return r;
+}
+
+/* a blob of a data folder, read through its storage (unlocked, after a restore, for the process) */
+static char *stored(const char *data_dir, const char *path, size_t *len)
+{
+    char err[200], *data = NULL;
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, sizeof err);
+    if (!st || puddle_blob_get(st, path, 0, &data, len) != 0)
+        data = NULL;
+    puddle_storage_close(st);
+    return data;
+}
+
+/* the blob `path` of `data_dir` holds what the file `plain` does, and is encrypted on disk */
+static int same_sealed(const char *plain, const char *data_dir, const char *path)
+{
+    size_t a = 0, b = 0, r = 0;
+    char *want = get(plain, &a), *have = stored(data_dir, path, &b), disk[512];
+    snprintf(disk, sizeof disk, "%s/%s", data_dir, path);
+    char *raw = get(disk, &r);
+    int ok = want && have && a == b && !memcmp(want, have, a) && raw && r >= 4 && !memcmp(raw, "PDLB", 4);
+    free(want);
+    free(have);
+    free(raw);
+    return ok;
 }
 
 static int exists(const char *p)
@@ -159,10 +187,50 @@ int main(void)
         CHECK(!strcmp(uid, uid2));
         puddle_identity_close(back);
     }
-    snprintf(p, sizeof p, "%s/chats/friend.jsonl", a.data_dir), snprintf(q, sizeof q, "%s/chats/friend.jsonl", b.data_dir);
-    CHECK(same(p, q));
-    snprintf(p, sizeof p, "%s/files/big", a.data_dir), snprintf(q, sizeof q, "%s/files/big", b.data_dir);
-    CHECK(same(p, q));
+    /* written encrypted, under a history key of its own (the backup was made before there was one) */
+    snprintf(p, sizeof p, "%s/chats/friend.jsonl", a.data_dir);
+    CHECK(same_sealed(p, b.data_dir, "chats/friend.jsonl"));
+    snprintf(p, sizeof p, "%s/files/big", a.data_dir);
+    CHECK(same_sealed(p, b.data_dir, "files/big"));
+    snprintf(q, sizeof q, "%s/keyring.json", b.data_dir);
+    CHECK(exists(q));
+    {
+        /* this computer's own way in is added to that keyring (a passphrase here), and it unlocks with it from then on */
+        unsigned char hk[32], again[32];
+        char kinds[100] = "";
+        setenv("PUDDLE_NO_KEYCHAIN", "1", 1);
+        CHECK(puddle_unlock_start(&b, hk, err, sizeof err) == PUDDLE_UNLOCK_NO_KEYRING); /* only the phrase's, so far */
+        CHECK(puddle_unlock_setup(&b, "a long passphrase", 0, hk, err, sizeof err) == 0);
+        puddle_storage *kst = puddle_storage_open_files(b.data_dir, err, sizeof err);
+        CHECK(kst && puddle_keyring_kinds(kst, kinds, sizeof kinds) == 0 && !strcmp(kinds, "identity,passphrase"));
+        puddle_storage_close(kst);
+        puddle_storage_remember_history_key(NULL, NULL);
+        CHECK(puddle_unlock_start(&b, again, err, sizeof err) == PUDDLE_UNLOCK_ASK);
+        CHECK(puddle_unlock_passphrase(&b, "a long passphrase", again, err, sizeof err) == 0 && !memcmp(hk, again, 32));
+        snprintf(p, sizeof p, "%s/chats/friend.jsonl", a.data_dir);
+        CHECK(same_sealed(p, b.data_dir, "chats/friend.jsonl")); /* still read, under the key it unlocks with now */
+
+        /* backed up again, now encrypted, and restored elsewhere: under the same history key */
+        puddle_config d;
+        cfg_at(&d, "d");
+        char backup3[512];
+        snprintf(backup3, sizeof backup3, "%s/b.puddle", root);
+        puddle_identity *bid = puddle_identity_open(b.data_dir, err, sizeof err);
+        CHECK(bid && puddle_backup_write(&b, bid, backup3, NULL, NULL, err, sizeof err) == 0);
+        if (bid) puddle_identity_close(bid);
+        CHECK(puddle_backup_restore(&d, backup3, phrase, NULL, err, sizeof err) == 0);
+        size_t kb = 0, kd = 0;
+        snprintf(p, sizeof p, "%s/keyring.json", b.data_dir), snprintf(q, sizeof q, "%s/keyring.json", d.data_dir);
+        char *ringb = get(p, &kb), *ringd = get(q, &kd);
+        CHECK(ringb && ringd && strstr(ringb, "\"kid\"") && !strncmp(strstr(ringb, "\"kid\""), strstr(ringd, "\"kid\""), 40));
+        CHECK(ringd && !strstr(ringd, "passphrase")); /* the old computer's ways in stay behind */
+        free(ringb);
+        free(ringd);
+        snprintf(p, sizeof p, "%s/chats/friend.jsonl", a.data_dir);
+        CHECK(same_sealed(p, d.data_dir, "chats/friend.jsonl"));
+        puddle_storage_remember_history_key(NULL, NULL);
+    }
+    snprintf(q, sizeof q, "%s/files/big", b.data_dir);
     struct stat st;
     CHECK(stat(q, &st) == 0 && (st.st_mode & 077) == 0); /* the owner's alone */
     snprintf(p, sizeof p, "%s/profiles/main.yaml", a.dir), snprintf(q, sizeof q, "%s/profiles/main.yaml", b.dir);
@@ -195,8 +263,7 @@ int main(void)
     snprintf(backup2, sizeof backup2, "%s/a2.puddle", root);
     CHECK(puddle_backup_write(&a, id, backup2, swapper, &sw, err, sizeof err) == 0 && sw.calls > 3);
     CHECK(puddle_backup_restore(&c, backup2, phrase, NULL, err, sizeof err) == 0);
-    snprintf(q, sizeof q, "%s/state/devices.json", c.data_dir);
-    mine = get(q, &n);
+    mine = stored(c.data_dir, "state/devices.json", &n);
     CHECK(mine && !strcmp(mine, "{\"devices\":[\"swapped\"]}"));
     free(mine);
 

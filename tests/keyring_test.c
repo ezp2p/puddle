@@ -48,7 +48,9 @@ static void encrypts(puddle_storage *s)
     CHECK(puddle_secret_put(s, "owner-token", "token\n", 6) == 0);
     CHECK(puddle_secret_get(s, "owner-token", &data, &len) == 0 && len == 6 && !memcmp(data, "token\n", 6));
     free(data);
-    CHECK(puddle_record_put(s, "state", "blocks.tsv", "x\t1\n", 4) == 0); /* not one that is encrypted yet */
+    CHECK(puddle_record_put(s, "state", "blocks.tsv", "x\t1\n", 4) == 0);
+    CHECK(puddle_blob_put(s, "keyring.json", "{}", 2) == 0);                    /* these two stay in the clear (it goes again below) */
+    CHECK(puddle_blob_append(s, "identity/chain.jsonl", "{\"seq\":0}\n", 10) == 0);
 
     /* a reader and a writer see the plaintext; a new identity being put in place is encrypted too */
     puddle_reader *r = puddle_blob_open(s, "identity/keys");
@@ -72,7 +74,75 @@ static void encrypts(puddle_storage *s)
     CHECK(puddle_blob_get(s, "identity/keys", 0, &data, &len) == 0 && len == big && !memcmp(data, lots, big));
     free(data);
     CHECK(puddle_blob_get(s, "identity/keys", big - 1, &data, &len) == -1 && errno == EFBIG);
+
+    /* read from any offset: a blob written whole (found by arithmetic) and one appended to in pieces of any size (by its
+     * frames' lengths); the size is what it holds */
+    char part[300];
+    CHECK(puddle_blob_size(s, "identity/keys") == (int64_t)big);
+    puddle_reader *rd = puddle_blob_open(s, "identity/keys");
+    CHECK(rd && puddle_reader_read(rd, 65500, part, sizeof part) == (int64_t)sizeof part && !memcmp(part, lots + 65500, sizeof part));
+    CHECK(rd && puddle_reader_read(rd, (int64_t)big - 7, part, sizeof part) == 7 && puddle_reader_read(rd, (int64_t)big, part, 1) == 0);
+    if (rd) puddle_reader_close(rd);
+    size_t at = 0;
+    for (size_t piece = 1; at < 150000; piece = piece * 3 + 1) {
+        size_t take = at + piece > 150000 ? 150000 - at : piece;
+        CHECK(puddle_blob_append(s, "chats/x/log", lots + at, take) == 0);
+        at += take;
+    }
+    CHECK(puddle_blob_append(s, "chats/x/log", "", 0) == 0); /* an empty frame changes nothing */
+    CHECK(puddle_blob_size(s, "chats/x/log") == 150000);
+    rd = puddle_blob_open(s, "chats/x/log");
+    CHECK(rd && puddle_reader_read(rd, 70000, part, sizeof part) == (int64_t)sizeof part && !memcmp(part, lots + 70000, sizeof part));
+    CHECK(rd && puddle_reader_read(rd, 3, part, 10) == 10 && !memcmp(part, lots + 3, 10));
+    if (rd) puddle_reader_close(rd);
+
+    /* written in place, in any order, with gaps: what was written reads back, a gap doesn't read as zeros */
+    CHECK(puddle_blob_write_at(s, "files/partial/p", 3 * 65536, lots, 1000) == 0);
+    CHECK(puddle_blob_write_at(s, "files/partial/p", 65536, lots + 65536, 65536) == 0);
+    CHECK(puddle_blob_write_at(s, "files/partial/p", 100, lots, 10) == -1 && errno == EINVAL); /* not where a piece starts */
+    char *piece = malloc(65536);
+    CHECK(piece && puddle_blob_read_at(s, "files/partial/p", 65536, 65536, piece) == 0 && !memcmp(piece, lots + 65536, 65536));
+    CHECK(piece && puddle_blob_read_at(s, "files/partial/p", 3 * 65536, 1000, piece) == 0 && !memcmp(piece, lots, 1000));
+    CHECK(piece && puddle_blob_read_at(s, "files/partial/p", 0, 100, piece) == -1);              /* never written */
+    CHECK(piece && puddle_blob_read_at(s, "files/partial/none", 0, 100, piece) == 1);
+    free(piece);
+
+    /* a file of the owner's taken in, encrypted (a copy, never a clone) */
+    char tmpl[] = "/tmp/puddle-keyring-fd-XXXXXX";
+    int fd = mkstemp(tmpl), cloned = -1;
+    CHECK(fd >= 0 && write(fd, lots, 100000) == 100000);
+    CHECK(puddle_blob_put_fd(s, "files/uploads/u", fd, &cloned) == 0 && cloned == 0);
+    CHECK(puddle_blob_put_fd(s, "files/uploads/u", fd, &cloned) == -1);                      /* never over one there */
+    CHECK(puddle_blob_get(s, "files/uploads/u", 0, &data, &len) == 0 && len == 100000 && !memcmp(data, lots, len));
+    free(data);
+    close(fd);
+    unlink(tmpl);
     free(lots);
+
+    /* a log: an append cut short is cut off, so the next lands after whole records */
+    CHECK(puddle_blob_append(s, "calls/log", "one\n", 4) == 0 && puddle_blob_append(s, "calls/log", "two\n", 4) == 0);
+    CHECK(puddle_blob_size(s, "calls/log") == 8); /* (cut short on disk: below, for the files driver) */
+
+    /* kept in the clear before the key, then appended to: encrypted first, nothing new in the clear */
+    puddle_storage_set_history_key(s, NULL);
+    CHECK(puddle_blob_append(s, "ponds/q/1.jsonl", "old\n", 4) == 0);
+    puddle_storage_set_history_key(s, hk);
+    CHECK(puddle_blob_append(s, "ponds/q/1.jsonl", "new\n", 4) == 0);
+    CHECK(puddle_blob_get(s, "ponds/q/1.jsonl", 0, &data, &len) == 0 && len == 8 && !memcmp(data, "old\nnew\n", 8));
+    free(data);
+    puddle_storage_set_history_key(s, NULL);
+    CHECK(puddle_blob_get(s, "ponds/q/1.jsonl", 0, &data, &len) == -1 && errno == EACCES);
+    puddle_storage_set_history_key(s, hk);
+
+    /* tags: one per name and key, the same every time */
+    char t1[PUDDLE_TAG_LEN + 1], t2[PUDDLE_TAG_LEN + 1], t3[PUDDLE_TAG_LEN + 1];
+    CHECK(puddle_storage_tag(s, "chat", "abc", t1) == 0 && puddle_storage_tag(s, "chat", "abc", t2) == 0 && !strcmp(t1, t2));
+    CHECK(strlen(t1) == PUDDLE_TAG_LEN && puddle_storage_tag(s, "chat", "abd", t3) == 0 && strcmp(t1, t3));
+    puddle_storage_set_history_key(s, other);
+    CHECK(puddle_storage_tag(s, "chat", "abc", t3) == 0 && strcmp(t1, t3));
+    puddle_storage_set_history_key(s, NULL);
+    CHECK(puddle_storage_tag(s, "chat", "abc", t3) == -1);
+    puddle_storage_set_history_key(s, hk);
 
     /* with another key, or none: not readable */
     puddle_storage_set_history_key(s, other);
@@ -81,7 +151,11 @@ static void encrypts(puddle_storage *s)
     CHECK(!puddle_storage_keyed(s));
     CHECK(puddle_secret_get(s, "owner-token", &data, &len) == -1 && errno == EACCES);
     CHECK(puddle_blob_open(s, "identity/keys") == NULL);
-    CHECK(puddle_record_get(s, "state", "blocks.tsv", &data, &len) == 0); /* the rest as it was */
+    CHECK(puddle_record_get(s, "state", "blocks.tsv", &data, &len) == -1 && errno == EACCES); /* and everything else */
+    CHECK(puddle_blob_get(s, "keyring.json", 0, &data, &len) == 0 && len == 2); /* but what unlocks it */
+    free(data);
+    CHECK(puddle_blob_remove(s, "keyring.json") == 0);
+    CHECK(puddle_blob_get(s, "identity/chain.jsonl", 0, &data, &len) == 0 && len == 10); /* and the public chain */
     free(data);
     puddle_storage_set_history_key(s, hk);
 }
@@ -216,6 +290,20 @@ int main(void)
     size_t n = fp ? fread(raw, 1, sizeof raw, fp) : 0;
     if (fp) fclose(fp);
     CHECK(n > 4 && !memcmp(raw, "PDLB", 4) && !memmem(raw, n, "token", 5));
+    /* an append cut short by a crash (a frame whose length says more than is there): left out, and cut off when read as a log */
+    char *data;
+    size_t len;
+    snprintf(path, sizeof path, "%s/calls/log", root);
+    int64_t whole = puddle_path_size(path);
+    fp = fopen(path, "ab");
+    if (fp) { fwrite("\0\0\0\x60" "partial", 1, 11, fp); fclose(fp); }
+    CHECK(puddle_blob_get_log(f, "calls/log", 0, 0, &data, &len) == 0 && len == 8 && puddle_path_size(path) == whole + 11);
+    free(data);
+    CHECK(puddle_blob_get_log(f, "calls/log", 0, 1, &data, &len) == 0 && len == 8 && puddle_path_size(path) == whole);
+    free(data);
+    CHECK(puddle_blob_append(f, "calls/log", "three\n", 6) == 0);
+    CHECK(puddle_blob_get(f, "calls/log", 0, &data, &len) == 0 && len == 14 && !memcmp(data, "one\ntwo\nthree\n", 14));
+    free(data);
     keyring(f, root);
     keychain(f);
     puddle_storage_close(f);
