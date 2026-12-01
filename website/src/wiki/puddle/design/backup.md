@@ -24,6 +24,10 @@ encrypted under the same history key, with chats under the same tags; a backup f
 Only the recovery phrase's way in comes back: the keychain, passphrase or container secret of the old computer stay
 behind, and the new one sets up its own as it would on a first start.
 
+One backup is made without being asked: when an install from before encryption is converted, everything is backed up
+first, to `<data folder>-before-encryption.puddle` beside the data folder
+([Existing installs](/wiki/encryption/at-rest/#existing-installs)). It is an ordinary backup, restored the same way.
+
 The format is in `src/core/backup.h`: HPKE (the protocol's suite) to the encryption key, then the files in 64 KiB records under a
 key exported from it, the last record marked so a file cut short is refused, as is one with any byte changed. Restoring puts
 nothing in place until the whole file has opened, and never over an identity that is already there.
