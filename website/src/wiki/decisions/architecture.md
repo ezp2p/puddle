@@ -127,6 +127,33 @@ and their addresses. They never see what is said. *(2026-11-30, ezp2p/puddle#42)
 the network. Batching uploads on a timer, tags that change each month and padding make the matching harder, and can
 be added later.
 
+### How a Puddle unlocks
+
+**Decided:** *(2026-12-01, ezp2p/puddle#136)*
+
+- **The desktop app** keeps the key in the system's keychain, so nothing is typed. With no keychain (a Linux desktop
+  with no keyring running), the owner chooses a passphrase at setup and types it at each start.
+- **A headless Puddle** (`puddled`, Docker) unlocks with a **container secret** kept in a file outside the data folder,
+  so it restarts unattended; otherwise it asks for a **passphrase** in the terminal.
+- **The recovery phrase always unlocks it**, wherever a passphrase is asked for.
+- **With nothing to unlock it**, a Puddle waits, locked, answering nothing.
+- **The owner token is encrypted too.**
+- **A paired phone may unlock a locked Puddle**, as the next piece of work
+  ([ezp2p/puddle#141](https://github.com/ezp2p/puddle/issues/141)).
+
+**Why:** a server has to come back after a reboot without someone at it, and a container has no terminal, so the secret
+is the server's way. On a desktop the system's keychain already unlocks with the person's login. Encrypting the owner
+token as well means nothing usable is left in the clear; unlocking a running service, which then can't go through the
+owner API, gets its own route with the phone unlock, where a phone holds a key of its own and seals it to a fresh key the
+locked Puddle signs, so no passphrase travels.
+
+**Considered:**
+- *A key file beside `puddle.yaml` by default on servers.* Starts unattended, but protects only copies of the data folder,
+  not a copy of the whole disk.
+- *A passphrase only.* Strongest, but every reboot needs a person.
+- *Leaving the owner token plain*, so `puddled --unlock` could unlock a running service over the owner API. One file
+  fewer to encrypt wasn't worth the exception; the phone unlock route serves that too.
+
 ## Connections
 
 ### Devices link through the Levee, then go direct

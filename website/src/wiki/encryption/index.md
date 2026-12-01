@@ -22,6 +22,9 @@ The short version:
   ([ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42),
   [Puddle, Nimbus and Levee](/wiki/decisions/architecture/)).
 
+**No RSA.** Signatures and keys are Ed25519 and X25519, ciphers ChaCha20-Poly1305, hashes SHA-256; the full list, and
+what would and wouldn't break them, is on [Algorithms](/wiki/encryption/algorithms/).
+
 The exact rules, byte for byte, are in the Protocol section: [Sealing](/wiki/protocol/sealing/),
 [Letters](/wiki/protocol/letters/), [Identity](/wiki/protocol/identity/). These pages explain them and how they fit
 together.
