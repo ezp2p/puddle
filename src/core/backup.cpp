@@ -393,7 +393,7 @@ extern "C" int puddle_backup_write_with(const puddle_config *cfg, puddle_storage
             const std::string &rel = blobs[i];
             /* keyring.json goes: it holds the history key sealed to the identity, which the phrase opens, so what is restored is
              * kept under the same key (and its chats under the same tags). The other ways in are the old computer's. */
-            bool skip = rel == "state/owner-token" || rel == "lock" || rel == "migration.json" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
+            bool skip = rel == "state/owner-token" || rel == "lock" || rel == "schema.json" || rel == "upgrade.todo" || (rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".tmp") == 0) ||
                         (rel.size() > 5 && rel.compare(rel.size() - 5, 5, ".part") == 0) ||
                         std::find(skip_files.begin(), skip_files.end(), rel) != skip_files.end();
             for (const auto &f : skip_folders)

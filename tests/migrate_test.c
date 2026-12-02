@@ -1,5 +1,5 @@
-/* A data folder from before encryption at rest, encrypted in place (storage/migrate.h): everything ends up encrypted and
- * the same as before, however often and wherever the conversion is stopped. */
+/* A data folder brought up to the current format (storage/migrate.h), here one from before encryption at rest: everything
+ * ends up encrypted and the same as before, however often and wherever the upgrade is stopped, and schema.json says so. */
 #include "core/backup.h"
 #include "core/identity.h"
 #include "service/server.h"
@@ -208,13 +208,45 @@ static void check_after(const char *dir, size_t big)
     }
 }
 
+static const char *schema_path(const char *dir)
+{
+    static char p[700];
+    snprintf(p, sizeof p, "%s/schema.json", dir);
+    return p;
+}
+
+/* schema.json, as it is on disk (it is kept in the clear) */
+static const char *schema_text(const char *dir)
+{
+    static char buf[2048];
+    buf[0] = '\0';
+    FILE *f = fopen(schema_path(dir), "r");
+    if (f) {
+        size_t n = fread(buf, 1, sizeof buf - 1, f);
+        buf[n] = '\0';
+        fclose(f);
+    }
+    return buf;
+}
+
+static int schema_is(const char *dir, const char *head, const char *tail)
+{
+    const char *t = schema_text(dir);
+    size_t n = strlen(t), hn = strlen(head), tn = strlen(tail);
+    int ok = n >= hn + tn && strncmp(t, head, hn) == 0 && strcmp(t + n - tn, tail) == 0;
+    if (!ok)
+        fprintf(stderr, "  schema.json: %s", t);
+    return ok;
+}
+
 struct counter {
     int calls, stop_at, backups;
     char dir[600];
 };
 
-static int count_backup(void *user, char *path, size_t pathlen, char *err, size_t errlen)
+static int count_backup(void *user, int to, char *path, size_t pathlen, char *err, size_t errlen)
 {
+    CHECK(to == 1);
     (void)err;
     (void)errlen;
     struct counter *c = (struct counter *)user;
@@ -256,17 +288,21 @@ static void test_once(void)
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
     CHECK(c.backups == 1 && strstr(backup, "-before.puddle"));
     check_after(c.dir, BIG);
+    CHECK(schema_is(c.dir, "{\"version\":1,\"detected\":0,\"backup\":\"", "-before.puddle\"}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0); /* done: nothing again, not even a backup */
     CHECK(c.backups == 1);
 
-    /* started without the key, it writes in the clear: the next start with it looks again */
+    /* started without the key, it writes in the clear: marked, and the next start with it encrypts that (no new backup: the
+     * folder is in the current format) */
     puddle_storage *st = open_plain(c.dir);
     puddle_migrate_unkeyed(st);
-    CHECK(puddle_blob_exists(st, PUDDLE_MIGRATION_FILE) == 0);
+    CHECK(puddle_migrate_version(st, NULL) == 1);
     CHECK(puddle_blob_put(st, "media/later", "written unlocked", 16) == 0);
     puddle_storage_close(st);
+    CHECK(schema_is(c.dir, "{\"version\":1,", ",\"clear\":true}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
-    CHECK(c.backups == 2 && !in_the_clear(c.dir, "written unlocked"));
+    CHECK(c.backups == 1 && !in_the_clear(c.dir, "written unlocked"));
+    CHECK(schema_is(c.dir, "{\"version\":1,\"detected\":0,", "-before.puddle\"}\n"));
 
     /* a new install: nothing to do, no backup */
     struct counter n = { 0, -1, 0, "" };
@@ -275,6 +311,14 @@ static void test_once(void)
     CHECK(puddle_blob_put(ns, "media/x", "kept encrypted", 14) == 0);
     puddle_storage_close(ns);
     CHECK(run(n.dir, &n, backup, sizeof backup) == 0 && n.backups == 0 && backup[0] == '\0');
+    CHECK(schema_is(n.dir, "{\"version\":1,\"detected\":1}\n", ""));
+
+    /* a format newer than this one knows: left alone */
+    FILE *f = fopen(schema_path(n.dir), "w");
+    fputs("{\"version\":7}\n", f);
+    fclose(f);
+    CHECK(run(n.dir, &n, backup, sizeof backup) == -1);
+    CHECK(schema_is(n.dir, "{\"version\":7}\n", ""));
 }
 
 /* Stopped after every step it reports, then run again to the end: always the same, complete, folder; and a stop after the
@@ -292,6 +336,17 @@ static void test_stopped_anywhere(void)
         snprintf(c.dir, sizeof c.dir, "%s/stop-%d", root, k);
         build_before(c.dir, BIG);
         CHECK(run(c.dir, &c, NULL, 0) == 1);
+        if (c.backups) /* begun: where it got to is written down */
+            CHECK(schema_is(c.dir, "{\"version\":0,\"detected\":0,\"backup\":\"", "") && strstr(schema_text(c.dir), "\"to\":1,\"step\":\""));
+        if (strstr(schema_text(c.dir), "\"step\":\"encrypt\"")) { /* and what is left to encrypt, kept encrypted */
+            char todo[700];
+            snprintf(todo, sizeof todo, "%s/upgrade.todo", c.dir);
+            FILE *tf = fopen(todo, "rb");
+            char magic[4] = "";
+            CHECK(tf && fread(magic, 1, 4, tf) == 4 && memcmp(magic, "PDLB", 4) == 0);
+            if (tf)
+                fclose(tf);
+        }
         struct counter again = { 0, -1, 0, "" };
         snprintf(again.dir, sizeof again.dir, "%s", c.dir);
         CHECK(run(c.dir, &again, NULL, 0) == 0);
@@ -422,6 +477,16 @@ static void test_server(void)
     puddle_server_destroy(srv);
     CHECK(!in_the_clear(cfg.data_dir, "said before the update"));
     CHECK(!in_the_clear(cfg.data_dir, "friendchat"));
+    CHECK(schema_is(cfg.data_dir, "{\"version\":1,\"detected\":0,", ""));
+
+    /* a folder a newer Puddle has written: this one doesn't start on it */
+    FILE *f = fopen(schema_path(cfg.data_dir), "w");
+    fputs("{\"version\":2}\n", f);
+    fclose(f);
+    srv = puddle_server_create_unlocked(&cfg, g_hk, err, sizeof err);
+    CHECK(srv == NULL && strstr(err, "newer format"));
+    if (srv)
+        puddle_server_destroy(srv);
 }
 
 int main(void)

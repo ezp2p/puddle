@@ -81,10 +81,14 @@ asks you to choose a passphrase and asks for it at each start. `puddled` unlocks
 (`unlock_secret_file:` in `puddle.yaml`, or `PUDDLE_UNLOCK_SECRET_FILE`), or asks for its passphrase in the terminal; with
 neither it waits, locked. `puddled --unlock-methods` shows the ways in; `--passphrase`, `--add-secret` and `--forget KIND`
 change them. Your recovery phrase always unlocks it too. Tests never touch the system keychain (`PUDDLE_NO_KEYCHAIN=1`).
-Only `keyring.json` (what unlocks the rest) and `identity/chain.jsonl` (public) stay in the clear, and a chat's folder is
-named by a tag, not its id (`src/storage/storage.h`). An install from before encryption is converted on its first start with a
-key: a backup of everything first, beside the data folder (`<data folder>-before-encryption.puddle`), then everything encrypted in
-place (`src/storage/migrate.h`). Stopped part way, it carries on at the next start; the app shows how far it is, `puddled` logs it.
+Only `keyring.json` (what unlocks the rest), `identity/chain.jsonl` (public) and `schema.json` stay in the clear, and a chat's folder is
+named by a tag, not its id (`src/storage/storage.h`). The data folder's format has a version, in `schema.json`
+(`src/storage/migrate.h`); a folder without one is recognised by what is in it. A Puddle brings an older folder up to date on its
+first start with a key: a backup of everything first, beside the data folder (`<data folder>-before-encryption.puddle` for the
+upgrade to version 1, from before encryption), then each step, written down as it is begun, each working through a list of
+what it has to do (`upgrade.todo`, encrypted). Stopped part way (killed, power cut), it carries on at the next start from where
+it was; the app shows how far it is, `puddled` logs it. It won't start on a folder in a newer format than it knows. A change to
+the data folder's layout adds a version and its steps there.
 
 **Changing your keys** is optional and never happens by itself. Stop the Puddle and run `puddled --roll`
 from a terminal: it asks for your *current* phrase (not echoed), gives you a **new** phrase, and only

@@ -211,19 +211,23 @@ const char *puddle_server_migration_backup(puddle_server *s)
     return s->migration_backup;
 }
 
-/* What an install kept before it was encrypted, encrypted (storage/migrate.h), after a backup of it beside the data folder:
- * "<data folder>-before-encryption.puddle". Anything that stops it is carried on from at the next start; meanwhile what is
+/* The data folder brought up to the format this Puddle keeps (storage/migrate.h), after a backup of it beside the data folder:
+ * "<data folder>-before-encryption.puddle" (to version 1, from before encryption at rest), "-before-version-<n>.puddle" after.
+ * Anything that stops it is carried on from at the next start; meanwhile what is
  * still in the clear is read as it is, so the Puddle starts either way. */
 static void migrate(puddle_server *s)
 {
     puddle_migrate_hooks h = {};
     h.user = s;
-    h.backup = [](void *user, char *path, size_t pathlen, char *err, size_t errlen) {
+    h.backup = [](void *user, int to, char *path, size_t pathlen, char *err, size_t errlen) {
         puddle_server *srv = (puddle_server *)user;
         std::string dir = srv->cfg.data_dir;
         while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\'))
             dir.pop_back();
-        snprintf(path, pathlen, "%s-before-encryption.puddle", dir.c_str());
+        if (to == 1)
+            snprintf(path, pathlen, "%s-before-encryption.puddle", dir.c_str());
+        else
+            snprintf(path, pathlen, "%s-before-version-%d.puddle", dir.c_str(), to);
         puddle_log(PUDDLE_LOG_INFO, "backing everything up first, to %s", path);
         return puddle_backup_write_with(&srv->cfg, srv->storage, srv->identity, path, NULL, NULL, err, errlen);
     };
@@ -235,8 +239,8 @@ static void migrate(puddle_server *s)
     char err[512] = "";
     int rc = puddle_migrate(s->storage, s->store, &h, s->migration_backup, sizeof s->migration_backup, err, sizeof err);
     if (rc != 0)
-        puddle_log(PUDDLE_LOG_WARN, "could not encrypt everything this Puddle kept before (%s): trying again next start; until then "
-                   "it is read as it is", err);
+        puddle_log(PUDDLE_LOG_WARN, "could not bring the data folder up to date (%s): trying again next start; until then what "
+                   "is in the clear is read as it is", err);
 }
 
 puddle_server *puddle_server_create(const puddle_config *cfg, char *err, size_t errlen)
@@ -283,6 +287,11 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
         char uid[PUDDLE_USER_ID_LEN + 1];
         puddle_identity_id(s->identity, uid);
         puddle_log(PUDDLE_LOG_INFO, "identity %s", uid);
+    }
+    if (puddle_migrate_version(s->storage, NULL) > PUDDLE_SCHEMA_VERSION) { /* written by a newer Puddle: this one would spoil it */
+        seterr(err, errlen, "%s is in a newer format (version %d) than this Puddle knows (%d): start the newer Puddle",
+               cfg->data_dir, puddle_migrate_version(s->storage, NULL), PUDDLE_SCHEMA_VERSION);
+        goto fail;
     }
     if (hk)
         migrate(s);
