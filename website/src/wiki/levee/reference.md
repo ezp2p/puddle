@@ -61,10 +61,29 @@ signatures, receipts and sealing, as Puddle and Pond do.
 ## The data folder
 
 Plain files, nothing else: `levee.key` (keep it: a new key is a new Levee, and your friends would no longer believe its
-custody receipts until your Puddle tells them), `cert.pem`/`key.pem`, `join.json`, `peers.json` (your friends' public keys,
+custody receipts until your Puddle tells them; it can be kept wrapped, below), `cert.pem`/`key.pem`, `join.json`, `peers.json` (your friends' public keys,
 so strangers get nowhere, and where they are and which Levee answers for them, so they can be told what was given up on),
 `spool/`, `undelivered.json` (notices owed to senders, and what your Puddle is to be told), `next_n` (item numbers only
 grow, across restarts too) and `files/`.
+
+### The key at rest
+
+`levee.key` is a line of hex: whoever copies the data folder has the Levee. You can keep it **wrapped** instead
+([ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)), the way a Puddle keeps its history key
+([Storage at rest](/wiki/protocol/storage/#ways-of-unlocking)), for a **container secret**, a **passphrase**, or both:
+
+    leveectl key wrap --secret-file /run/secrets/levee_unlock    # and/or --passphrase
+    leveectl key                                                 # wrapped or plain, and the Levee's id
+    leveectl key unwrap                                          # a plain line again
+
+The key stays the same, so the Levee does too. Wrapped, `levee.key` holds the Levee's id and, for each way in, a salt and
+the seed sealed with ChaCha20-Poly1305 under the key that way gives (a secret: HKDF-SHA256 with the info
+`puddle-unlock-secret-v1`; a passphrase: scrypt, log2 N = 17), with the aad `levee-key-wrap-v1\n<kind>\n<id>`. `leveed`
+(and `leveectl`) then need what unlocks it: `unlock_secret_file:` in `levee.yaml`, or `LEVEE_UNLOCK_SECRET_FILE`, or
+`LEVEE_UNLOCK_SECRET`, for a Levee that starts unattended; or, started in a terminal, the passphrase, typed. A secret is
+at least 16 bytes. Keep it somewhere other than the volume's backups. With Docker, mount it as a secret
+(`secrets:` in `compose.yaml`, `LEVEE_UNLOCK_SECRET_FILE: /run/secrets/levee_unlock`) and wrap once with
+`docker compose exec levee leveectl key wrap --secret-file /run/secrets/levee_unlock`.
 
 ## Tests
 

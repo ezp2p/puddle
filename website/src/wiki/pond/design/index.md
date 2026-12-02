@@ -51,6 +51,24 @@ The key also signs the Pond's answers, and a key derived from it seals them (see
 key, not the TLS certificate, that members trust.
 The certificate can change freely; `pond.key` must not.
 
+### The key at rest
+
+`pond.key` is a line of hex: whoever copies the data folder has the Pond. The admin can keep it **wrapped** instead
+([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53)), the way a Puddle keeps its history key
+([Storage at rest](/wiki/protocol/storage/#ways-of-unlocking)), for a **container secret**, a **passphrase**, or both:
+
+    pondctl key wrap --secret-file /run/secrets/pond_unlock    # and/or --passphrase
+    pondctl key                                                # wrapped or plain, and the Pond's id
+    pondctl key unwrap                                         # a plain line again
+
+The key stays the same, so the Pond does too. Wrapped, `pond.key` holds the Pond's id and, for each way in, a salt and
+the seed sealed with ChaCha20-Poly1305 under the key that way gives (a secret: HKDF-SHA256 with the info
+`puddle-unlock-secret-v1`; a passphrase: scrypt, log2 N = 17), with the aad `pond-key-wrap-v1\n<kind>\n<id>`. `pondd`
+(and `pondctl`) then need what unlocks it: `unlock_secret_file:` in `pond.yaml`, or `POND_UNLOCK_SECRET_FILE`, or
+`POND_UNLOCK_SECRET`, for a Pond that starts unattended; or, started in a terminal, the passphrase, typed. A secret is
+at least 16 bytes. Keep the secret (or the passphrase) somewhere other than the data folder's backups: with both, a copy
+is the Pond again.
+
 ## Invite links
 
 ```

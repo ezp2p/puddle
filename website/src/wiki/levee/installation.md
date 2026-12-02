@@ -67,7 +67,8 @@ The rest is on [Binding a Levee]({{ '/wiki/levee/binding/' | relative_url }}).
 - **Update to the newest dev build:** `docker compose pull && docker compose up -d`.
 - **See who's bound and what's waiting:** `docker compose exec levee leveectl status`.
 - **Back up the volume.** It holds `levee.key`: a new key is a new Levee, and your friends won't trust its receipts
-  until your Puddle tells them about it.
+  until your Puddle tells them about it. To keep the key wrapped, so a copy of the volume alone isn't your Levee, see
+  [the key at rest](/wiki/levee/reference/#the-key-at-rest).
 
 ## Behind a reverse proxy
 

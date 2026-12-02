@@ -204,8 +204,10 @@ arrive while every device is off wait in its inbox, sealed as they came.
 
 1. **Group ids** still show in file names under `state/groups/`. Groups keep their own logs, so they weren't moved into
    the account log; a tag for them, like a chat's, would hide them.
-2. **Pond and Levee key files** ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53),
-   [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)).
+2. **Pond and Levee key files** can now be kept wrapped, for a container secret or a passphrase
+   ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53), [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18);
+   [Pond](/wiki/pond/design/#the-key-at-rest), [Levee](/wiki/levee/reference/#the-key-at-rest)). Plain stays the
+   default; whether to make wrapped the default is left open.
 3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
 4. **What stays in the clear**, as built with [ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137), to
    confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is public, and a copy of it is
