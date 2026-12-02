@@ -2,6 +2,7 @@
  * list on its own, a phone pairing with the one-time secret, the owner accepting it, every answer to it signed, what a
  * device may and may not reach, and revoking it. */
 #include "core/devices.h"
+#include "core/account.h"
 #include "http/router.h"
 #include "service/routes.h"
 
@@ -406,11 +407,9 @@ int main(void)
     /* ---- a damaged list is not quietly emptied ---- */
     puddle_devices_close(devs);
     {
-        char p[900];
-        snprintf(p, sizeof p, "%s/state/devices.json", data);
-        FILE *f = fopen(p, "wb");
-        fputs("{\"v\":1,\"devices\":[{\"name\":\"x\"}]}", f);
-        fclose(f);
+        puddle_storage *st = puddle_storage_open_files(data, err, sizeof err);
+        CHECK(puddle_account_put(puddle_account_of(st), "device", "x", "{\"name\":\"x\"}", 12) == 0);
+        puddle_storage_close(st);
         CHECK(puddle_devices_open(data, err, sizeof err) == NULL && strstr(err, "damaged"));
     }
 

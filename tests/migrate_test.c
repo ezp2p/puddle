@@ -1,5 +1,7 @@
 /* A data folder brought up to the current format (storage/migrate.h), here one from before encryption at rest: everything
  * ends up encrypted and the same as before, however often and wherever the upgrade is stopped, and schema.json says so. */
+#include "core/account.h"
+#include "core/account_import.h"
 #include "core/backup.h"
 #include "core/identity.h"
 #include "service/server.h"
@@ -60,6 +62,9 @@ static puddle_storage *open_keyed(const char *dir)
     return st;
 }
 
+#define BLOCKED "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbq" /* a user id */
+#define FRIEND "ccccccccccccccccccccccccccccccccccccccccccccccccccca"
+
 #define BIG (3 * 1024 * 1024 + 1234) /* streamed, several frames, the last short */
 
 static unsigned char big_byte(size_t i) { return (unsigned char)((i * 7 + i / 1000) & 0xff); }
@@ -85,8 +90,10 @@ static void build_before(const char *dir, size_t big)
     CHECK(puddle_blob_write_at(st, "files/partial/half", 0, b, 65536 * 2) == 0);
     free(b);
     CHECK(puddle_blob_put(st, "media/picture", "picture bytes", 13) == 0);
-    CHECK(puddle_record_put(st, "state", "blocks.tsv", "blocked-person\n", 15) == 0);
-    CHECK(puddle_record_put(st, "people", "carol", "{\"name\":\"carol-record\"}", 23) == 0);
+    CHECK(puddle_record_put(st, "state", "blocks.tsv", BLOCKED "\t1700000000000\n", 67) == 0);
+    CHECK(puddle_record_put(st, "people", FRIEND, "{\"name\":\"carol-record\"}", 23) == 0);
+    CHECK(puddle_record_put(st, "state", "access-policy", "open\n", 5) == 0);
+    CHECK(puddle_record_put(st, "state", "outbox-note", "stays: this device's", 20) == 0);
     CHECK(puddle_blob_put(st, "ponds/p1/1.jsonl", "{\"pond\":\"said in a pond\"}\n{\"pond\":\"cut sho", 44) == 0);
     CHECK(puddle_blob_put(st, "identity/chain.jsonl", "{\"chain\":\"public\"}\n", 19) == 0);
     CHECK(puddle_blob_put(st, "keyring.json", "{\"keyring\":1}", 13) == 0);
@@ -185,9 +192,17 @@ static void check_after(const char *dir, size_t big)
     CHECK(blob_is(st, "media/picture", "picture bytes", 13));
     char *rec;
     size_t n;
-    CHECK(puddle_record_get(st, "state", "blocks.tsv", &rec, &n) == 0 && n == 15 && memcmp(rec, "blocked-person\n", 15) == 0);
+    /* state/, in the account log now (and gone from state/), but what is this device's */
+    puddle_account *acct = puddle_account_of(st);
+    CHECK(acct != NULL);
+    CHECK(puddle_account_get(acct, "block", BLOCKED, &rec, &n) == 0 && !strcmp(rec, "{\"ts\":1700000000000}"));
     free(rec);
-    CHECK(puddle_record_get(st, "people", "carol", &rec, &n) == 0 && n == 23);
+    CHECK(puddle_account_get(acct, "person", FRIEND, &rec, &n) == 0 && !strcmp(rec, "{\"name\":\"carol-record\"}"));
+    free(rec);
+    CHECK(puddle_account_get(acct, "setting", "access-policy", &rec, &n) == 0 && !strcmp(rec, "{\"value\":\"open\"}"));
+    free(rec);
+    CHECK(puddle_record_get(st, "state", "blocks.tsv", &rec, &n) == 1 && puddle_record_get(st, "people", FRIEND, &rec, &n) == 1);
+    CHECK(puddle_record_get(st, "state", "outbox-note", &rec, &n) == 0 && n == 20);
     free(rec);
     CHECK(blob_is(st, "ponds/p1/1.jsonl", "{\"pond\":\"said in a pond\"}\n", 26)); /* without what never finished */
     CHECK(puddle_blob_append(st, "ponds/p1/1.jsonl", "{\"pond\":\"next\"}\n", 16) == 0);
@@ -199,7 +214,7 @@ static void check_after(const char *dir, size_t big)
     CHECK(stat(p, &sb) == 0 && sb.st_size == 13);
     snprintf(p, sizeof p, "%s/identity/chain.jsonl", dir);
     CHECK(stat(p, &sb) == 0 && sb.st_size == 19);
-    for (const char *const *w = (const char *const[]){ "said to", "alice", "bobchat", "picture bytes", "blocked-person", "carol-record",
+    for (const char *const *w = (const char *const[]){ "said to", "alice", "bobchat", "picture bytes", BLOCKED, FRIEND, "carol-record",
                                                        "said in a pond", NULL };
          *w; w++) {
         CHECK(!in_the_clear(dir, *w));
@@ -246,7 +261,7 @@ struct counter {
 
 static int count_backup(void *user, int to, char *path, size_t pathlen, char *err, size_t errlen)
 {
-    CHECK(to == 1);
+    CHECK(to == 1 || to == 2);
     (void)err;
     (void)errlen;
     struct counter *c = (struct counter *)user;
@@ -263,12 +278,21 @@ static int count_progress(void *user, const char *stage, uint64_t done, uint64_t
     return c->stop_at >= 0 && c->calls++ == c->stop_at;
 }
 
+static puddle_storage *g_st; /* what run() has open, for import_state */
+
+static int import_state(void *user, int64_t ts, int (*step)(void *, uint64_t, uint64_t), void *ctx, char *err, size_t errlen)
+{
+    (void)user;
+    return puddle_account_import_state(g_st, ts, step, ctx, err, errlen);
+}
+
 static int run(const char *dir, struct counter *c, char *backup, size_t blen)
 {
     char err[256];
     puddle_storage *st = open_keyed(dir);
+    g_st = st;
     puddle_store *s = puddle_store_open_with(st, dir, err, sizeof err);
-    puddle_migrate_hooks h = { count_backup, count_progress, c };
+    puddle_migrate_hooks h = { count_backup, count_progress, import_state, c };
     int rc = puddle_migrate(st, s, &h, backup, blen, err, sizeof err);
     if (rc < 0)
         fprintf(stderr, "migrate: %s\n", err);
@@ -288,7 +312,7 @@ static void test_once(void)
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
     CHECK(c.backups == 1 && strstr(backup, "-before.puddle"));
     check_after(c.dir, BIG);
-    CHECK(schema_is(c.dir, "{\"version\":1,\"detected\":0,\"backup\":\"", "-before.puddle\"}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":2,\"detected\":0,\"backup\":\"", "-before.puddle\"}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0); /* done: nothing again, not even a backup */
     CHECK(c.backups == 1);
 
@@ -296,13 +320,13 @@ static void test_once(void)
      * folder is in the current format) */
     puddle_storage *st = open_plain(c.dir);
     puddle_migrate_unkeyed(st);
-    CHECK(puddle_migrate_version(st, NULL) == 1);
+    CHECK(puddle_migrate_version(st, NULL) == 2);
     CHECK(puddle_blob_put(st, "media/later", "written unlocked", 16) == 0);
     puddle_storage_close(st);
-    CHECK(schema_is(c.dir, "{\"version\":1,", ",\"clear\":true}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":2,", ",\"clear\":true}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
     CHECK(c.backups == 1 && !in_the_clear(c.dir, "written unlocked"));
-    CHECK(schema_is(c.dir, "{\"version\":1,\"detected\":0,", "-before.puddle\"}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":2,\"detected\":0,", "-before.puddle\"}\n"));
 
     /* a new install: nothing to do, no backup */
     struct counter n = { 0, -1, 0, "" };
@@ -311,7 +335,7 @@ static void test_once(void)
     CHECK(puddle_blob_put(ns, "media/x", "kept encrypted", 14) == 0);
     puddle_storage_close(ns);
     CHECK(run(n.dir, &n, backup, sizeof backup) == 0 && n.backups == 0 && backup[0] == '\0');
-    CHECK(schema_is(n.dir, "{\"version\":1,\"detected\":1}\n", ""));
+    CHECK(schema_is(n.dir, "{\"version\":2,\"detected\":2}\n", ""));
 
     /* a format newer than this one knows: left alone */
     FILE *f = fopen(schema_path(n.dir), "w");
@@ -337,7 +361,8 @@ static void test_stopped_anywhere(void)
         build_before(c.dir, BIG);
         CHECK(run(c.dir, &c, NULL, 0) == 1);
         if (c.backups) /* begun: where it got to is written down */
-            CHECK(schema_is(c.dir, "{\"version\":0,\"detected\":0,\"backup\":\"", "") && strstr(schema_text(c.dir), "\"to\":1,\"step\":\""));
+            CHECK(schema_is(c.dir, "{\"version\":", "") && strstr(schema_text(c.dir), "\"detected\":0,\"backup\":\"") &&
+                  strstr(schema_text(c.dir), "\"to\":") && strstr(schema_text(c.dir), "\"step\":\""));
         if (strstr(schema_text(c.dir), "\"step\":\"encrypt\"")) { /* and what is left to encrypt, kept encrypted */
             char todo[700];
             snprintf(todo, sizeof todo, "%s/upgrade.todo", c.dir);
@@ -351,6 +376,7 @@ static void test_stopped_anywhere(void)
         snprintf(again.dir, sizeof again.dir, "%s", c.dir);
         CHECK(run(c.dir, &again, NULL, 0) == 0);
         CHECK(c.backups + again.backups == 1);
+        if (c.backups + again.backups != 1) fprintf(stderr, "  k=%d of %d: %d + %d\n", k, steps, c.backups, again.backups);
         check_after(c.dir, BIG);
         rm_tree(c.dir);
     }
@@ -477,11 +503,11 @@ static void test_server(void)
     puddle_server_destroy(srv);
     CHECK(!in_the_clear(cfg.data_dir, "said before the update"));
     CHECK(!in_the_clear(cfg.data_dir, "friendchat"));
-    CHECK(schema_is(cfg.data_dir, "{\"version\":1,\"detected\":0,", ""));
+    CHECK(schema_is(cfg.data_dir, "{\"version\":2,\"detected\":0,", ""));
 
     /* a folder a newer Puddle has written: this one doesn't start on it */
     FILE *f = fopen(schema_path(cfg.data_dir), "w");
-    fputs("{\"version\":2}\n", f);
+    fputs("{\"version\":3}\n", f);
     fclose(f);
     srv = puddle_server_create_unlocked(&cfg, g_hk, err, sizeof err);
     CHECK(srv == NULL && strstr(err, "newer format"));

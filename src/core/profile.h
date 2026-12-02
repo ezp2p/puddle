@@ -147,8 +147,7 @@ const char *puddle_place_group_id(const char *place);
 const char *puddle_place_dm_id(const char *place);
 const char *puddle_place_pond_id(const char *place);
 
-/* Which profile each place is shown: the owner's choices. Kept in <data_dir>/state/profile-places.tsv (the choices made
- * for streams before groups had their own, in stream-profiles.tsv, are read from there the first time). */
+/* Which profile each place is shown: the owner's choices. Kept in the account log (core/account.h, kind "place"). */
 typedef struct puddle_assignments puddle_assignments;
 puddle_assignments *puddle_assignments_open(const char *data_dir, char *err, size_t errlen);
 puddle_assignments *puddle_assignments_open_with(puddle_storage *storage, char *err, size_t errlen); /* storage outlives it */

@@ -2,7 +2,7 @@
 #define PUDDLE_PEOPLE_H
 
 /* Someone this Puddle knows of, and the profiles their Puddle sent us (test_structure/model/records/person.yaml). One
- * record per person, collection "people", keyed by their user id.
+ * record per person, kept in the account log (core/account.h, kind "person"), keyed by their user id.
  *
  * A person can show us a different profile in each place we share: one for our direct conversation ("dm") and one for
  * each group ("group:<group id>"). (Pond members' profiles are kept with the Pond, core/ponds.h.) Each arrives from their Puddle (with their request for a
@@ -45,8 +45,7 @@ void puddle_person_free(puddle_person *p); /* frees what the record owns; the st
 
 typedef struct puddle_people puddle_people;
 
-/* The first form keeps them as files under `data_dir` (<data_dir>/state/people/<id>.json); the second uses `storage`,
- * which must outlive the store. NULL with a message in `err`. */
+/* The first form keeps them in the account log under `data_dir`; the second in `storage`'s, which must outlive the store. NULL with a message in `err`. */
 puddle_people *puddle_people_open(const char *data_dir, char *err, size_t errlen);
 puddle_people *puddle_people_open_with(puddle_storage *storage, char *err, size_t errlen);
 void puddle_people_close(puddle_people *p);

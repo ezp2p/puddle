@@ -5,12 +5,14 @@
 
 #include "base/encoding.h"
 #include "base/log.h"
+#include "core/account.h"
 #include "core/devices.h"
 #include "core/link.h"
 #include "core/streams.h"
 #include "platform/fsutil.h"
 #include "federation/sender.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <string.h>
 
@@ -221,37 +223,31 @@ static bool record_parse(const char *line, size_t len, Record &r)
     return true;
 }
 
-/* Read what was kept; written again, shorter, when it has grown to twice what is kept. */
+/* Kept in the account log (core/account.h), kind "call", keyed by the call id: what record_line writes. The last
+ * PUDDLE_CALL_HISTORY are kept; older ones are dropped. */
+#define KIND "call"
+
+static int load_call(void *user, const char *id, const char *json, size_t len)
+{
+    (void)id;
+    std::vector<Record> *all = (std::vector<Record> *)user;
+    Record r;
+    if (record_parse(json, len, r))
+        all->push_back(std::move(r));
+    return 0;
+}
+
 static void load_history(puddle_calls *cs)
 {
-    char *text;
-    size_t tlen;
-    if (puddle_blob_get(cs->storage, cs->history_path.c_str(), 0, &text, &tlen) != 0)
-        return;
-    size_t lines = 0;
-    for (size_t pos = 0; pos < tlen;) {
-        const char *line = text + pos;
-        const char *nl = (const char *)memchr(line, '\n', tlen - pos);
-        size_t whole = nl ? (size_t)(nl - line) : tlen - pos;
-        pos += whole + (nl ? 1 : 0);
-        size_t len = whole && line[whole - 1] == '\r' ? whole - 1 : whole;
-        if (len >= 1024) /* longer than any record is */
-            continue;
-        Record r;
-        lines++;
-        if (record_parse(line, len, r)) {
-            cs->history.push_back(std::move(r));
-            if (cs->history.size() > PUDDLE_CALL_HISTORY)
-                cs->history.pop_front();
-        }
-    }
-    free(text);
-    if (lines > 2 * PUDDLE_CALL_HISTORY) {
-        std::string all;
-        for (auto &r : cs->history)
-            all += record_line(r);
-        if (puddle_blob_put(cs->storage, cs->history_path.c_str(), all.data(), all.size()) != 0)
-            puddle_log(PUDDLE_LOG_WARN, "calls: cannot shorten %s", cs->history_path.c_str());
+    std::vector<Record> all;
+    puddle_account_each(cs->account, KIND, load_call, &all);
+    std::sort(all.begin(), all.end(), [](const Record &a, const Record &b) { return a.created != b.created ? a.created < b.created : a.id < b.id; });
+    size_t extra = all.size() > PUDDLE_CALL_HISTORY ? all.size() - PUDDLE_CALL_HISTORY : 0;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (i < extra)
+            puddle_account_remove(cs->account, KIND, all[i].id.c_str());
+        else
+            cs->history.push_back(std::move(all[i]));
     }
 }
 
@@ -259,13 +255,16 @@ static void load_history(puddle_calls *cs)
 void callsx::remember(puddle_calls *cs, const Record &r)
 {
     cs->history.push_back(r);
-    if (cs->history.size() > PUDDLE_CALL_HISTORY)
+    if (cs->history.size() > PUDDLE_CALL_HISTORY) {
+        if (cs->account)
+            puddle_account_remove(cs->account, KIND, cs->history.front().id.c_str());
         cs->history.pop_front();
-    if (cs->history_path.empty())
+    }
+    if (!cs->account)
         return;
     std::string line = record_line(r);
-    if (puddle_blob_append(cs->storage, cs->history_path.c_str(), line.data(), line.size()) != 0)
-        puddle_log(PUDDLE_LOG_WARN, "calls: cannot keep a note of the call in %s", cs->history_path.c_str());
+    if (!line.empty() && puddle_account_put(cs->account, KIND, r.id.c_str(), line.data(), line.size() - 1) != 0)
+        puddle_log(PUDDLE_LOG_WARN, "calls: cannot keep a note of the call");
 }
 
 /* ---- a call's end ---- */
@@ -807,8 +806,9 @@ puddle_calls *puddle_calls_start(puddle_ctx *ctx, const puddle_outbox_hooks *hoo
         cs->bind = addr;
     if (ctx->storage) {
         cs->storage = ctx->storage;
-        cs->history_path = "state/calls.jsonl";
-        load_history(cs);
+        cs->account = puddle_account_of(ctx->storage);
+        if (cs->account)
+            load_history(cs);
     }
     if (ctx->identity)
         puddle_identity_id(ctx->identity, cs->me);

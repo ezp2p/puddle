@@ -1,3 +1,4 @@
+#include "core/account.h"
 #include "federation/access.h"
 #include "core/people.h"
 
@@ -154,9 +155,11 @@ static int is(person *p, puddle_stream_state want) { puddle_stream_state s; retu
 
 static void forget(person *p)
 {
-    char path[900];
-    snprintf(path, sizeof path, "%s/bob-data/state/streams/%s.json", root, p->uid);
-    remove(path);
+    char dd[700], err[200];
+    snprintf(dd, sizeof dd, "%s/bob-data", root);
+    puddle_storage *st = puddle_storage_open_files(dd, err, sizeof err);
+    puddle_account_remove(puddle_account_of(st), "stream", p->uid);
+    puddle_storage_close(st);
 }
 
 static void reopen(void)

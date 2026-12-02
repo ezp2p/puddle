@@ -2,6 +2,7 @@
 
 #include "base/json.h"
 #include "base/log.h"
+#include "platform/clock.h"
 
 #include <openssl/crypto.h>
 
@@ -229,6 +230,54 @@ int chat_step(void *u)
     return report(s->h, "chats", s->done < s->total ? s->done : s->total, s->total);
 }
 
+struct Count {
+    size_t n = 0;
+};
+
+int count_one(void *user, const char *key, const char *data, size_t len)
+{
+    (void)key;
+    (void)data;
+    (void)len;
+    ((Count *)user)->n++;
+    return 0;
+}
+
+/* 1 to 2, "account": what state/ held, into the account log (the hooks', core/account_import.h), all as at the time the step
+ * began, kept in upgrade.todo so a step carried on imports the same events */
+int import_step(void *ctx, uint64_t done, uint64_t total)
+{
+    return report((const puddle_migrate_hooks *)ctx, "account", done, total);
+}
+
+int step_account(Run &r)
+{
+    if (puddle_legacy_state(r.st) == 0)
+        return report(r.h, "account", 1, 1);
+    if (!r.h || !r.h->import_state) {
+        seterr(r.err, r.errlen, "this can't bring state/ into the account log");
+        return -1;
+    }
+    int64_t ts = 0;
+    char *raw;
+    size_t n;
+    if (puddle_blob_get(r.st, PUDDLE_SCHEMA_TODO, 64, &raw, &n) == 0) {
+        ts = strtoll(raw, NULL, 10);
+        free(raw);
+    }
+    if (ts <= 0) {
+        ts = puddle_wall_ms();
+        std::string t = std::to_string(ts) + "\n";
+        if (puddle_blob_put(r.st, PUDDLE_SCHEMA_TODO, t.data(), t.size()) != 0) {
+            seterr(r.err, r.errlen, "cannot write %s: %s", PUDDLE_SCHEMA_TODO, strerror(errno));
+            return -1;
+        }
+    }
+    puddle_log(PUDDLE_LOG_INFO, "bringing %zu record%s of state/ into the account log", puddle_legacy_state(r.st),
+               puddle_legacy_state(r.st) == 1 ? "" : "s");
+    return r.h->import_state(r.h->user, ts, import_step, (void *)r.h, r.err, r.errlen);
+}
+
 /* 0 to 1, "chats": each chat from the folder named by its id to its tag's (one at a time, each all or nothing; one moved already
  * isn't found again) */
 int step_chats(Run &r)
@@ -311,6 +360,7 @@ const std::vector<Upgrade> &upgrades()
 {
     static const std::vector<Upgrade> all = {
         { 1, { { "chats", step_chats, true }, { "encrypt", step_encrypt, true } } },
+        { 2, { { "account", step_account, false } } },
     };
     return all;
 }
@@ -346,6 +396,24 @@ int run_steps(Run &r, Schema &m, const Upgrade &u, const std::string &from, bool
 
 } // namespace
 
+extern "C" const char *const puddle_legacy_state_collections[] = { "streams", "people", "conversations", NULL };
+extern "C" const char *const puddle_legacy_state_documents[] = { "blocks.tsv",        "read.tsv",           "invites.tsv",
+                                                               "access-policy",     "devices.json",       "profile-places.tsv",
+                                                               "stream-profiles.tsv", "calls.jsonl",      NULL };
+
+extern "C" size_t puddle_legacy_state(puddle_storage *st)
+{
+    Count c;
+    for (const char *const *coll = puddle_legacy_state_collections; *coll; coll++)
+        puddle_record_each(st, *coll, count_one, &c);
+    for (const char *const *doc = puddle_legacy_state_documents; *doc; doc++) {
+        std::string path = std::string("state/") + *doc;
+        if (puddle_blob_exists(st, path.c_str()) == 1)
+            c.n++;
+    }
+    return c.n;
+}
+
 extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen)
 {
     if (store && puddle_store_legacy_chats(store) > 0)
@@ -353,7 +421,9 @@ extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, ch
     std::string clear;
     if (!list_clear(st, clear, err, errlen))
         return -1;
-    return clear.empty() ? 1 : 0;
+    if (!clear.empty())
+        return 0;
+    return puddle_legacy_state(st) ? 1 : 2;
 }
 
 extern "C" int puddle_migrate_version(puddle_storage *st, int *to)
@@ -391,34 +461,40 @@ extern "C" int puddle_migrate(puddle_storage *st, puddle_store *store, const pud
                PUDDLE_SCHEMA_VERSION);
         return -1;
     }
+    bool backed_up = false;
     while (m.version < PUDDLE_SCHEMA_VERSION) {
         const Upgrade &u = upgrades()[(size_t)m.version];
         std::string from;
         if (m.to == u.to) { /* begun already: carried on, with the backup made then */
             from = m.step;
             puddle_log(PUDDLE_LOG_INFO, "carrying on upgrading this data folder to version %d, from \"%s\"", u.to, from.c_str());
+            backed_up = true; /* the backup made then holds the folder as it was before the upgrades after this one too */
         } else {
             if (puddle_blob_exists(st, PUDDLE_SCHEMA_TODO) == 1)
                 puddle_blob_remove(st, PUDDLE_SCHEMA_TODO); /* not this upgrade's */
-            if (report(h, "backup", 0, 1))
-                return 1;
-            m.backup.clear();
-            if (h && h->backup) {
-                char path[1024] = "";
-                if (h->backup(h->user, u.to, path, sizeof path, err, errlen) != 0)
-                    return -1;
-                m.backup = path;
-                puddle_log(PUDDLE_LOG_INFO, "a backup of everything from before is in %s", path);
+            bool now = !backed_up; /* one backup a run: the first holds the folder as it was before every upgrade after it */
+            if (now) {
+                if (report(h, "backup", 0, 1))
+                    return 1;
+                m.backup.clear();
+                if (h && h->backup) {
+                    char path[1024] = "";
+                    if (h->backup(h->user, u.to, path, sizeof path, err, errlen) != 0)
+                        return -1;
+                    m.backup = path;
+                    puddle_log(PUDDLE_LOG_INFO, "a backup of everything from before is in %s", path);
+                }
+                backed_up = true;
             }
             m.to = u.to;
             m.step = u.steps.front().name;
             if (write_schema(st, m, err, errlen) != 0)
                 return -1;
+            if (now && report(h, "backup", 1, 1))
+                return 1;
         }
         if (backup_path && pathlen)
             snprintf(backup_path, pathlen, "%s", m.backup.c_str());
-        if (report(h, "backup", 1, 1))
-            return 1;
         int rc = run_steps(r, m, u, from, false);
         if (rc != 0)
             return rc;

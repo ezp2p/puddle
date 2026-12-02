@@ -198,6 +198,14 @@ int64_t puddle_path_size(const char *path)
     return st.st_size;
 }
 
+int64_t puddle_path_mtime_ms(const char *path)
+{
+    struct _stat64 st;
+    if (stat_of(path, &st) != 0)
+        return -1;
+    return (int64_t)st.st_mtime * 1000;
+}
+
 int puddle_remove_file(const char *path)
 {
     std::wstring w = wide(path);

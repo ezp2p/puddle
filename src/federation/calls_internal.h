@@ -4,6 +4,7 @@
 #define PUDDLE_CALLS_INTERNAL_H
 
 #include "federation/calls.h"
+#include "core/account.h"
 
 #include <rtc/rtc.hpp>
 
@@ -160,7 +161,7 @@ struct puddle_calls {
     std::deque<callsx::GroupPtr> ended_groups;
     std::deque<callsx::Record> history;      /* every ended call kept, oldest first (PUDDLE_CALL_HISTORY) */
     puddle_storage *storage = nullptr; /* where the history is kept (the context's); none: kept in memory only */
-    std::string history_path;          /* "" while there is none */
+    puddle_account *account = nullptr; /* where the history is kept (core/account.h); none without storage */
     std::deque<std::function<void()>> tasks; /* for the worker: telling the friend a call ended */
     std::deque<std::function<void()>> gtasks; /* for the group pool: a group call's requests, which may each take a while */
     std::condition_variable wake, gwake;

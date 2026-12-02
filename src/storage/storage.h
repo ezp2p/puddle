@@ -133,6 +133,27 @@ int puddle_blob_put_fd(puddle_storage *s, const char *path, int fd, int *cloned)
  * frame cut short, or in one kept in the clear whatever follows its last newline. */
 int puddle_blob_get_log(puddle_storage *s, const char *path, size_t max, int trim, char **data, size_t *len);
 
+/* Something kept with the storage for as long as it is open (the account log, core/account.h), one per `slot`: the one there,
+ * or, when there is none and `make` is given, `make(s)`, kept (unless NULL) and given to `free_fn` when the storage is closed.
+ * Thread-safe; `make` runs under the lock, so it must not ask for another. */
+void *puddle_storage_attached(puddle_storage *s, const char *slot, void *(*make)(puddle_storage *s), void (*free_fn)(void *));
+
+/* ---- the trash can (ezp2p/puddle#149) ----
+ * Every blob is written to a hidden temporary file (".tmp-...") beside it, renamed over it once whole. One whose writer was
+ * killed (a crash, a flat battery) is left behind: nothing is lost (the blob is whole, old or new), but it takes space. They
+ * are moved to "trash/" in the data folder, named for where they were ("chats--<tag>--tmp-blob-..."), for the owner to look
+ * at and empty; one with the same bytes as a file already in the trash is deleted instead of kept twice. Backups leave the
+ * trash out. Run it holding the data folder's lock (storage/store.h), so no Puddle is writing; `older_than_ms` leaves alone
+ * a temporary file changed more recently (another process still writing it). The memory driver has none. 0, or -1 (what
+ * was moved stays moved). */
+#define PUDDLE_TRASH_DIR "trash"
+typedef struct {
+    uint64_t moved, moved_bytes; /* moved to the trash now */
+    uint64_t duplicates;         /* deleted: the trash had them already */
+    uint64_t files, bytes;       /* in the trash now, all told */
+} puddle_trash_report;
+int puddle_storage_trash_leftovers(puddle_storage *s, int64_t older_than_ms, puddle_trash_report *r);
+
 /* ---- the history key (the wiki's protocol/storage) ----
  * Once the history key is given, every blob is written encrypted, but the keyring (keyring.json, what unlocks the rest) and
  * the identity's chain (identity/chain.jsonl: public, and how an identity is rebuilt from its recovery phrase), and the

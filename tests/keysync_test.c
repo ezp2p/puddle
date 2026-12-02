@@ -1,3 +1,4 @@
+#include "core/account.h"
 #include "federation/keysync.h"
 
 #include "federation/flow.h"
@@ -507,8 +508,9 @@ int main(void)
         clear_outbox();
         puddle_streams_close(ss);
         char path[900];
-        snprintf(path, sizeof path, "%s/state/streams", data);
-        nftw(path, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
+        puddle_storage *st = puddle_storage_open_files(data, err, sizeof err);
+        puddle_account_sync(puddle_account_of(st), "stream", 0, NULL, NULL); /* every stream forgotten */
+        puddle_storage_close(st);
         ss = puddle_streams_open(data, err, sizeof err);
         ctx.streams = ss; ctx.peer_key_user = ss;
         set_peer(&alice, PUDDLE_STREAM_ACTIVE, 0, 0);

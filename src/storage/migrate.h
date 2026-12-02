@@ -29,6 +29,10 @@
  *   1  everything encrypted but keyring.json, identity chain.jsonl and schema.json; chats in their tags' folders.
  *      From 0: "chats" (each moved to its tag's folder, storage/store.h), "encrypt" (each blob in the clear encrypted in its
  *      place: a log without an append that never finished, anything else streamed, so a file of any size fits).
+ *   2  the account log (core/account.h) in place of what state/ held of the owner's (friends, people, blocks, invites, read
+ *      markers, settings, devices, profile choices, calls); state/ keeps only what is this device's.
+ *      From 1: "account" (each of those, in the account log and then removed: the hooks' import_state, which is
+ *      core/account_import.h, run again with the same time if it is stopped).
  * A new format adds a version here, its steps in migrate.cpp, and what tells it apart to puddle_migrate_detect. */
 
 #include <stddef.h>
@@ -43,7 +47,7 @@ extern "C" {
 
 #define PUDDLE_SCHEMA_FILE "schema.json"
 #define PUDDLE_SCHEMA_TODO "upgrade.todo"
-#define PUDDLE_SCHEMA_VERSION 1
+#define PUDDLE_SCHEMA_VERSION 2
 
 typedef struct {
     /* Back up everything, before the upgrade to version `to` changes anything; the backup's path into `path`. 0, or -1 with
@@ -52,6 +56,11 @@ typedef struct {
     /* How far it is: `stage` "backup", or a step: "chats" (chats) or "encrypt" (bytes); `done` of `total`. Nonzero stops it there, as if the
      * Puddle had stopped (for tests). May be NULL. */
     int (*progress)(void *user, const char *stage, uint64_t done, uint64_t total);
+    /* The upgrade to version 2: what state/ held, into the account log, as at time `ts` (puddle_account_import_state,
+     * core/account_import.h). `step(ctx, done, total)` after each; nonzero stops. 0, 1 stopped, -1 with `err`. NULL: an
+     * upgrade to 2 can't be made (-1). */
+    int (*import_state)(void *user, int64_t ts, int (*step)(void *ctx, uint64_t done, uint64_t total), void *ctx, char *err,
+                        size_t errlen);
     void *user;
 } puddle_migrate_hooks;
 
@@ -62,8 +71,16 @@ int puddle_migrate(puddle_storage *st, puddle_store *store, const puddle_migrate
                    char *err, size_t errlen);
 
 /* The version the folder looks to be in, from what is in it (not schema.json): 0 when anything a version 1 folder encrypts
- * or moves is not, else 1 (also an empty folder). -1 with `err` when it can't be read. */
+ * or moves is not; else 1 when state/ has anything the account log replaced (puddle_legacy_state); else 2 (also an empty
+ * folder). -1 with `err` when it can't be read. */
 int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen);
+
+/* What state/ held in version 1 that the account log holds from version 2 (core/account_import.h): its collections
+ * ("state/<name>/<key>.json") and its single documents ("state/<name>"), each list ending in NULL; and how many of them a
+ * folder has. */
+extern const char *const puddle_legacy_state_collections[];
+extern const char *const puddle_legacy_state_documents[];
+size_t puddle_legacy_state(puddle_storage *st);
 
 /* The version schema.json says (-1: none, or unreadable), and whether an upgrade is under way (`to`, may be NULL: 0 if not). */
 int puddle_migrate_version(puddle_storage *st, int *to);

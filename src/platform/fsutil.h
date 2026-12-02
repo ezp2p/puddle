@@ -56,6 +56,7 @@ int puddle_path_exists(const char *path);          /* 1 or 0 */
 int puddle_path_is_dir(const char *path);          /* 1 or 0 */
 int puddle_path_is_file(const char *path);         /* a regular file: 1 or 0 */
 int64_t puddle_path_size(const char *path);         /* of a regular file; -1 if not one */
+int64_t puddle_path_mtime_ms(const char *path);     /* when it last changed (ms since the epoch); -1 if it isn't there */
 int puddle_remove_file(const char *path);           /* 0, also if it was not there */
 int puddle_remove_dir(const char *path);            /* an empty directory */
 /* Rename `from` to `to`, replacing `to` if it exists, in one step. */
