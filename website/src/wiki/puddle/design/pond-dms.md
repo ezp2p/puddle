@@ -55,7 +55,7 @@ blocked is never told. There are two:
 
 - **Block direct messages** (from the conversation, the card, the menu on someone): their letters, in every Pond, are
   dropped unread. Their messages in channels still show. Kept in `state/dm_blocks.tsv`, a user id and a time per line.
-- **Block** (the Puddle's block, `/api/v1/users/{user}/block`, `state/blocks.tsv`): as today, no stream with them, and
+- **Block** (the Puddle's block, `/api/v1/users/{user}/block`, kept in the [account log](/wiki/protocol/account/)): as today, no stream with them, and
   now also their letters dropped **and their messages in every Pond hidden**: not shown in channels, in threads or in
   replies (a reply to them says "Blocked message"), and their voice not played. Members lists still list them, marked
   blocked, so an owner can unblock them.

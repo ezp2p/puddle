@@ -74,7 +74,8 @@ time Puddle starts without a `profiles` folder, it brings those in: each becomes
 setting is not read again, and a warning at every start says so while it is still there. Then the first of them was shown to everyone the owner had chosen nothing for,
 so it stays chosen for every stream that is not closed and every group the owner is in: nobody's view of the owner
 changes. Anywhere new sees a profile only once one is chosen. Choices made for streams before
-(`state/stream-profiles.tsv`) carry over as the direct places.
+(`state/stream-profiles.tsv`) carry over as the direct places (brought into the account log by the upgrade to format
+version 2, [Storage](/wiki/puddle/design/storage/#format-versions)).
 
 A new Puddle with nothing to bring in starts with one profile, `default`, named after the OS account, and shown to no one.
 
@@ -84,7 +85,8 @@ a warning.
 
 ## Where each is shown
 
-`<data_dir>/state/profile-places.tsv` maps a place to a profile id:
+The [account log](/wiki/protocol/account/) maps a place to a profile id, one `place` record each (before format version 2,
+`<data_dir>/state/profile-places.tsv`):
 
 - `dm:<user id>`: what that person sees of the owner directly (the stream, the direct conversation, and anywhere else
   outside groups). Chosen with `POST /api/v1/streams/{user}/profile`, or with `"profile"` when sending a request
@@ -117,7 +119,7 @@ in `<data_dir>/media/<hash>` only if it all matches.
 
 ## What others show us
 
-Their Puddle's profiles are kept per place in `<data_dir>/state/people/<user id>.json`: one for `dm` and one for each
+Their Puddle's profiles are kept per place in the [account log](/wiki/protocol/account/), one `person` record each: one for `dm` and one for each
 group they show us one in. Whichever comes last for a place replaces what we held; a `null` makes us forget it. Being
 in a place together is the consent for that place's profile: a friend who is also in a group with someone keeps both,
 and nobody is told ([docs/discuss-later.md](/wiki/decisions/open-questions/), 10).
