@@ -76,6 +76,7 @@ would spoil it.
 | 0 | Before encryption at rest: everything in the clear, chats in `chats/<chat id>/` | |
 | 1 | Encrypted at rest; chats in `chats/<tag>/` | backup `<data folder>-before-encryption.puddle`; `chats` (each to its tag's folder), `encrypt` (each blob in the clear) ([Existing installs](/wiki/encryption/at-rest/#existing-installs)) |
 | 2 | The [account log](/wiki/protocol/account/) in place of what `state/` held of the owner's | backup `<data folder>-before-version-2.puddle`; `account` (each record and document of `state/` the log replaces, imported and then removed; `core/account_import.h`) |
+| 3 | Names that say something replaced by [tags](/wiki/protocol/storage/#tags): records, files and pictures, Ponds' folders | backup `<data folder>-before-version-3.puddle`; `names` (each record put again by its tag, each file, picture and Pond folder renamed to its tag: one at a time, so a name moved already isn't found again). Run again after a start without the key ([ezp2p/puddle#152](https://github.com/ezp2p/puddle/issues/152), [#153](https://github.com/ezp2p/puddle/issues/153)) |
 
 One run makes one backup: a folder two versions behind is backed up once, before the first upgrade, and that backup covers
 both. A Puddle started without its key brings `state/` into the account log all the same (it needs no key: the log is
@@ -98,23 +99,30 @@ itself is in the data folder:
       chats/<tag>/<YYYY-MM-DD>.jsonl       one file per chat per UTC day (= one federation chunk); <tag> stands for the
                                            chat id (chats/<chat-id>/ before encryption)
       identity/                            keys, contacts (see [identity.md](/wiki/puddle/design/identity/))
-      media/<sha256>                       profile pictures, banners and backgrounds, named by content hash
-      files/<id>, files/<id>.chunks        files sent in chats, and their chunk hashes ([docs/files.md](/wiki/puddle/design/files/), storage/files.h)
-      files/partial/<id>...                a file being fetched: where each chunk goes, and which have arrived
+      media/<tag>                          profile pictures, banners and backgrounds; <tag> stands for the content hash
+      files/<tag>, files/<tag>.chunks      files sent in chats, and their chunk hashes; <tag> stands for the file's id
+                                           ([docs/files.md](/wiki/puddle/design/files/), storage/files.h)
+      files/partial/<tag>...               a file being fetched: where each chunk goes, and which have arrived
       files/uploads/<token>...             a file the owner is uploading, before it has an id
-      files/refs/<id>                      which messages carry a file; it goes with the last of them
+      files/refs/<tag>, files/notes/<tag>  which messages carry a file (it goes with the last of them); what passed over it
+      ponds/<tag>/                         each Pond followed: its info, members and channels; <tag> stands for its id
       account/<YYYY-MM-DD>.jsonl           the account log: friends, people's profiles, blocks, invites, the access policy, read
                                            markers, profile choices, devices, calls, as events (protocol/account, core/account.h)
       trash/                               temporary files a write that was cut off left behind (Trash, below)
-      state/transfers/<id>.json            a file being fetched from other Puddles: from whom, and how it is going
-      state/outbox/<n>.json                what is waiting to be sent, and state/outbox_custody/ what a Levee took (core/outbox.h)
-      state/groups/<group id>.json         each group's state (core/group.h)
+      state/<collection>/<tag>             records: one each, named by the tag of "<collection>/<key>", the key inside:
+        transfers/                         a file being fetched from other Puddles: from whom, and how it is going
+        outbox/, outbox_custody/           what is waiting to be sent, and what a Levee took (core/outbox.h)
+        groups/                            each group's state (core/group.h)
+        files/                             which files are here (their names no longer say)
+        pond_dms/conversations/, out/, in/ direct messages through Ponds (core/pond_dms.hpp)
       state/levee.json, state/address.json the Levee this Puddle sits behind; the address record it last sent its friends
-      state/pond_dms/                      direct messages through Ponds (core/pond_dms.hpp)
+      state/pond_dms/blocks.tsv            who may not message the owner through Ponds
       state/profile-sums.tsv               each profile as Puddle last wrote it (a SHA-256), to notice one edited by hand
       state/owner-token                    the owner token (mode 0600)
       (before version 2, state/ also held streams/<user id>.json, people/<user id>.json, conversations/<id>.json,
        blocks.tsv, read.tsv, invites.tsv, access-policy, devices.json, profile-places.tsv and calls.jsonl)
+      (before version 3, every name above that is a <tag> was what it stands for: records state/<collection>/<key>.json,
+       files and pictures by their hash, Ponds by their id. Without the key a Puddle still writes them so.)
       state.json                           mutable non-event state: login sessions, read markers
 
 Files sort by chat id, then by day, so everything for one chat sits together.

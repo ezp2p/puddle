@@ -58,7 +58,7 @@ it last wrote it, in `state/profile-sums.tsv`.
 Limits count characters, not bytes. Text must be valid UTF-8 without control characters (`about` may hold line
 breaks). Unknown settings are errors.
 
-**Pictures** are kept by content in `<data_dir>/media/<sha256>`, and a profile names them by that hash. The app uploads
+**Pictures** are kept by content in `<data_dir>/media/`, named by the tag of their SHA-256 ([Storage](/wiki/puddle/design/storage/#layout)), and a profile names them by that hash. The app uploads
 one with `POST /api/v1/media/upload` (the image's bytes: png, jpg, gif or webp, judged by its first bytes, up to the
 placeholder 25 MiB) and uses the hash it gets back. A hand-edited file may give a path instead; it is brought in when
 the file is read, and the file is rewritten with the hash next time Puddle saves it.
@@ -115,7 +115,7 @@ Over a stream, a peer receives a profile *without* its id: its text, its colour,
 A peer fetches a picture it does not hold from `GET /stream/v1/media?hash=`. It is served only if it is in a profile
 shown to that peer in some place (directly, or in a group both are in), and only over an open stream. What arrives is
 checked against what the profile said (the hash, the size, the kind of image from the file's own first bytes) and kept
-in `<data_dir>/media/<hash>` only if it all matches.
+in `<data_dir>/media/` only if it all matches.
 
 ## What others show us
 

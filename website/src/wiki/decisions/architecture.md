@@ -132,6 +132,20 @@ device asks for "what's new", and a host sees when things arrive anyway.
 chat's members and timing, and the body would have to be the same bytes for every member, which needs a key per chat
 and rekeying when members change.
 
+### Every name that says something is a tag
+
+**Decided:** on disk too, nothing is named by who or what it is. Records of a device's own state, files and pictures, and
+Ponds' folders are named by keyed tags like chats (`record`, `file`, `pond` kinds, [Protocol: Storage at
+rest](/wiki/protocol/storage/#tags)), from data folder format version 3. A record keeps its key inside, so it can still
+be listed; which files are here is a list of records. Done once in the storage layer, so a new kind of record is hidden
+without asking. *(2026-12-02, ezp2p/puddle#152, ezp2p/puddle#153)*
+
+**Why:** a group id, a Pond's id or a known file's hash in a file name tells someone with a copy of the folder which
+groups and Ponds this person is in and which files they hold, encrypted or not.
+
+**Still shows:** the folder's shape: how many there are of each, their sizes and when they changed. Accepted for now
+([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154)).
+
 ### What a host can see
 
 **Decided:** we say it plainly. Someone who runs a Nimbus sees how much is stored and when. Someone who runs **both**

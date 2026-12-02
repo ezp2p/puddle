@@ -125,7 +125,7 @@ messages (and after a sync, and every minute) it:
 3. fetches whatever is not here yet, up to the owner's `files.auto_download` each (100 MiB by default), from the Pond:
    the chunk hashes, then each chunk, checked as it arrives. A download that stops picks up where it was.
 
-What it holds is listed in `<data_dir>/ponds/<pond id>/files.txt` (a line per file and message), so it knows what to
+What it holds is listed in `files.txt` in the Pond's folder (`<data_dir>/ponds/<tag>/`) (a line per file and message), so it knows what to
 let go after a restart. Leaving a Pond lets go of all of it.
 
 **Asking for one.** A file over `files.auto_download`, or one in a message older than what is kept (scrolled back to),
