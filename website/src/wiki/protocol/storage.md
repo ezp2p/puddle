@@ -97,11 +97,20 @@ The blob's key is HKDF-SHA256(history key, salt, `puddle-blob-v1`).
 
 Names that would tell something are replaced by **tags**: the base32 (lower case, no padding, 52 characters) of
 HMAC-SHA256 under the key HKDF-SHA256(history key, no salt, `puddle-history-tag-v1`), over `<kind>\n<name>`. `kind` is
-lower case letters and `-`. The one kind so far is `chat`: a chat's folder is named by the tag of its chat id, which for a
-direct message could otherwise be worked out from the two people's ids.
+lower case letters and `-`. The kinds so far:
+
+| Kind | Name | What it names |
+|---|---|---|
+| `chat` | the chat id | a chat's folder (for a direct message the id could otherwise be worked out from the two people's ids) |
+| `record` | `<collection>/<key>` | a record of a device's own state (a group, a file being fetched, a Pond DM). The blob holds `<key>\n` and then the record, so a device can list them; one whose key doesn't give its name back is not read |
+| `file` | the file's id, or a picture's SHA-256 (lower case hex) | a file's or picture's blobs, so someone holding a known file can't tell it is here. On the wire it is still asked for by hash |
+| `pond` | the Pond's id | the folder a Puddle keeps for a Pond it follows |
+
+A Nimbus is to keep files by the same `file` tags, so it can't tell which known files someone holds either; its format
+isn't designed yet.
 
 What stays visible: the day of each day-file (that is how a device asks for what is new), the size of each blob, and when
-it changes.
+it changes ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154)).
 
 ### Batches, for a Nimbus
 

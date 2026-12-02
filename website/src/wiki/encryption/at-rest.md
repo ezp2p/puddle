@@ -28,20 +28,25 @@ as protected by file permissions (`0600` where it matters) and whatever disk enc
 |---|---|---|---|
 | **Daily keys** (signing, encryption) | `identity/keys` | encrypted | They **are** you: they can sign as you, open what friends seal to you, and read every letter, until you roll your keys. The worst thing to lose. |
 | Chats | `chats/<tag>/<day>.jsonl` | encrypted; the folder is the chat id's tag | Every message, edit and group event, with who and when |
-| Files | `files/`, `media/` | encrypted; still named by their content hash | Every photo, video and file sent or received; profile pictures |
+| Files | `files/`, `media/` | encrypted; named by their hashes' tags | Every photo, video and file sent or received; profile pictures |
+| Ponds | `ponds/<tag>/` | encrypted; the folder is the Pond id's tag | Which Ponds you follow, their channels and what was said in them |
 | Friends, blocks, invites, settings | `account/<day>.jsonl` (the [account log](/wiki/protocol/account/)) | encrypted | Who your friends are, their addresses, notes, profiles; who you blocked; live invite tokens; read markers; paired devices; calls |
-| What is this device's | `state/` | encrypted | What is waiting to be sent, files being fetched, the Levee, group state |
-| Leftovers | `trash/` | as they were: encrypted, unless written while the Puddle was locked | Parts of files whose writing was cut off ([Trash](/wiki/puddle/design/storage/#trash)) |
+| What is this device's | `state/` | encrypted; each record named by a tag | What is waiting to be sent, files being fetched, the Levee, group state, Pond DMs |
+| Leftovers | `trash/` | as they were: encrypted, unless written by a Puddle that had no key yet | Parts of files whose writing was cut off ([Trash](/wiki/puddle/design/storage/#trash)) |
 | Owner token | `state/owner-token` | encrypted | Full control of the Puddle **while it runs**, from that machine |
 | The keyring | `keyring.json` | in the clear: everything in it is wrapped | Nothing without a way in |
 | Key chain | `identity/chain.jsonl` | in the clear | Nothing: it's public |
 | TLS certificate | beside `puddle.yaml` | in the clear | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
 
-What still shows: the folder names under `files/` and `media/` (content hashes), how many chats there are and on which
-days each had messages and the account log had changes, every blob's size and when it changed, the data folder's format
-version (`schema.json`), and the names of what is left in `state/`: group ids (`state/groups/<group id>.json`), file ids
-of transfers, and Pond DMs' folders. Your friends' user ids no longer show: they were in file names under `state/` until
-the account log replaced them ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
+No name in the data folder says who or what is there: chats, records, files, pictures and Ponds are named by
+[tags](/wiki/protocol/storage/#tags) (format version 3, [ezp2p/puddle#152](https://github.com/ezp2p/puddle/issues/152),
+[#153](https://github.com/ezp2p/puddle/issues/153)), and your friends' user ids moved into the account log
+([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
+
+What still shows is the folder's **shape**: how many chats, files, Ponds and records there are, on which days each chat had
+messages and the account log had changes, every blob's size and when it changed, and the data folder's format version
+(`schema.json`). Accepted for now as a known limit; whether to hide any of it (padding, batching days) is
+[ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), and a change would come as a new format version.
 
 ## Existing installs
 
@@ -202,19 +207,22 @@ arrive while every device is off wait in its inbox, sealed as they came.
 
 ## Still open
 
-1. **Group ids** still show in file names under `state/groups/`. Groups keep their own logs, so they weren't moved into
-   the account log; a tag for them, like a chat's, would hide them.
-2. **Pond and Levee key files** can now be kept wrapped, for a container secret or a passphrase
-   ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53), [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18);
-   [Pond](/wiki/pond/design/#the-key-at-rest), [Levee](/wiki/levee/reference/#the-key-at-rest)). Plain stays the
-   default; whether to make wrapped the default is left open.
-3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
-4. **What stays in the clear**, as built with [ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137), to
-   confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is public, and a copy of it is
-   how an identity is rebuilt from the recovery phrase without a backup). Encrypting the chain would hide whose disk it
-   is, and end recovery from a copy of the chain alone.
-5. **File names.** Files and media are named by their content hash, so someone holding a known file can tell it is
-   there. Naming them by tags too would need a tag kind `file` in the protocol, and the Nimbus format to match.
+1. **Pond and Levee key files** can be kept wrapped, for a container secret or a passphrase
+   ([Pond](/wiki/pond/design/#the-key-at-rest), [Levee](/wiki/levee/reference/#the-key-at-rest)). Plain stays the
+   default; whether to make wrapped the default: [ezp2p/pond#55](https://github.com/ezp2p/pond/issues/55),
+   [ezp2p/levee#22](https://github.com/ezp2p/levee/issues/22).
+2. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
+3. **What stays in the clear**, to confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is
+   public, and a copy of it is how an identity is rebuilt from the recovery phrase without a backup). Encrypting the chain
+   would hide whose disk it is, and end recovery from a copy of the chain alone
+   ([ezp2p/puddle#156](https://github.com/ezp2p/puddle/issues/156)).
+4. **The folder's shape** (counts, days, sizes, times), above ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), later).
+5. **Keys in memory**: nothing yet keeps the history key and daily keys out of swap, a hibernation file or a crash dump
+   ([ezp2p/puddle#155](https://github.com/ezp2p/puddle/issues/155), later).
+6. **Unlocking from a paired phone**, and `puddled --unlock` ([ezp2p/puddle#141](https://github.com/ezp2p/puddle/issues/141)).
+7. **The account log** across devices: sync, test vectors, compaction ([ezp2p/puddle#157](https://github.com/ezp2p/puddle/issues/157), later).
+8. **The Nimbus**, which keeps history it can't read, is to use the same tags (files by `file` tags); its format isn't
+   designed yet.
 
 ## Related
 
