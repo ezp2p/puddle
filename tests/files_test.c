@@ -1,5 +1,6 @@
 #include "storage/files.h"
 #include "base/hash.h"
+#include "base/history.h"
 
 #include <fcntl.h>
 #include <ftw.h>
@@ -44,20 +45,24 @@ static int upload(puddle_files *f, const unsigned char *b, char id[65])
 }
 
 /* Where a whole file is on disk, for checking it there: the file store hands out readers (puddle_files_reader), not paths. */
+/* The second time through, the files are kept encrypted (storage/storage.h): the history key remembered for each data folder
+ * just before it is opened. */
+static int g_keyed;
+static unsigned char g_hk[32];
+
+/* where a whole file is on disk: files/<id>, or with the key files/<the tag of its id> (storage/files.h) */
 static int file_path(const char *dir, puddle_files *f, const char *id, char *out, size_t cap)
 {
     puddle_reader *rd = puddle_files_reader(f, id);
     if (!rd)
         return 1;
     puddle_reader_close(rd);
-    snprintf(out, cap, "%s/files/%s", dir, id);
+    char tag[PUDDLE_TAG_LEN + 1];
+    if (g_keyed && puddle_history_tag(g_hk, "file", id, tag) != 0)
+        return 1;
+    snprintf(out, cap, "%s/files/%s", dir, g_keyed ? tag : id);
     return 0;
 }
-
-/* The second time through, the files are kept encrypted (storage/storage.h): the history key remembered for each data folder
- * just before it is opened. */
-static int g_keyed;
-static unsigned char g_hk[32];
 
 static puddle_files *open_files(const char *dir, char *err, size_t errlen)
 {
@@ -120,7 +125,7 @@ static int run(void)
     }
     int64_t size, have;
     CHECK(puddle_files_state(s, id, &size, &have) == PUDDLE_FILE_WHOLE && size == (int64_t)SIZE && have == size);
-    CHECK(file_path(sender_dir, s, id, path, sizeof path) == 0 && strstr(path, id));
+    CHECK(file_path(sender_dir, s, id, path, sizeof path) == 0 && (g_keyed ? !strstr(path, id) : strstr(path, id) != NULL)); /* with the key, the id isn't in the name */
     CHECK(upload(s, b, again) == 0 && !strcmp(again, id));                                          /* the same bytes: the same file, kept once */
 
     /* ---- notes: lines kept with a file, and thrown away with it ---- */

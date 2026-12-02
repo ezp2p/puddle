@@ -7,6 +7,7 @@
 #include "base/json.h"
 #include "http/client.h"
 #include "storage/media.h"
+#include "base/history.h"
 #include "core/config.h"
 #include "core/outbox.h"
 #include "core/phrase.h"
@@ -517,12 +518,25 @@ static int replace_in_file(const char *path, const char *from, const char *to)
 }
 
 /* Is that picture kept in a Puddle's data folder (storage/media.h)? */
-static int have_media(const char *data_dir, const char *hash)
+static int have_media(node *n, const char *hash)
 {
-    puddle_storage *st = puddle_storage_open_files(data_dir, NULL, 0);
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    puddle_storage *st = puddle_storage_open_files(n->cfg.data_dir, NULL, 0);
+    if (st)
+        puddle_storage_set_history_key(st, hk);
     int have = st && puddle_media_have(st, hash);
     puddle_storage_close(st);
     return have;
+}
+
+/* what a file's blobs are named on `n`'s disk: the tag of its id (storage/files.h) */
+static const char *file_name(node *n, const char *id)
+{
+    static char tag[PUDDLE_TAG_LEN + 1];
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    return puddle_history_tag(hk, "file", id, tag) == 0 ? tag : id;
 }
 
 int main(void)
@@ -632,8 +646,8 @@ int main(void)
         puddle_profile_free(&am); puddle_profile_free(&aw); puddle_profile_free(&bm);
         int have_a = 0, have_b = 0;
         for (int i = 0; i < 200 && !(have_a && have_b); i++) {
-            have_a = have_media(bob.cfg.data_dir, ah_main);                                 /* Alice's picture is on Bob's machine */
-            have_b = have_media(alice.cfg.data_dir, bh_main);                               /* and Bob's on Alice's */
+            have_a = have_media(&bob, ah_main);                                 /* Alice's picture is on Bob's machine */
+            have_b = have_media(&alice, bh_main);                               /* and Bob's on Alice's */
             if (!(have_a && have_b)) usleep(50000);
         }
         CHECK(have_a && have_b);
@@ -645,12 +659,12 @@ int main(void)
         CHECK(get(&alice, "/api/v1/profiles") == 200 && json_has("Alice (work)") && json_has("\"color\":{\"colors\":[\"#336699\"]}") && json_has(ah_work));
 
         /* Alice shows Bob her work profile: he is told, learns of the new picture, and fetches it */
-        CHECK(!have_media(bob.cfg.data_dir, ah_work));
+        CHECK(!have_media(&bob, ah_work));
         snprintf(body2, sizeof body2, "{\"profile\":\"work\"}");
         CHECK(post(&alice, path_of("streams", bob.uid, "profile"), body2) == 200 && json_has("\"profile\":\"work\""));
         int seen = 0;
         for (int i = 0; i < 200 && !seen; i++) {
-            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && have_media(bob.cfg.data_dir, ah_work);
+            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && have_media(&bob, ah_work);
             if (!seen) usleep(50000);
         }
         CHECK(seen && json_has("#336699"));
@@ -1239,12 +1253,12 @@ int main(void)
         {
             char path[1200], reqs[400];
             node_down(&ivy);                                                                         /* Ivy loses it */
-            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, fid2);
+            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, file_name(&ivy, fid2));
             remove(path);
             strcat(path, ".chunks");
             remove(path);
             CHECK(node_up(&ivy) == 0);
-            snprintf(path, sizeof path, "%s/files/notes/%s", hal.cfg.data_dir, fid2);              /* and Hal sent it long ago */
+            snprintf(path, sizeof path, "%s/files/notes/%s", hal.cfg.data_dir, file_name(&hal, fid2)); /* and Hal sent it long ago */
             FILE *nf = fopen(path, "w");
             if (nf) { fprintf(nf, "served %s 1\n", ivy.uid); fclose(nf); }
             snprintf(url, sizeof url, "/api/v1/conversations/%s/messages/%s/files/%s/download", hal.uid, mid2, fid2);
@@ -1288,7 +1302,7 @@ int main(void)
             node_down(&ivy);
             ivy.cfg.files_max_size = 1 << 20;
             char path[1200];
-            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, fid2);                     /* not here, so it would be fetched */
+            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, file_name(&ivy, fid2));                     /* not here, so it would be fetched */
             remove(path);
             strcat(path, ".chunks");
             remove(path);

@@ -33,6 +33,10 @@
  *      markers, settings, devices, profile choices, calls); state/ keeps only what is this device's.
  *      From 1: "account" (each of those, in the account log and then removed: the hooks' import_state, which is
  *      core/account_import.h, run again with the same time if it is stopped).
+ *   3  names that would say something replaced by tags (storage.h, puddle_storage_tag): records in state/<collection>/ (group
+ *      ids, file ids, Pond DM chats), files and media (their hashes, kind "file"), and Ponds' folders (kind "pond").
+ *      From 2: "names" (each moved to its tag's name, one rename or one put at a time; one moved already isn't found again;
+ *      the hooks' move_names for those above storage/, the Ponds).
  * A new format adds a version here, its steps in migrate.cpp, and what tells it apart to puddle_migrate_detect. */
 
 #include <stddef.h>
@@ -47,7 +51,7 @@ extern "C" {
 
 #define PUDDLE_SCHEMA_FILE "schema.json"
 #define PUDDLE_SCHEMA_TODO "upgrade.todo"
-#define PUDDLE_SCHEMA_VERSION 2
+#define PUDDLE_SCHEMA_VERSION 3
 
 typedef struct {
     /* Back up everything, before the upgrade to version `to` changes anything; the backup's path into `path`. 0, or -1 with
@@ -62,6 +66,11 @@ typedef struct {
     int (*import_state)(void *user, int64_t ts, int (*step)(void *ctx, uint64_t done, uint64_t total), void *ctx, char *err,
                         size_t errlen);
     void *user;
+    /* The upgrade to version 3, for what storage/ doesn't name itself (the Ponds' folders, core/ponds.h): how many names are
+     * still to move (`count`), and moving them, `step(ctx)` after each (nonzero stops). Move: 0, 1 stopped, -1 with `err`.
+     * NULL: there are none. */
+    int (*count_names)(void *user);
+    int (*move_names)(void *user, int (*step)(void *ctx), void *ctx, char *err, size_t errlen);
 } puddle_migrate_hooks;
 
 /* Bring the folder `st` (keyed) is open on up to PUDDLE_SCHEMA_VERSION, with `store` (open on it) for the chats. 0 done
@@ -71,9 +80,14 @@ int puddle_migrate(puddle_storage *st, puddle_store *store, const puddle_migrate
                    char *err, size_t errlen);
 
 /* The version the folder looks to be in, from what is in it (not schema.json): 0 when anything a version 1 folder encrypts
- * or moves is not; else 1 when state/ has anything the account log replaced (puddle_legacy_state); else 2 (also an empty
- * folder). -1 with `err` when it can't be read. */
+ * or moves is not; else 1 when state/ has anything the account log replaced (puddle_legacy_state); else 2 when a name a
+ * version 3 folder tags isn't (puddle_legacy_names, with the hooks' count_names); else 3 (also an empty folder). -1 with
+ * `err` when it can't be read. */
 int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen);
+int puddle_migrate_detect_with(puddle_storage *st, puddle_store *store, const puddle_migrate_hooks *h, char *err, size_t errlen);
+
+/* Names storage/ tags from version 3 still by what they are (records, files, media): how many. */
+size_t puddle_legacy_names(puddle_storage *st);
 
 /* What state/ held in version 1 that the account log holds from version 2 (core/account_import.h): its collections
  * ("state/<name>/<key>.json") and its single documents ("state/<name>"), each list ending in NULL; and how many of them a

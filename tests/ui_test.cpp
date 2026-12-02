@@ -23,6 +23,7 @@
 #include <QtTest/QTest>
 #include <QQuickStyle>
 
+#include "storage/files.h"
 #include "../src/gui/app/backend.h"
 #include "../src/gui/app/composer.h"
 #include "../src/gui/app/phone.h"
@@ -1192,9 +1193,13 @@ int main(int argc, char **argv)
                 QFile::remove(QString(bob.cfg.data_dir) + "/files/" + fid + ".chunks");
                 char appData[1024];
                 CHECK(puddle_config_default_data_dir(appData, sizeof appData) == 0);
-                {
-                    QFile nf(QString(appData) + "/files/notes/" + fid);                              /* and it reached him long ago */
-                    CHECK(nf.open(QIODevice::WriteOnly) && nf.write(QString("served %1 1\n").arg(bob.uid).toUtf8()) > 0);
+                { /* and it reached him long ago: noted through the files store, which has the app's history key (its names are tags) */
+                    char ferr[256];
+                    puddle_files *nf = puddle_files_open(appData, ferr, sizeof ferr);
+                    const QByteArray id = fid.toUtf8(), was = QString("served %1 ").arg(bob.uid).toUtf8(), long_ago = was + "1";
+                    CHECK(nf && puddle_files_note_remove(nf, id.constData(), was.constData()) >= 0 &&
+                          puddle_files_note_add(nf, id.constData(), long_ago.constData()) == 0);
+                    puddle_files_close(nf);
                 }
                 B.requestFile(mid, fid);
                 CHECK(until([&] { return find("sendAgain") != nullptr && find("fileRequest") != nullptr; }, 10000)); /* "Bob asked for notes.txt again" */

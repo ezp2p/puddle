@@ -1,7 +1,8 @@
 #ifndef PUDDLE_MEDIA_H
 #define PUDDLE_MEDIA_H
 
-/* Images kept by what they are: the blob media/<sha256> (storage/storage.h). Our own profile images are put there when profiles load; a
+/* Images kept by what they are: the blob media/<sha256> (storage/storage.h), or once there is the history key media/<the tag
+ * of the sha256> (kind "file", as storage/files.h), so a known picture's hash doesn't show it is here. Our own profile images are put there when profiles load; a
  * friend's are fetched into it. A file is named by its hash, so it is only ever the one thing, and what is stored is
  * checked to be it. */
 
@@ -24,6 +25,11 @@ const char *puddle_image_sniff(const unsigned char *bytes, size_t len);
 
 /* Is `hash` a SHA-256 in the one spelling we keep (64 lower-case hex characters)? */
 int puddle_media_hash_valid(const char *hash);
+
+/* Images still named by their hashes (from before format version 3, or written without the key): how many, and each moved
+ * to its tag's name with `step(ctx)` after each (nonzero stops: 1). 0, 1 stopped, -1 (also without the key). */
+int puddle_media_legacy_count(puddle_storage *storage);
+int puddle_media_move_legacy(puddle_storage *storage, int (*step)(void *ctx), void *ctx);
 
 /* 1 if we hold that image. */
 int puddle_media_have(puddle_storage *storage, const char *hash);

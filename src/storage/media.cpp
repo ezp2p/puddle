@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 
 const char *puddle_image_sniff(const unsigned char *b, size_t n)
 {
@@ -37,24 +39,77 @@ int puddle_media_hash_valid(const char *hash)
     return 1;
 }
 
-static int path_of(const char *hash, char out[80])
+/* media/<tag of the hash> with the history key (kind "file", as files: storage/files.h), media/<hash> without it */
+static int path_of(puddle_storage *storage, const char *hash, char out[80])
 {
     if (!puddle_media_hash_valid(hash))
         return -1;
-    snprintf(out, 80, "media/%s", hash);
+    char tag[PUDDLE_TAG_LEN + 1];
+    snprintf(out, 80, "media/%s", puddle_storage_tag(storage, "file", hash, tag) == 0 ? tag : hash);
     return 0;
+}
+
+/* where it is: by its tag, or still by its hash (from before format version 3, or written without the key) */
+static int where(puddle_storage *storage, const char *hash, char out[80])
+{
+    if (path_of(storage, hash, out) != 0)
+        return -1;
+    if (puddle_blob_exists(storage, out) == 1)
+        return 0;
+    snprintf(out, 80, "media/%s", hash);
+    return puddle_blob_exists(storage, out) == 1 ? 0 : 1;
 }
 
 int puddle_media_have(puddle_storage *storage, const char *hash)
 {
     char path[80];
-    return path_of(hash, path) == 0 && puddle_blob_exists(storage, path) == 1;
+    return where(storage, hash, path) == 0;
+}
+
+int puddle_media_legacy_count(puddle_storage *storage)
+{
+    int n = 0;
+    puddle_blob_list(
+        storage, "media",
+        [](void *u, const char *name, int is_folder) {
+            *(int *)u += !is_folder && puddle_media_hash_valid(name);
+            return 0;
+        },
+        &n);
+    return n;
+}
+
+int puddle_media_move_legacy(puddle_storage *storage, int (*step)(void *ctx), void *ctx)
+{
+    if (!puddle_storage_keyed(storage))
+        return -1;
+    std::vector<std::string> hashes;
+    puddle_blob_list(
+        storage, "media",
+        [](void *u, const char *name, int is_folder) {
+            if (!is_folder && puddle_media_hash_valid(name))
+                ((std::vector<std::string> *)u)->push_back(name);
+            return 0;
+        },
+        &hashes);
+    for (const auto &h : hashes) {
+        char to[80];
+        std::string from = "media/" + h;
+        if (path_of(storage, h.c_str(), to) != 0)
+            return -1;
+        if (puddle_blob_exists(storage, to) == 1 ? puddle_blob_remove(storage, from.c_str()) != 0
+                                                 : puddle_blob_move(storage, from.c_str(), to) != 0)
+            return -1;
+        if (step && step(ctx))
+            return 1;
+    }
+    return 0;
 }
 
 int puddle_media_read(puddle_storage *storage, const char *hash, size_t max, unsigned char **data, size_t *len, char mime[40])
 {
     char path[80];
-    if (path_of(hash, path) != 0)
+    if (where(storage, hash, path) != 0)
         return 1;
     char *buf;
     size_t n;
@@ -76,7 +131,7 @@ int puddle_media_store(puddle_storage *storage, const char *hash, const unsigned
                        const char *expected_mime, char *err, size_t errlen)
 {
     char path[80], got[65];
-    if (path_of(hash, path) != 0) {
+    if (path_of(storage, hash, path) != 0) {
         seterr(err, errlen, "not a hash");
         return -1;
     }

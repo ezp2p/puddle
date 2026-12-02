@@ -18,6 +18,11 @@
  *   <data_dir>/files/refs/<id>             which messages carry it: "made <ms>", then "<chat> <message>" a line each
  *   <data_dir>/files/notes/<id>            what passed between Puddles over it, a line each (federation/files.cpp)
  *
+ * Once it has the history key, `<id>` above is the tag of the id (storage.h, kind "file"), so someone holding a known file
+ * can't tell from the names that it is here; which files are here is then listed in the records of collection "files"
+ * (named by tag too). Kept by the id are those from before format version 3 (storage/migrate.h moves them) or written
+ * without the key; both are read. puddle_files_move_legacy moves them.
+ *
  * Safe to use from several threads at once. */
 
 #include <stddef.h>
@@ -28,6 +33,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Files and their notes still named by their ids, in `st` (keyed): how many names (puddle_files_legacy_count), and each moved
+ * to its tag's name, listed first, with `step(ctx)` after each (nonzero stops: 1). 0 done, 1 stopped, -1. Each move is one
+ * rename, and a name moved already isn't found again, so it can be cut short anywhere. Run with nothing else using `st`'s
+ * files. (storage/migrate.h, version 3, "names") */
+int puddle_files_legacy_count(puddle_storage *st);
+int puddle_files_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx);
 
 #define PUDDLE_FILE_CHUNK (1u << 20)
 #define PUDDLE_FILE_ID_LEN 64          /* hex */

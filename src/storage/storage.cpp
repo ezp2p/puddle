@@ -10,6 +10,7 @@
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <atomic>
 #include <errno.h>
 #include <map>
@@ -1321,55 +1322,213 @@ void *puddle_storage_attached(puddle_storage *s, const char *slot, void *(*make)
 
 /* ---- records and secrets ---- */
 
+namespace {
+
+/* a collection: names joined by '/' ("groups", "pond_dms/out"), under state/ */
+bool collection_ok(const char *c)
+{
+    return path_ok(c) && strlen(c) <= 256;
+}
+
+/* Where a record is kept once the history key is there (storage.h, "records"): named by the tag of "<collection>/<key>", so
+ * the key isn't shown, and holding "<key>\n" then the record, so it can be listed. "" without the key. */
+std::string tagged_path(const puddle_storage *s, const char *collection, const char *key)
+{
+    char tag[PUDDLE_TAG_LEN + 1];
+    std::string name = std::string(collection) + "/" + key;
+    if (strcmp(collection, "state") == 0 || puddle_storage_tag(s, "record", name.c_str(), tag) != 0)
+        return "";
+    return record_folder(collection) + "/" + tag;
+}
+
+bool is_tag(const std::string &n)
+{
+    if (n.size() != PUDDLE_TAG_LEN)
+        return false;
+    for (char c : n)
+        if (!((c >= 'a' && c <= 'z') || (c >= '2' && c <= '7')))
+            return false;
+    return true;
+}
+
+/* a tagged record's stored bytes: its key and the record, if the key is one and its tag is `tag` */
+bool split_tagged(const puddle_storage *s, const char *collection, const std::string &tag, const char *raw, size_t n, std::string &key,
+                  size_t &body)
+{
+    const char *nl = (const char *)memchr(raw, '\n', n);
+    if (!nl)
+        return false;
+    key.assign(raw, (size_t)(nl - raw));
+    body = (size_t)(nl - raw) + 1;
+    if (!name_ok(key.c_str()))
+        return false;
+    std::string p = tagged_path(s, collection, key.c_str());
+    return !p.empty() && p.compare(p.size() - tag.size(), tag.size(), tag) == 0;
+}
+
+} // namespace
+
 int puddle_record_put(puddle_storage *s, const char *collection, const char *key, const void *data, size_t len)
 {
-    if (!name_ok(collection) || !name_ok(key))
+    if (!collection_ok(collection) || !name_ok(key))
         return einval();
-    return put_blob(s, record_path(collection, key), data, len);
+    std::string tagged = tagged_path(s, collection, key);
+    if (tagged.empty())
+        return put_blob(s, record_path(collection, key), data, len);
+    std::string body = std::string(key) + "\n";
+    body.append((const char *)data, len);
+    int rc = put_blob(s, tagged, body.data(), body.size());
+    OPENSSL_cleanse(&body[0], body.size());
+    if (rc != 0)
+        return -1;
+    std::string legacy = record_path(collection, key); /* kept by its key before (storage/migrate.h): gone now */
+    if (s->exists(legacy) == 1 && s->remove(legacy) != 0)
+        return -1;
+    return 0;
 }
 
 int puddle_record_get(puddle_storage *s, const char *collection, const char *key, char **data, size_t *len)
 {
-    if (!name_ok(collection) || !name_ok(key))
+    if (!collection_ok(collection) || !name_ok(key))
         return einval();
-    return get_blob(s, record_path(collection, key), kGetMax, data, len);
+    std::string tagged = tagged_path(s, collection, key);
+    if (!tagged.empty()) {
+        char *raw;
+        size_t n;
+        int rc = get_blob(s, tagged, kGetMax, &raw, &n);
+        if (rc < 0)
+            return -1;
+        if (rc == 0) {
+            std::string k;
+            size_t body;
+            std::string tag = tagged.substr(tagged.rfind('/') + 1);
+            bool ok = split_tagged(s, collection, tag, raw, n, k, body) && k == key;
+            if (ok) {
+                memmove(raw, raw + body, n - body);
+                raw[n - body] = '\0';
+                *data = raw;
+                *len = n - body;
+                return 0;
+            }
+            free(raw);
+            errno = EIO;
+            return -1;
+        }
+    }
+    return get_blob(s, record_path(collection, key), kGetMax, data, len); /* not moved to its tag yet */
 }
 
 int puddle_record_remove(puddle_storage *s, const char *collection, const char *key)
 {
-    if (!name_ok(collection) || !name_ok(key))
+    if (!collection_ok(collection) || !name_ok(key))
         return einval();
+    std::string tagged = tagged_path(s, collection, key);
+    if (!tagged.empty() && s->remove(tagged) != 0)
+        return -1;
     return s->remove(record_path(collection, key));
 }
 
 int puddle_record_each(puddle_storage *s, const char *collection, puddle_record_fn fn, void *user)
 {
-    if (!name_ok(collection))
+    if (!collection_ok(collection))
         return einval();
     bool state = !strcmp(collection, "state");
     std::string folder = record_folder(collection);
     std::vector<std::pair<std::string, bool>> names;
     if (s->list(folder, names) != 0)
         return -1;
+    /* tagged ones first, so one also still kept by its key (a move cut short) is read once, as the newer */
+    std::sort(names.begin(), names.end(), [](const auto &a, const auto &b) { return is_tag(a.first) > is_tag(b.first); });
+    std::set<std::string> seen;
     for (const auto &[file, is_folder] : names) {
         if (is_folder)
             continue;
+        bool tagged = !state && is_tag(file);
         std::string key = file;
-        if (!state) {
+        if (!state && !tagged) {
             if (file.size() <= 5 || file.compare(file.size() - 5, 5, ".json") != 0)
                 continue; /* anything that is not <key>.json */
             key = file.substr(0, file.size() - 5);
         }
-        if (!name_ok(key.c_str()))
+        if (!tagged && (!name_ok(key.c_str()) || seen.count(key)))
             continue;
         char *data;
         size_t len;
         if (get_blob(s, folder + "/" + file, kGetMax, &data, &len) != 0)
             continue;
-        int stop = fn(user, key.c_str(), data, len);
+        const char *body = data;
+        if (tagged) {
+            size_t at;
+            if (!split_tagged(s, collection, file, data, len, key, at) || seen.count(key)) {
+                free(data);
+                continue;
+            }
+            body += at;
+            len -= at;
+        }
+        seen.insert(key);
+        int stop = fn(user, key.c_str(), body, len);
         free(data);
         if (stop)
             break;
+    }
+    return 0;
+}
+
+int puddle_record_legacy_count(puddle_storage *s)
+{
+    std::vector<std::string> todo = { "state" };
+    int n = 0;
+    while (!todo.empty()) {
+        std::string dir = todo.back();
+        todo.pop_back();
+        std::vector<std::pair<std::string, bool>> names;
+        if (s->list(dir, names) != 0)
+            return -1;
+        for (const auto &[name, folder] : names)
+            if (folder)
+                todo.push_back(dir + "/" + name);
+            else if (dir != "state" && name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0)
+                n++;
+    }
+    return n;
+}
+
+int puddle_record_move_legacy(puddle_storage *s, int (*step)(void *ctx), void *ctx)
+{
+    if (!s->keyed)
+        return -1;
+    std::vector<std::string> todo = { "state" };
+    std::vector<std::pair<std::string, std::string>> items; /* collection, key */
+    while (!todo.empty()) {
+        std::string dir = todo.back();
+        todo.pop_back();
+        std::vector<std::pair<std::string, bool>> names;
+        if (s->list(dir, names) != 0)
+            return -1;
+        for (const auto &[name, folder] : names)
+            if (folder)
+                todo.push_back(dir + "/" + name);
+            else if (dir != "state" && name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0)
+                items.emplace_back(dir.substr(6), name.substr(0, name.size() - 5));
+    }
+    for (const auto &[coll, key] : items) {
+        if (collection_ok(coll.c_str()) && name_ok(key.c_str())) {
+            char *data;
+            size_t len;
+            int rc = get_blob(s, record_path(coll.c_str(), key.c_str()), kGetMax, &data, &len);
+            if (rc < 0)
+                return -1;
+            if (rc == 0) { /* put by its tag, which takes away the one kept by its key */
+                rc = puddle_record_put(s, coll.c_str(), key.c_str(), data, len);
+                OPENSSL_cleanse(data, len);
+                free(data);
+                if (rc != 0)
+                    return -1;
+            }
+        }
+        if (step && step(ctx))
+            return 1;
     }
     return 0;
 }

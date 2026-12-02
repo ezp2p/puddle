@@ -1,5 +1,8 @@
 #include "storage/migrate.h"
 
+#include "storage/files.h"
+#include "storage/media.h"
+
 #include "base/json.h"
 #include "base/log.h"
 #include "platform/clock.h"
@@ -344,6 +347,49 @@ int step_encrypt(Run &r)
     return 0;
 }
 
+/* 2 to 3, "names": records, files, media, then the hooks' (Ponds), each moved to its tag's name */
+struct NameProgress {
+    const puddle_migrate_hooks *h;
+    uint64_t done, total;
+};
+
+int name_step(void *u)
+{
+    NameProgress *p = (NameProgress *)u;
+    p->done++;
+    return report(p->h, "names", p->done < p->total ? p->done : p->total, p->total);
+}
+
+int hook_names(const puddle_migrate_hooks *h)
+{
+    return h && h->count_names ? h->count_names(h->user) : 0;
+}
+
+int step_names(Run &r)
+{
+    uint64_t total = puddle_legacy_names(r.st) + (uint64_t)hook_names(r.h);
+    if (total == 0)
+        return report(r.h, "names", 1, 1);
+    puddle_log(PUDDLE_LOG_INFO, "naming %llu file%s and folder%s by tags", (unsigned long long)total, total == 1 ? "" : "s",
+               total == 1 ? "" : "s");
+    NameProgress p = { r.h, 0, total };
+    if (report(r.h, "names", 0, total))
+        return 1;
+    int rc = puddle_record_move_legacy(r.st, name_step, &p);
+    const char *what = "records";
+    if (rc == 0)
+        rc = puddle_files_move_legacy(r.st, name_step, &p), what = "files";
+    if (rc == 0)
+        rc = puddle_media_move_legacy(r.st, name_step, &p), what = "pictures";
+    if (rc < 0) {
+        seterr(r.err, r.errlen, "cannot name the %s by their tags: %s", what, strerror(errno));
+        return -1;
+    }
+    if (rc == 0 && r.h && r.h->move_names)
+        rc = r.h->move_names(r.h->user, name_step, &p, r.err, r.errlen);
+    return rc;
+}
+
 struct Step {
     const char *name;
     int (*run)(Run &);
@@ -361,6 +407,7 @@ const std::vector<Upgrade> &upgrades()
     static const std::vector<Upgrade> all = {
         { 1, { { "chats", step_chats, true }, { "encrypt", step_encrypt, true } } },
         { 2, { { "account", step_account, false } } },
+        { 3, { { "names", step_names, true } } }, /* again after a start without the key: it names them as before */
     };
     return all;
 }
@@ -414,7 +461,13 @@ extern "C" size_t puddle_legacy_state(puddle_storage *st)
     return c.n;
 }
 
-extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen)
+extern "C" size_t puddle_legacy_names(puddle_storage *st)
+{
+    int records = puddle_record_legacy_count(st), files = puddle_files_legacy_count(st), media = puddle_media_legacy_count(st);
+    return (size_t)(records > 0 ? records : 0) + (size_t)files + (size_t)media;
+}
+
+extern "C" int puddle_migrate_detect_with(puddle_storage *st, puddle_store *store, const puddle_migrate_hooks *h, char *err, size_t errlen)
 {
     if (store && puddle_store_legacy_chats(store) > 0)
         return 0;
@@ -423,7 +476,14 @@ extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, ch
         return -1;
     if (!clear.empty())
         return 0;
-    return puddle_legacy_state(st) ? 1 : 2;
+    if (puddle_legacy_state(st))
+        return 1;
+    return puddle_legacy_names(st) + (size_t)hook_names(h) ? 2 : 3;
+}
+
+extern "C" int puddle_migrate_detect(puddle_storage *st, puddle_store *store, char *err, size_t errlen)
+{
+    return puddle_migrate_detect_with(st, store, NULL, err, errlen);
 }
 
 extern "C" int puddle_migrate_version(puddle_storage *st, int *to)
@@ -447,7 +507,7 @@ extern "C" int puddle_migrate(puddle_storage *st, puddle_store *store, const pud
     Run r = { st, store, h, err, errlen };
     Schema m;
     if (!read_schema(st, m)) { /* a folder from before schema.json: which version it is in, written down */
-        int v = puddle_migrate_detect(st, store, err, errlen);
+        int v = puddle_migrate_detect_with(st, store, h, err, errlen);
         if (v < 0)
             return -1;
         m = Schema();
