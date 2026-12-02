@@ -385,9 +385,9 @@ struct Held {
     std::string key() const { return file + " " + std::to_string(channel) + " " + std::to_string(message); }
 };
 
-static std::string held_path(const std::string &pond)
+static std::string held_path(puddle_ctx *ctx, const std::string &pond)
 {
-    return "ponds/" + pond + "/files.txt";
+    return puddle_pond_folder(ctx->storage, pond.c_str()) + "/files.txt";
 }
 
 static std::string chat_of(const std::string &pond, int64_t channel)
@@ -400,7 +400,7 @@ static std::map<std::string, Held> read_held(puddle_ctx *ctx, const std::string 
     std::map<std::string, Held> out;
     char *data = NULL;
     size_t len = 0;
-    if (!ctx->storage || puddle_blob_get(ctx->storage, held_path(pond).c_str(), 0, &data, &len) != 0)
+    if (!ctx->storage || puddle_blob_get(ctx->storage, held_path(ctx, pond).c_str(), 0, &data, &len) != 0)
         return out;
     std::istringstream in(std::string(data, len));
     free(data);
@@ -419,8 +419,8 @@ static void write_held(puddle_ctx *ctx, const std::string &pond, const std::map<
     std::string data;
     for (auto &[k, h] : held)
         data += k + " " + std::to_string(h.until) + "\n";
-    if (ctx->storage && puddle_blob_exists(ctx->storage, ("ponds/" + pond).c_str()) == 2) /* not after leaving */
-        puddle_blob_put(ctx->storage, held_path(pond).c_str(), data.data(), data.size());
+    if (ctx->storage && puddle_blob_exists(ctx->storage, puddle_pond_folder(ctx->storage, pond.c_str()).c_str()) == 2) /* not after leaving */
+        puddle_blob_put(ctx->storage, held_path(ctx, pond).c_str(), data.data(), data.size());
 }
 
 /* The store no longer needs to keep `h`'s file for this Pond: let it go if nothing else carries it. */

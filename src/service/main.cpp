@@ -956,6 +956,9 @@ serve:;
             else if (strcmp(stage, "chats") == 0)
                 puddle_log(PUDDLE_LOG_INFO, "moving chats to their new folders: %llu of %llu", (unsigned long long)done,
                            (unsigned long long)total);
+            else if (strcmp(stage, "names") == 0)
+                puddle_log(PUDDLE_LOG_INFO, "naming files and folders by tags: %llu of %llu", (unsigned long long)done,
+                           (unsigned long long)total);
             else if (strcmp(stage, "account") == 0)
                 puddle_log(PUDDLE_LOG_INFO, "bringing state/ into the account log: %llu of %llu", (unsigned long long)done,
                            (unsigned long long)total);

@@ -242,6 +242,13 @@ static void migrate(puddle_server *s)
     h.import_state = [](void *user, int64_t ts, int (*step)(void *, uint64_t, uint64_t), void *ctx, char *err, size_t errlen) {
         return puddle_account_import_state(((puddle_server *)user)->storage, ts, step, ctx, err, errlen);
     };
+    h.count_names = [](void *user) { return puddle_ponds_legacy_count(((puddle_server *)user)->storage); };
+    h.move_names = [](void *user, int (*step)(void *), void *ctx, char *err, size_t errlen) {
+        int rc = puddle_ponds_move_legacy(((puddle_server *)user)->storage, step, ctx);
+        if (rc < 0)
+            snprintf(err, errlen, "cannot name the Ponds' folders by their tags: %s", strerror(errno));
+        return rc;
+    };
     char err[512] = "";
     int rc = puddle_migrate(s->storage, s->store, &h, s->migration_backup, sizeof s->migration_backup, err, sizeof err);
     if (rc != 0)

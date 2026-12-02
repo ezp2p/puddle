@@ -5,6 +5,8 @@
 #include "core/backup.h"
 #include "core/identity.h"
 #include "service/server.h"
+#include "storage/files.h"
+#include "storage/media.h"
 #include "storage/migrate.h"
 #include "storage/storage.h"
 #include "storage/store.h"
@@ -64,6 +66,10 @@ static puddle_storage *open_keyed(const char *dir)
 
 #define BLOCKED "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbq" /* a user id */
 #define FRIEND "ccccccccccccccccccccccccccccccccccccccccccccccccccca"
+#define GROUP "ddddddddddddddddddddddddddddddddddddddddddddddddddda" /* a group id, a record's key */
+#define POND "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeq"  /* a Pond's id, its folder's name */
+#define FILEID "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" /* a file's id (its hash) */
+#define PICTURE "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210" /* a picture's hash */
 
 #define BIG (3 * 1024 * 1024 + 1234) /* streamed, several frames, the last short */
 
@@ -95,6 +101,12 @@ static void build_before(const char *dir, size_t big)
     CHECK(puddle_record_put(st, "state", "access-policy", "open\n", 5) == 0);
     CHECK(puddle_record_put(st, "state", "outbox-note", "stays: this device's", 20) == 0);
     CHECK(puddle_blob_put(st, "ponds/p1/1.jsonl", "{\"pond\":\"said in a pond\"}\n{\"pond\":\"cut sho", 44) == 0);
+    /* named by what they are: a group's record, a file and its parts, a picture */
+    CHECK(puddle_record_put(st, "groups", GROUP, "{\"group\":\"the knitting circle\"}", 31) == 0);
+    CHECK(puddle_blob_put(st, "files/" FILEID, "the file's bytes", 16) == 0);
+    CHECK(puddle_blob_put(st, "files/" FILEID ".chunks", "hashes", 6) == 0);
+    CHECK(puddle_blob_put(st, "files/refs/" FILEID, "made 1\n", 7) == 0);
+    CHECK(puddle_blob_put(st, "media/" PICTURE, "a picture's bytes", 17) == 0);
     CHECK(puddle_blob_put(st, "identity/chain.jsonl", "{\"chain\":\"public\"}\n", 19) == 0);
     CHECK(puddle_blob_put(st, "keyring.json", "{\"keyring\":1}", 13) == 0);
     puddle_store_close(s);
@@ -164,6 +176,13 @@ static int chat_has(puddle_store *s, const char *chat, size_t count, const char 
     return ok;
 }
 
+static int count_file(void *user, const char *id, puddle_file_state state)
+{
+    if (!strcmp(id, FILEID) && state == PUDDLE_FILE_WHOLE)
+        (*(int *)user)++;
+    return 0;
+}
+
 /* All encrypted, all there, each once, the chats under their tags. */
 static void check_after(const char *dir, size_t big)
 {
@@ -205,6 +224,21 @@ static void check_after(const char *dir, size_t big)
     CHECK(puddle_record_get(st, "state", "outbox-note", &rec, &n) == 0 && n == 20);
     free(rec);
     CHECK(blob_is(st, "ponds/p1/1.jsonl", "{\"pond\":\"said in a pond\"}\n", 26)); /* without what never finished */
+    /* named by tags now: read as before, by what they are */
+    CHECK(puddle_record_get(st, "groups", GROUP, &rec, &n) == 0 && strstr(rec, "knitting circle"));
+    free(rec);
+    puddle_files *fs = puddle_files_open_with(st, err, sizeof err);
+    int64_t fsize = 0;
+    CHECK(fs && puddle_files_state(fs, FILEID, &fsize, NULL) == PUDDLE_FILE_WHOLE && fsize == 16);
+    CHECK(fs && puddle_files_ref_count(fs, FILEID) == 0); /* "made" only */
+    int listed = 0; /* still listed, by its id, though its name no longer says it */
+    if (fs)
+        puddle_files_each(fs, count_file, &listed);
+    CHECK(listed == 1);
+    if (fs)
+        puddle_files_close(fs);
+    CHECK(puddle_media_have(st, PICTURE));
+    CHECK(puddle_files_legacy_count(st) == 0 && puddle_media_legacy_count(st) == 0 && puddle_record_legacy_count(st) == 0);
     CHECK(puddle_blob_append(st, "ponds/p1/1.jsonl", "{\"pond\":\"next\"}\n", 16) == 0);
     CHECK(blob_is(st, "ponds/p1/1.jsonl", "{\"pond\":\"said in a pond\"}\n{\"pond\":\"next\"}\n", 42));
     puddle_storage_close(st);
@@ -215,7 +249,8 @@ static void check_after(const char *dir, size_t big)
     snprintf(p, sizeof p, "%s/identity/chain.jsonl", dir);
     CHECK(stat(p, &sb) == 0 && sb.st_size == 19);
     for (const char *const *w = (const char *const[]){ "said to", "alice", "bobchat", "picture bytes", BLOCKED, FRIEND, "carol-record",
-                                                       "said in a pond", NULL };
+                                                       "said in a pond", GROUP, "knitting circle", FILEID, PICTURE,
+                                                       "a picture's bytes", NULL };
          *w; w++) {
         CHECK(!in_the_clear(dir, *w));
         if (in_the_clear(dir, *w))
@@ -261,7 +296,7 @@ struct counter {
 
 static int count_backup(void *user, int to, char *path, size_t pathlen, char *err, size_t errlen)
 {
-    CHECK(to == 1 || to == 2);
+    CHECK(to >= 1 && to <= PUDDLE_SCHEMA_VERSION);
     (void)err;
     (void)errlen;
     struct counter *c = (struct counter *)user;
@@ -292,7 +327,7 @@ static int run(const char *dir, struct counter *c, char *backup, size_t blen)
     puddle_storage *st = open_keyed(dir);
     g_st = st;
     puddle_store *s = puddle_store_open_with(st, dir, err, sizeof err);
-    puddle_migrate_hooks h = { count_backup, count_progress, import_state, c };
+    puddle_migrate_hooks h = { count_backup, count_progress, import_state, c, NULL, NULL };
     int rc = puddle_migrate(st, s, &h, backup, blen, err, sizeof err);
     if (rc < 0)
         fprintf(stderr, "migrate: %s\n", err);
@@ -312,7 +347,7 @@ static void test_once(void)
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
     CHECK(c.backups == 1 && strstr(backup, "-before.puddle"));
     check_after(c.dir, BIG);
-    CHECK(schema_is(c.dir, "{\"version\":2,\"detected\":0,\"backup\":\"", "-before.puddle\"}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":3,\"detected\":0,\"backup\":\"", "-before.puddle\"}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0); /* done: nothing again, not even a backup */
     CHECK(c.backups == 1);
 
@@ -320,13 +355,13 @@ static void test_once(void)
      * folder is in the current format) */
     puddle_storage *st = open_plain(c.dir);
     puddle_migrate_unkeyed(st);
-    CHECK(puddle_migrate_version(st, NULL) == 2);
+    CHECK(puddle_migrate_version(st, NULL) == 3);
     CHECK(puddle_blob_put(st, "media/later", "written unlocked", 16) == 0);
     puddle_storage_close(st);
-    CHECK(schema_is(c.dir, "{\"version\":2,", ",\"clear\":true}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":3,", ",\"clear\":true}\n"));
     CHECK(run(c.dir, &c, backup, sizeof backup) == 0);
     CHECK(c.backups == 1 && !in_the_clear(c.dir, "written unlocked"));
-    CHECK(schema_is(c.dir, "{\"version\":2,\"detected\":0,", "-before.puddle\"}\n"));
+    CHECK(schema_is(c.dir, "{\"version\":3,\"detected\":0,", "-before.puddle\"}\n"));
 
     /* a new install: nothing to do, no backup */
     struct counter n = { 0, -1, 0, "" };
@@ -335,7 +370,7 @@ static void test_once(void)
     CHECK(puddle_blob_put(ns, "media/x", "kept encrypted", 14) == 0);
     puddle_storage_close(ns);
     CHECK(run(n.dir, &n, backup, sizeof backup) == 0 && n.backups == 0 && backup[0] == '\0');
-    CHECK(schema_is(n.dir, "{\"version\":2,\"detected\":2}\n", ""));
+    CHECK(schema_is(n.dir, "{\"version\":3,\"detected\":3}\n", ""));
 
     /* a format newer than this one knows: left alone */
     FILE *f = fopen(schema_path(n.dir), "w");
@@ -488,6 +523,11 @@ static void test_server(void)
     CHECK(append(puddle_server_store(srv), "friendchat", ts_of(20, 9), "said before the update") == PUDDLE_APPEND_NEW);
     puddle_server_destroy(srv);
     CHECK(in_the_clear(cfg.data_dir, "said before the update"));
+    {
+        puddle_storage *ps = open_plain(cfg.data_dir);
+        CHECK(puddle_blob_put(ps, "ponds/" POND "/pond.json", "{}", 2) == 0);
+        puddle_storage_close(ps);
+    }
 
     srv = puddle_server_create_unlocked(&cfg, g_hk, err, sizeof err); /* the update, with its key */
     CHECK(srv != NULL);
@@ -503,11 +543,12 @@ static void test_server(void)
     puddle_server_destroy(srv);
     CHECK(!in_the_clear(cfg.data_dir, "said before the update"));
     CHECK(!in_the_clear(cfg.data_dir, "friendchat"));
-    CHECK(schema_is(cfg.data_dir, "{\"version\":2,\"detected\":0,", ""));
+    CHECK(!in_the_clear(cfg.data_dir, POND)); /* the Pond's folder named by its tag (the server's move_names) */
+    CHECK(schema_is(cfg.data_dir, "{\"version\":3,\"detected\":0,", ""));
 
     /* a folder a newer Puddle has written: this one doesn't start on it */
     FILE *f = fopen(schema_path(cfg.data_dir), "w");
-    fputs("{\"version\":3}\n", f);
+    fputs("{\"version\":4}\n", f);
     fclose(f);
     srv = puddle_server_create_unlocked(&cfg, g_hk, err, sizeof err);
     CHECK(srv == NULL && strstr(err, "newer format"));

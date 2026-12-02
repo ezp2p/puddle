@@ -8,8 +8,9 @@
  *
  *   blobs    named files of any size, by a path inside the data folder ("identity/keys", "ponds/<id>/1.jsonl"):
  *            replaced whole, appended to, listed, moved, and read from any offset
- *   records  one document per key, in named collections: stream records, groups, the outbox, people, conversations,
- *            and single documents such as the block list (collection "state"). Blobs underneath.
+ *   records  one document per key, in named collections: groups, the outbox, transfers, Pond DMs, and single documents
+ *            such as the Levee's (collection "state"). Blobs underneath; once the history key is given, a record is named by
+ *            a tag, so its key (a group id, a file id) isn't shown.
  *   secrets  small values only this Puddle may read: the owner token
  *
  * Two drivers:
@@ -33,8 +34,10 @@ typedef struct puddle_storage puddle_storage;
 typedef struct puddle_reader puddle_reader;
 
 /* Records and secrets as files under `data_dir`:
- *   collection "state"   <data_dir>/state/<key>                 (key is the file name: "blocks.tsv")
- *   any other one        <data_dir>/state/<collection>/<key>.json
+ *   collection "state"   <data_dir>/state/<key>                 (key is the file name: "levee.json")
+ *   any other one        <data_dir>/state/<collection>/<tag>    with the history key: the tag (kind "record") of
+ *                                                               "<collection>/<key>", holding "<key>\n" and the record
+ *                        <data_dir>/state/<collection>/<key>.json   without it (and from before format version 3, still read)
  *   secrets              <data_dir>/state/<name>, readable by the owner only
  * Folders are made as something is kept in them: opening makes nothing. NULL with a message in `err` if `data_dir` is
  * something other than a folder. */
@@ -45,8 +48,8 @@ puddle_storage *puddle_storage_open_memory(void);
 
 void puddle_storage_close(puddle_storage *s);
 
-/* A collection or key is a name: letters, digits, '-', '_' and '.', not starting with '.', at most 128. Anything
- * else is refused (-1, errno EINVAL), so a key can never reach outside its collection. */
+/* A key is a name: letters, digits, '-', '_' and '.', not starting with '.', at most 128; a collection is names joined by
+ * '/' ("pond_dms/out"). Anything else is refused (-1, errno EINVAL), so a key can never reach outside its collection. */
 
 /* Keep `data` under `key`, replacing what was there. All or nothing: after a crash a record is either the old one or
  * the new one. 0 or -1. */
@@ -62,6 +65,13 @@ int puddle_record_remove(puddle_storage *s, const char *collection, const char *
  * could not be read. A record that cannot be read is skipped. */
 typedef int (*puddle_record_fn)(void *user, const char *key, const char *data, size_t len);
 int puddle_record_each(puddle_storage *s, const char *collection, puddle_record_fn fn, void *user);
+
+/* Records still kept by their keys (`<key>.json`: from before format version 3, or written without the key), in every
+ * collection: how many, or -1. Moving them: each put again by its tag (puddle_record_put, which takes the old one away), with
+ * `step(ctx)` after each (nonzero stops: 1). 0 done, 1 stopped, -1 (also without the key). One cut short is read once, by its
+ * tag, and moved again from its key's file harmlessly. (storage/migrate.h, version 3, "names") */
+int puddle_record_legacy_count(puddle_storage *s);
+int puddle_record_move_legacy(puddle_storage *s, int (*step)(void *ctx), void *ctx);
 
 /* Secrets: as records, kept where only the owner can read them. */
 int puddle_secret_put(puddle_storage *s, const char *name, const void *data, size_t len);
@@ -173,7 +183,9 @@ int puddle_blob_in_clear(puddle_storage *s, const char *path);
  * this process, is given it, so what opens the data folder by its path (puddled's commands, the app) reads it unlocked. One
  * folder at a time; NULL `hk` forgets it. */
 void puddle_storage_remember_history_key(const char *data_dir, const unsigned char *hk);
-/* The tag that stands for `name` on disk, so the name itself isn't shown (`kind` "chat": a chat's folder). 0, or -1 if there
+/* The tag that stands for `name` on disk, so the name itself isn't shown. Kinds: "chat" (a chat's folder), "record" (a
+ * record, "<collection>/<key>"), "file" (a file's or picture's hash: storage/files.h, storage/media.h), "pond" (a Pond's
+ * folder, core/ponds.h). 0, or -1 if there
  * is no history key (then the name is used as it is). */
 #define PUDDLE_TAG_LEN 52
 int puddle_storage_tag(const puddle_storage *s, const char *kind, const char *name, char out[PUDDLE_TAG_LEN + 1]);

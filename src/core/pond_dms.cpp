@@ -230,24 +230,42 @@ std::optional<Fetch> fetchOf(const std::string &text)
     return f;
 }
 
-template <class T, class P> std::vector<T> readAll(puddle_storage *st, const std::string &dir, P parse)
+// Conversations, letters and fetches are records (storage/storage.h) in collections "pond_dms/conversations", "pond_dms/out"
+// and "pond_dms/in", so with the history key their ids aren't shown in names.
+std::string readRecord(puddle_storage *st, const char *coll, const std::string &key)
 {
-    std::vector<std::string> names;
-    puddle_blob_list(
-        st, dir.c_str(),
-        [](void *u, const char *name, int is_folder) {
-            std::string n = name;
-            if (!is_folder && n.size() >= 6 && n.compare(n.size() - 5, 5, ".json") == 0)
-                ((std::vector<std::string> *)u)->push_back(n);
+    char *data;
+    size_t len;
+    if (puddle_record_get(st, coll, key.c_str(), &data, &len) != 0)
+        return "";
+    std::string out(data, len);
+    free(data);
+    return out;
+}
+
+bool writeRecord(puddle_storage *st, const char *coll, const std::string &key, const std::string &data)
+{
+    return puddle_record_put(st, coll, key.c_str(), data.data(), data.size()) == 0;
+}
+
+template <class T, class P> std::vector<T> readAll(puddle_storage *st, const char *coll, P parse)
+{
+    std::vector<std::string> texts;
+    puddle_record_each(
+        st, coll,
+        [](void *u, const char *, const char *data, size_t len) {
+            ((std::vector<std::string> *)u)->emplace_back(data, len);
             return 0;
         },
-        &names);
+        &texts);
     std::vector<T> out;
-    for (const auto &n : names)
-        if (auto v = parse(readFile(st, dir + "/" + n)))
+    for (const auto &t : texts)
+        if (auto v = parse(t))
             out.push_back(std::move(*v));
     return out;
 }
+
+constexpr const char *kConvs = "pond_dms/conversations", *kOut = "pond_dms/out", *kIn = "pond_dms/in";
 
 } // namespace
 
@@ -300,7 +318,7 @@ std::optional<Conv> Store::conv(const std::string &chat)
     if (!idOk(chat, PUDDLE_USER_ID_LEN))
         return std::nullopt;
     std::lock_guard<std::mutex> g(mu_);
-    return convOf(readFile(st_, dir_ + "/conversations/" + chat + ".json"));
+    return convOf(readRecord(st_, kConvs, chat));
 }
 
 std::optional<Conv> Store::convWith(const std::string &pond, const std::string &member)
@@ -314,21 +332,21 @@ std::optional<Conv> Store::convWith(const std::string &pond, const std::string &
 std::vector<Conv> Store::convs()
 {
     std::lock_guard<std::mutex> g(mu_);
-    return readAll<Conv>(st_, dir_ + "/conversations", convOf);
+    return readAll<Conv>(st_, kConvs, convOf);
 }
 
 bool Store::put(const Conv &c)
 {
     std::string text = convJson(c);
     std::lock_guard<std::mutex> g(mu_);
-    return !text.empty() && writeFile(st_, dir_ + "/conversations", c.chat + ".json", text);
+    return !text.empty() && writeRecord(st_, kConvs, c.chat, text);
 }
 
 bool Store::put(const Letter &l)
 {
     std::string text = letterJson(l);
     std::lock_guard<std::mutex> g(mu_);
-    return !text.empty() && writeFile(st_, dir_ + "/out", l.id + ".json", text);
+    return !text.empty() && writeRecord(st_, kOut, l.id, text);
 }
 
 std::optional<Letter> Store::letter(const std::string &id)
@@ -336,13 +354,13 @@ std::optional<Letter> Store::letter(const std::string &id)
     if (!idOk(id, 64))
         return std::nullopt;
     std::lock_guard<std::mutex> g(mu_);
-    return letterOf(readFile(st_, dir_ + "/out/" + id + ".json"));
+    return letterOf(readRecord(st_, kOut, id));
 }
 
 std::vector<Letter> Store::letters()
 {
     std::lock_guard<std::mutex> g(mu_);
-    return readAll<Letter>(st_, dir_ + "/out", letterOf);
+    return readAll<Letter>(st_, kOut, letterOf);
 }
 
 bool Store::removeLetter(const std::string &id)
@@ -350,20 +368,20 @@ bool Store::removeLetter(const std::string &id)
     if (!idOk(id, 64))
         return false;
     std::lock_guard<std::mutex> g(mu_);
-    return puddle_blob_remove(st_, (dir_ + "/out/" + id + ".json").c_str()) == 0;
+    return puddle_record_remove(st_, kOut, id.c_str()) == 0;
 }
 
 bool Store::put(const Fetch &f)
 {
     std::string text = fetchJson(f);
     std::lock_guard<std::mutex> g(mu_);
-    return !text.empty() && writeFile(st_, dir_ + "/in", f.letter + ".json", text);
+    return !text.empty() && writeRecord(st_, kIn, f.letter, text);
 }
 
 std::vector<Fetch> Store::fetches()
 {
     std::lock_guard<std::mutex> g(mu_);
-    return readAll<Fetch>(st_, dir_ + "/in", fetchOf);
+    return readAll<Fetch>(st_, kIn, fetchOf);
 }
 
 bool Store::removeFetch(const std::string &letter)
@@ -371,7 +389,7 @@ bool Store::removeFetch(const std::string &letter)
     if (!idOk(letter, 64))
         return false;
     std::lock_guard<std::mutex> g(mu_);
-    return puddle_blob_remove(st_, (dir_ + "/in/" + letter + ".json").c_str()) == 0;
+    return puddle_record_remove(st_, kIn, letter.c_str()) == 0;
 }
 
 bool Store::saveBlocks()

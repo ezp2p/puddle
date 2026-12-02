@@ -1047,7 +1047,7 @@ template <typename F> static std::string build(size_t guess, F fn)
 
 static std::string pond_dir(puddle_ponds *p, const std::string &id)
 {
-    return p->dir + "/" + id;
+    return puddle_pond_folder(p->storage, id.c_str());
 }
 
 static bool save_file(puddle_ponds *p, const std::string &id, const std::string &name, const std::string &data)
@@ -1222,16 +1222,17 @@ template <typename F> static void each_line(const std::string &data, F fn)
     }
 }
 
-static void load_one(puddle_ponds *p, const std::string &id)
+/* `folder`: ponds/<its id>, or with the history key ponds/<the tag of its id> (puddle_pond_folder) */
+static void load_one(puddle_ponds *p, const std::string &folder)
 {
-    std::string data;
-    if (!read_file(p, pond_dir(p, id) + "/pond.json", data))
+    std::string data, id = folder.substr(folder.rfind('/') + 1); /* in messages until the id is read */
+    if (!read_file(p, folder + "/pond.json", data))
         return;
     Pond pd;
     Member me;
     std::vector<Channel> channels;
     puddle_span all = {data.data(), data.size()}, filled, item;
-    if (!parse_info(p, data.data(), data.size(), pd, channels, pd.me, me) || pd.id != id ||
+    if (!parse_info(p, data.data(), data.size(), pd, channels, pd.me, me) || pond_dir(p, pd.id) != folder ||
         !get_text(all, "address", PUDDLE_ADDR_MAX, 0, pd.address)) {
         puddle_log(PUDDLE_LOG_WARN, "ponds: %s/pond.json is damaged; leaving it out", id.c_str());
         return;
@@ -1263,7 +1264,7 @@ static void load_one(puddle_ponds *p, const std::string &id)
                 pd.mentioned[cid] = std::min<int64_t>(n, 1000000);
         }
     }
-    if (read_file(p, pond_dir(p, id) + "/members.jsonl", data))
+    if (read_file(p, folder + "/members.jsonl", data))
         each_line(data, [&](puddle_span v) {
             std::string mid;
             Member m;
@@ -1271,7 +1272,7 @@ static void load_one(puddle_ponds *p, const std::string &id)
                 pd.members[mid] = m;
         });
     for (auto &c : pd.channels)
-        if (c.filled && read_file(p, pond_dir(p, id) + "/" + std::to_string(c.id) + ".jsonl", data))
+        if (c.filled && read_file(p, folder + "/" + std::to_string(c.id) + ".jsonl", data))
             each_line(data, [&](puddle_span v) {
                 Msg m;
                 int64_t ch;
@@ -1279,7 +1280,8 @@ static void load_one(puddle_ponds *p, const std::string &id)
                     append(c, std::move(m));
             });
     sort_channels(pd.channels);
-    p->ponds[id] = std::move(pd);
+    std::string key = pd.id;
+    p->ponds[key] = std::move(pd);
 }
 
 /* ---------------------------------------------------------------- the store */
@@ -1297,22 +1299,77 @@ puddle_ponds *puddle_ponds_open(const char *data_dir, puddle_pond_profile_clean 
     return p;
 }
 
-puddle_ponds *puddle_ponds_open_with(puddle_storage *storage, puddle_pond_profile_clean clean, char *, size_t)
+std::string puddle_pond_folder(puddle_storage *st, const char *pond_id)
 {
-    puddle_ponds *p = new puddle_ponds();
-    p->storage = storage;
-    p->clean = clean;
+    char tag[PUDDLE_TAG_LEN + 1];
+    std::string legacy = std::string("ponds/") + pond_id;
+    if (puddle_storage_tag(st, "pond", pond_id, tag) != 0)
+        return legacy;
+    std::string tagged = std::string("ponds/") + tag;
+    if (puddle_blob_exists(st, tagged.c_str()) != 2 && puddle_blob_exists(st, legacy.c_str()) == 2)
+        return legacy; /* not moved yet (an upgrade that failed: storage/migrate.h): used where it is */
+    return tagged;
+}
+
+int puddle_ponds_legacy_count(puddle_storage *st)
+{
+    int n = 0;
+    puddle_blob_list(
+        st, "ponds",
+        [](void *u, const char *name, int is_folder) {
+            *(int *)u += is_folder && puddle_id_valid(name);
+            return 0;
+        },
+        &n);
+    return n;
+}
+
+int puddle_ponds_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx)
+{
+    if (!puddle_storage_keyed(st))
+        return -1;
     std::vector<std::string> ids;
     puddle_blob_list(
-        storage, p->dir.c_str(),
+        st, "ponds",
         [](void *u, const char *name, int is_folder) {
             if (is_folder && puddle_id_valid(name))
                 ((std::vector<std::string> *)u)->push_back(name);
             return 0;
         },
         &ids);
-    for (auto &id : ids)
-        load_one(p, id);
+    for (const auto &id : ids) {
+        char tag[PUDDLE_TAG_LEN + 1];
+        if (puddle_storage_tag(st, "pond", id.c_str(), tag) != 0)
+            return -1;
+        std::string from = "ponds/" + id, to = std::string("ponds/") + tag;
+        if (puddle_blob_exists(st, to.c_str()) == 2) { /* there by its tag already (joined again since): that one is newer */
+            if (puddle_blob_remove_all(st, from.c_str()) != 0)
+                return -1;
+        } else if (puddle_blob_move(st, from.c_str(), to.c_str()) != 0) {
+            return -1;
+        }
+        if (step && step(ctx))
+            return 1;
+    }
+    return 0;
+}
+
+puddle_ponds *puddle_ponds_open_with(puddle_storage *storage, puddle_pond_profile_clean clean, char *, size_t)
+{
+    puddle_ponds *p = new puddle_ponds();
+    p->storage = storage;
+    p->clean = clean;
+    std::vector<std::string> names; /* each Pond's folder: by its id, or by its id's tag */
+    puddle_blob_list(
+        storage, p->dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            if (is_folder)
+                ((std::vector<std::string> *)u)->push_back(name);
+            return 0;
+        },
+        &names);
+    for (auto &name : names)
+        load_one(p, p->dir + "/" + name);
     return p;
 }
 

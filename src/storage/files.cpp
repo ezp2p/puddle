@@ -7,6 +7,7 @@
 
 #include <errno.h>
 #include <mutex>
+#include <set>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,6 +144,28 @@ static std::vector<std::pair<std::string, bool>> names_in(puddle_files *f, const
     return out;
 }
 
+/* A file's blobs in `folder`, named by the tag of its id once the history key is there (kind "file"), so a known file's
+ * hash doesn't show it is here; by the id without the key (and from before format version 3, until moved). */
+static std::string at(puddle_files *f, const std::string &folder, const std::string &id)
+{
+    char tag[PUDDLE_TAG_LEN + 1];
+    if (puddle_storage_tag(f->st, "file", id.c_str(), tag) != 0)
+        return folder + "/" + id;
+    std::string tagged = folder + "/" + tag, legacy = folder + "/" + id;
+    if (puddle_blob_exists(f->st, tagged.c_str()) != 1 && puddle_blob_exists(f->st, legacy.c_str()) == 1)
+        return legacy; /* not moved yet (an upgrade that failed: storage/migrate.h): used where it is */
+    return tagged;
+}
+
+/* The ids of the files here are listed in the records of collection "files" (storage.h: named by tag too), since their
+ * blobs' names no longer say them. Written before a file's first blob, taken away after its last. */
+#define LIST "files"
+
+static int listed(puddle_files *f, const char *id)
+{
+    return puddle_storage_keyed(f->st) ? puddle_record_put(f->st, LIST, id, "", 0) : 0;
+}
+
 /* the id the chunk hashes make */
 static void id_of(const unsigned char *hashes, uint32_t count, char id[PUDDLE_FILE_ID_LEN + 1])
 {
@@ -200,13 +223,13 @@ puddle_file_state puddle_files_state(puddle_files *f, const char *id, int64_t *s
     if (!puddle_file_id_valid(id))
         return PUDDLE_FILE_ABSENT;
     std::lock_guard<std::mutex> hold(f->mu);
-    int64_t whole = whole_size(f, f->dir + "/" + id);
+    int64_t whole = whole_size(f, at(f, f->dir, id));
     if (whole >= 0) {
         if (size) *size = whole;
         if (have) *have = whole;
         return PUDDLE_FILE_WHOLE;
     }
-    std::string p = f->partial + "/" + id;
+    std::string p = at(f, f->partial, id);
     int64_t sz = read_size(f, p + ".size");
     if (sz < 0)
         return PUDDLE_FILE_ABSENT;
@@ -224,7 +247,7 @@ puddle_reader *puddle_files_reader(puddle_files *f, const char *id)
 {
     if (!puddle_file_id_valid(id))
         return NULL;
-    std::string p = f->dir + "/" + id;
+    std::string p = at(f, f->dir, id);
     return is_blob(f, p) ? puddle_blob_open(f->st, p.c_str()) : NULL;
 }
 
@@ -233,10 +256,10 @@ int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsi
     if (!puddle_file_id_valid(id))
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string base = f->dir + "/" + id;
+    std::string base = at(f, f->dir, id);
     int64_t sz = whole_size(f, base);
     if (sz < 0) {
-        base = f->partial + "/" + id;
+        base = at(f, f->partial, id);
         sz = read_size(f, base + ".size");
     }
     if (sz <= 0)
@@ -259,10 +282,10 @@ int puddle_files_read_chunk(puddle_files *f, const char *id, uint32_t n, unsigne
     if (!puddle_file_id_valid(id))
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string p = f->dir + "/" + id;
+    std::string p = at(f, f->dir, id);
     int64_t sz = whole_size(f, p);
     if (sz < 0) { /* a download that may have this chunk already */
-        p = f->partial + "/" + id;
+        p = at(f, f->partial, id);
         sz = read_size(f, p + ".size");
         std::string map = slurp(f, p + ".have", puddle_file_chunk_count(sz > 0 ? sz : 0));
         if (sz <= 0 || n >= map.size() || map[n] != 1)
@@ -279,10 +302,12 @@ int puddle_files_remove(puddle_files *f, const char *id)
     if (!puddle_file_id_valid(id))
         return 0;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string w = f->dir + "/" + id, p = f->partial + "/" + id;
+    std::string w = at(f, f->dir, id), p = at(f, f->partial, id);
     int rc = 0;
-    for (const std::string &x : { w, w + ".chunks", p, p + ".chunks", p + ".have", p + ".size", f->notes + "/" + id })
+    for (const std::string &x : { w, w + ".chunks", p, p + ".chunks", p + ".have", p + ".size", at(f, f->notes, id) })
         remove_blob(f, x, &rc);
+    if (rc == 0 && puddle_record_remove(f->st, LIST, id) != 0)
+        rc = -1;
     return rc;
 }
 
@@ -291,10 +316,29 @@ void puddle_files_each(puddle_files *f, puddle_file_fn fn, void *user)
     std::vector<std::pair<std::string, puddle_file_state>> all;
     {
         std::lock_guard<std::mutex> hold(f->mu);
-        for (int pass = 0; pass < 2; pass++)
+        std::set<std::string> seen;
+        for (int pass = 0; pass < 2; pass++) /* kept by their ids */
             for (const auto &[name, folder] : names_in(f, pass ? f->partial : f->dir))
-                if (!folder && puddle_file_id_valid(name.c_str()))
+                if (!folder && puddle_file_id_valid(name.c_str()) && seen.insert(name).second)
                     all.emplace_back(name, pass ? PUDDLE_FILE_PARTIAL : PUDDLE_FILE_WHOLE);
+        std::vector<std::string> ids; /* and by their tags */
+        puddle_record_each(
+            f->st, LIST,
+            [](void *u, const char *key, const char *, size_t) {
+                ((std::vector<std::string> *)u)->push_back(key);
+                return 0;
+            },
+            &ids);
+        for (const auto &id : ids) {
+            if (!puddle_file_id_valid(id.c_str()) || !seen.insert(id).second)
+                continue;
+            if (is_blob(f, at(f, f->dir, id)))
+                all.emplace_back(id, PUDDLE_FILE_WHOLE);
+            else if (is_blob(f, at(f, f->partial, id) + ".size"))
+                all.emplace_back(id, PUDDLE_FILE_PARTIAL);
+            else
+                puddle_record_remove(f->st, LIST, id.c_str()); /* listed, but nothing left: a removal cut short */
+        }
     }
     for (const auto &e : all)
         if (fn(user, e.first.c_str(), e.second))
@@ -312,10 +356,12 @@ int puddle_files_fetch_begin(puddle_files *f, const char *id, int64_t size, cons
     if (strcmp(made, id) != 0)
         return -1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string p = f->partial + "/" + id;
-    if (is_blob(f, f->dir + "/" + id) || read_size(f, p + ".size") > 0)
+    std::string p = at(f, f->partial, id);
+    if (is_blob(f, at(f, f->dir, id)) || read_size(f, p + ".size") > 0)
         return 0; /* here, or on its way */
     std::string none((size_t)count, '\0');
+    if (listed(f, id) != 0)
+        return -1;
     if (put_small(f, p + ".chunks", hashes, (size_t)count * 32) != 0 || put_small(f, p + ".have", none.data(), none.size()) != 0)
         return -1;
     if (put_small(f, p, "", 0) != 0)
@@ -328,7 +374,7 @@ int puddle_files_fetch_put(puddle_files *f, const char *id, uint32_t n, const un
     if (!puddle_file_id_valid(id))
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string p = f->partial + "/" + id;
+    std::string p = at(f, f->partial, id);
     int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
@@ -356,7 +402,7 @@ int64_t puddle_files_fetch_next(puddle_files *f, const char *id)
     if (!puddle_file_id_valid(id))
         return -1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string p = f->partial + "/" + id;
+    std::string p = at(f, f->partial, id);
     int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return -1;
@@ -372,7 +418,7 @@ int puddle_files_fetch_finish(puddle_files *f, const char *id)
     if (!puddle_file_id_valid(id))
         return 1;
     std::lock_guard<std::mutex> hold(f->mu);
-    std::string p = f->partial + "/" + id, w = f->dir + "/" + id;
+    std::string p = at(f, f->partial, id), w = at(f, f->dir, id);
     int64_t size = read_size(f, p + ".size");
     if (size <= 0)
         return 1;
@@ -523,8 +569,10 @@ int puddle_files_upload_finish(puddle_files *f, const char *token, char id[PUDDL
     if (bad)
         return -1;
     id_of(hashes.data(), count, id);
-    std::string w = f->dir + "/" + id;
+    std::string w = at(f, f->dir, id);
     if (!is_blob(f, w)) { /* the same bytes may be here already, sent or received before */
+        if (listed(f, id) != 0)
+            return -1;
         if (put_small(f, w + ".chunks", hashes.data(), hashes.size()) != 0 || puddle_blob_move(f->st, p.c_str(), w.c_str()) != 0)
             return -1;
     }
@@ -561,7 +609,7 @@ int puddle_files_upload_expire(puddle_files *f, int64_t now_ms, int64_t max_age_
 static std::vector<std::string> read_notes(puddle_files *f, const char *id)
 {
     std::vector<std::string> out;
-    std::string text = slurp(f, f->notes + "/" + id, 1 << 20), line;
+    std::string text = slurp(f, at(f, f->notes, id), 1 << 20), line;
     for (char ch : text) {
         if (ch == '\n') {
             if (!line.empty())
@@ -578,7 +626,7 @@ static std::vector<std::string> read_notes(puddle_files *f, const char *id)
 
 static int write_notes(puddle_files *f, const char *id, const std::vector<std::string> &lines)
 {
-    std::string p = f->notes + "/" + id;
+    std::string p = at(f, f->notes, id);
     if (lines.empty())
         return puddle_blob_remove(f->st, p.c_str());
     std::string text;
@@ -644,7 +692,7 @@ struct Refs {
 static Refs read_refs(puddle_files *f, const char *id)
 {
     Refs r;
-    std::string text = slurp(f, f->refs + "/" + id, 1 << 20);
+    std::string text = slurp(f, at(f, f->refs, id), 1 << 20);
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -663,7 +711,7 @@ static int write_refs(puddle_files *f, const char *id, const Refs &r)
     std::string text = "made " + std::to_string(r.made) + "\n";
     for (const auto &l : r.lines)
         text += l + "\n";
-    return put_small(f, f->refs + "/" + id, text.data(), text.size());
+    return put_small(f, at(f, f->refs, id), text.data(), text.size());
 }
 
 int puddle_files_ref(puddle_files *f, const char *id, const char *chat, const char *message, int64_t now_ms)
@@ -693,7 +741,7 @@ int puddle_files_unref(puddle_files *f, const char *id, const char *chat, const 
         if (r.lines[i] == line) {
             r.lines.erase(r.lines.begin() + (long)i);
             if (r.lines.empty())
-                return puddle_blob_remove(f->st, (f->refs + "/" + id).c_str()) == 0 ? 0 : -1;
+                return puddle_blob_remove(f->st, at(f, f->refs, id).c_str()) == 0 ? 0 : -1;
             if (write_refs(f, id, r) != 0)
                 return -1;
             break;
@@ -739,7 +787,7 @@ int puddle_files_sweep(puddle_files *f, int64_t now_ms, int64_t grace_ms, void (
             }
         }
         if (drop && puddle_files_remove(f, id.c_str()) == 0) {
-            remove_blob(f, f->refs + "/" + id);
+            remove_blob(f, at(f, f->refs, id));
             removed++;
             if (gone)
                 gone(user, id.c_str());
@@ -770,4 +818,64 @@ void puddle_files_usage(puddle_files *f, int64_t *count, int64_t *bytes)
     puddle_files_each(f, add_usage, &u);
     *count = u.count;
     *bytes = u.bytes;
+}
+
+/* ---------------------------------------------------------------- from before format version 3 */
+
+namespace {
+struct LegacyName {
+    std::string folder, id, suffix;
+};
+
+/* every blob in files/ named by an id ("<id>", "<id>.chunks", ...) */
+std::vector<LegacyName> legacy_names(puddle_storage *st)
+{
+    std::vector<LegacyName> out;
+    for (const char *folder : { "files", "files/partial", "files/refs", "files/notes" }) {
+        std::vector<std::pair<std::string, bool>> names;
+        puddle_blob_list(
+            st, folder,
+            [](void *u, const char *name, int is_folder) {
+                ((std::vector<std::pair<std::string, bool>> *)u)->emplace_back(name, is_folder != 0);
+                return 0;
+            },
+            &names);
+        for (const auto &[name, is_folder] : names) {
+            if (is_folder || name.size() < PUDDLE_FILE_ID_LEN)
+                continue;
+            std::string id = name.substr(0, PUDDLE_FILE_ID_LEN), suffix = name.substr(PUDDLE_FILE_ID_LEN);
+            if (puddle_file_id_valid(id.c_str()) && (suffix.empty() || suffix == ".chunks" || suffix == ".have" || suffix == ".size"))
+                out.push_back({ folder, id, suffix });
+        }
+    }
+    return out;
+}
+} // namespace
+
+int puddle_files_legacy_count(puddle_storage *st)
+{
+    return (int)legacy_names(st).size();
+}
+
+int puddle_files_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx)
+{
+    if (!puddle_storage_keyed(st))
+        return -1;
+    for (const LegacyName &n : legacy_names(st)) {
+        char tag[PUDDLE_TAG_LEN + 1];
+        if (puddle_storage_tag(st, "file", n.id.c_str(), tag) != 0)
+            return -1;
+        std::string from = n.folder + "/" + n.id + n.suffix, to = n.folder + "/" + tag + n.suffix;
+        if ((n.folder == "files" || n.folder == "files/partial") && puddle_record_put(st, LIST, n.id.c_str(), "", 0) != 0)
+            return -1;
+        if (puddle_blob_exists(st, to.c_str()) == 1) { /* written by its tag since: that one is the newer */
+            if (puddle_blob_remove(st, from.c_str()) != 0)
+                return -1;
+        } else if (puddle_blob_move(st, from.c_str(), to.c_str()) != 0) {
+            return -1;
+        }
+        if (step && step(ctx))
+            return 1;
+    }
+    return 0;
 }

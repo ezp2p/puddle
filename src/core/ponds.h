@@ -5,7 +5,7 @@
  * how far through its events we are, and the newest messages of each channel. Nothing else of a Pond is kept here: older
  * history is asked of the Pond when the owner scrolls back to it.
  *
- * Kept in ponds/<pond id>/ in the data folder (storage/storage.h):
+ * Kept in ponds/<pond id>/ in the data folder (storage/storage.h), or once there is the history key ponds/<tag>/ (puddle_pond_folder):
  *   pond.json        the Pond as it last told us (the shape of its /info answer), with its address, its certificate, whether
  *                    it signs receipts, and our cursor in its events
  *   members.json     its members
@@ -196,7 +196,19 @@ int puddle_ponds_write_message(const char *json, size_t len, puddle_jw *w, const
  * dropped); its files written by `files`, as a message's. 0 or -1 if malformed. */
 int puddle_ponds_write_log(const char *json, size_t len, int one, puddle_jw *w, const puddle_pond_file_writer *files);
 
+/* Pond folders still named by the Ponds' ids (from before format version 3, or written without the history key): how many,
+ * and each moved to its tag's name (puddle_pond_folder) with `step(ctx)` after each (nonzero stops: 1). 0, 1 stopped, -1. Run
+ * before the Ponds are opened. (storage/migrate.h, version 3, "names") */
+int puddle_ponds_legacy_count(puddle_storage *st);
+int puddle_ponds_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx);
+
 #ifdef __cplusplus
 }
+
+#include <string>
+
+/* A Pond's folder in the data folder: ponds/<its id>, or once there is the history key ponds/<the tag of its id> (kind "pond"),
+ * so which Ponds this Puddle follows isn't shown by the names. */
+std::string puddle_pond_folder(puddle_storage *st, const char *pond_id);
 #endif
 #endif

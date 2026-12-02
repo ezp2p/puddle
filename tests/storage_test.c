@@ -148,7 +148,8 @@ static void contract(puddle_storage *s)
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         errno = 0;
         CHECK(puddle_record_put(s, "streams", bad[i], "x", 1) == -1 && errno == EINVAL);
-        CHECK(puddle_record_put(s, bad[i], "k", "x", 1) == -1);
+        if (strcmp(bad[i], "a/b") != 0) /* a collection may be names joined by '/' ("pond_dms/out") */
+            CHECK(puddle_record_put(s, bad[i], "k", "x", 1) == -1);
     }
     /* secrets */
     CHECK(puddle_secret_get(s, "owner-token", &data, &len) == 1);
@@ -269,6 +270,49 @@ int main(void)
     puddle_storage *mem = puddle_storage_open_memory();                                         /* memory: nothing to do */
     CHECK(puddle_storage_trash_leftovers(mem, 0, &r) == 0 && r.moved == 0 && r.files == 0);
     puddle_storage_close(mem);
+
+    /* with the history key, a record is named by a tag, so its key doesn't show; one kept by its key from before is still read,
+     * listed once, and moved to its tag by puddle_record_move_legacy */
+    driver = "files (tags)";
+    unsigned char hk[32];
+    for (int i = 0; i < 32; i++) hk[i] = (unsigned char)(i * 7 + 1);
+    f = puddle_storage_open_files(root, err, sizeof err);
+    CHECK(puddle_record_put(f, "groups", "old-group", "{\"was\":1}", 9) == 0);                 /* before the key */
+    puddle_storage_set_history_key(f, hk);
+    CHECK(puddle_record_put(f, "groups", "new-group", "{\"n\":2}", 7) == 0);
+    CHECK(puddle_record_put(f, "pond_dms/out", "letter1", "{}", 2) == 0);                       /* a collection in a folder */
+    snprintf(path, sizeof path, "%s/state/groups/new-group.json", root);
+    CHECK(!puddle_path_exists(path));
+    char tag[PUDDLE_TAG_LEN + 1];
+    CHECK(puddle_storage_tag(f, "record", "groups/new-group", tag) == 0);
+    snprintf(path, sizeof path, "%s/state/groups/%s", root, tag);
+    CHECK(puddle_path_is_file(path));
+    CHECK(puddle_record_get(f, "groups", "new-group", &data, &len) == 0 && len == 7 && !strcmp(data, "{\"n\":2}"));
+    free(data);
+    CHECK(puddle_record_get(f, "groups", "old-group", &data, &len) == 0 && len == 9);
+    free(data);
+    CHECK(puddle_record_get(f, "pond_dms/out", "letter1", &data, &len) == 0 && len == 2);
+    free(data);
+    CHECK(puddle_record_legacy_count(f) >= 2); /* old-group, and the earlier tests' streams/alice and groups/g1 */
+    seen g = { 0 };
+    CHECK(puddle_record_each(f, "groups", collect, &g) == 0 && has(&g, "new-group") && has(&g, "old-group"));
+    int before = g.n;
+    CHECK(puddle_record_move_legacy(f, NULL, NULL) == 0 && puddle_record_legacy_count(f) == 0);
+    snprintf(path, sizeof path, "%s/state/groups/old-group.json", root);
+    CHECK(!puddle_path_exists(path));
+    seen g2 = { 0 };
+    CHECK(puddle_record_each(f, "groups", collect, &g2) == 0 && g2.n == before && has(&g2, "old-group"));
+    CHECK(puddle_record_get(f, "groups", "old-group", &data, &len) == 0 && !strcmp(data, "{\"was\":1}"));
+    free(data);
+    CHECK(puddle_record_remove(f, "groups", "old-group") == 0 && puddle_record_get(f, "groups", "old-group", &data, &len) == 1);
+    /* a tagged record whose key doesn't match its name (swapped by someone with the folder) isn't read as that key */
+    char other[PUDDLE_TAG_LEN + 1], from[800], to[800];
+    CHECK(puddle_storage_tag(f, "record", "groups/g1", other) == 0);
+    snprintf(from, sizeof from, "%s/state/groups/%s", root, tag);
+    snprintf(to, sizeof to, "%s/state/groups/%s", root, other);
+    CHECK(rename(from, to) == 0);
+    CHECK(puddle_record_get(f, "groups", "g1", &data, &len) == -1);
+    puddle_storage_close(f);
 
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);
