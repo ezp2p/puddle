@@ -33,6 +33,7 @@ Where a part says MUST, it is a rule an implementation breaks at its peril.
 - [Sealing](/wiki/protocol/sealing/): bodies sealed to keys, so TLS is transport only
 - [Letters](/wiki/protocol/letters/): messages sealed from one Puddle to another and carried by a third, such as a Pond
 - [Storage at rest](/wiki/protocol/storage/): the history key, encrypted blobs and tags, which a person's devices and a Nimbus share
+- [The account log](/wiki/protocol/account/): what an owner decided (friends, blocks, invites, settings, devices) as events every device replays the same way
 
 Why the protocol is its own repository, and why it now has a shared library, is in
 [Decisions: Protocol](/wiki/decisions/protocol/).
@@ -60,3 +61,4 @@ The [`ezp2p/protocol`](https://github.com/ezp2p/protocol) repository holds what 
 | letters | built | built (feature `dms`) | - | - |
 | levee | built | - | built | - |
 | calls | built (phase 8) | - | relays them (TURN) | - |
+| account log | built (own storage; no sync yet) | - | - | - |

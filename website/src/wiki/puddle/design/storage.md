@@ -75,6 +75,12 @@ would spoil it.
 |---|---|---|
 | 0 | Before encryption at rest: everything in the clear, chats in `chats/<chat id>/` | |
 | 1 | Encrypted at rest; chats in `chats/<tag>/` | backup `<data folder>-before-encryption.puddle`; `chats` (each to its tag's folder), `encrypt` (each blob in the clear) ([Existing installs](/wiki/encryption/at-rest/#existing-installs)) |
+| 2 | The [account log](/wiki/protocol/account/) in place of what `state/` held of the owner's | backup `<data folder>-before-version-2.puddle`; `account` (each record and document of `state/` the log replaces, imported and then removed; `core/account_import.h`) |
+
+One run makes one backup: a folder two versions behind is backed up once, before the first upgrade, and that backup covers
+both. A Puddle started without its key brings `state/` into the account log all the same (it needs no key: the log is
+encrypted at the next start with it), and **won't start** with a `state/` it couldn't bring in, since nothing reads those
+files any more.
 
 A change to the layout adds a version: its steps in `storage/migrate.cpp`, what tells it apart to the detection, and a row
 here. Its backup is `<data folder>-before-version-<n>.puddle`.
@@ -87,7 +93,7 @@ itself is in the data folder:
 
     <data_dir>/
       keyring.json                         the history key, wrapped for each way in (in the clear: protocol/storage)
-      schema.json                          the folder's format version, and an upgrade under way (in the clear: Format versions, below)
+      schema.json                          the folder's format version, and an upgrade under way (in the clear: Format versions, above)
       upgrade.todo                         while an upgrade step runs: what it has left to do
       chats/<tag>/<YYYY-MM-DD>.jsonl       one file per chat per UTC day (= one federation chunk); <tag> stands for the
                                            chat id (chats/<chat-id>/ before encryption)
@@ -97,16 +103,18 @@ itself is in the data folder:
       files/partial/<id>...                a file being fetched: where each chunk goes, and which have arrived
       files/uploads/<token>...             a file the owner is uploading, before it has an id
       files/refs/<id>                      which messages carry a file; it goes with the last of them
+      account/<YYYY-MM-DD>.jsonl           the account log: friends, people's profiles, blocks, invites, the access policy, read
+                                           markers, profile choices, devices, calls, as events (protocol/account, core/account.h)
+      trash/                               temporary files a write that was cut off left behind (Trash, below)
       state/transfers/<id>.json            a file being fetched from other Puddles: from whom, and how it is going
-      state/profile-places.tsv             which profile each place sees: "dm:<user>" or "group:<group>" ([docs/profiles.md](/wiki/puddle/design/profiles/))
+      state/outbox/<n>.json                what is waiting to be sent, and state/outbox_custody/ what a Levee took (core/outbox.h)
+      state/groups/<group id>.json         each group's state (core/group.h)
+      state/levee.json, state/address.json the Levee this Puddle sits behind; the address record it last sent its friends
+      state/pond_dms/                      direct messages through Ponds (core/pond_dms.hpp)
       state/profile-sums.tsv               each profile as Puddle last wrote it (a SHA-256), to notice one edited by hand
-      state/streams/<user id>.json         one file per peer: state, verified key chain, addresses, note ([docs/streams.md](/wiki/puddle/design/streams/))
-      state/people/<user id>.json          the profiles their Puddle sent us, one per place we share, and when (core/people.h)
-      state/conversations/<id>.json        a conversation's summary and when the owner last read it (core/conversations.h)
-      state/blocks.tsv                     blocked user ids, one per line with the time
-      state/invites.tsv                    live invite tokens: token, created, expires, uses left
-      state/access-policy                  who may ask for a stream: manual (default), open or closed
       state/owner-token                    the owner token (mode 0600)
+      (before version 2, state/ also held streams/<user id>.json, people/<user id>.json, conversations/<id>.json,
+       blocks.tsv, read.tsv, invites.tsv, access-policy, devices.json, profile-places.tsv and calls.jsonl)
       state.json                           mutable non-event state: login sessions, read markers
 
 Files sort by chat id, then by day, so everything for one chat sits together.
@@ -116,8 +124,21 @@ Files sort by chat id, then by day, so everything for one chat sits together.
 One process per data directory: `<data_dir>/lock` is held with `flock` for as long as the store is
 open, so a second Puddle (service or app) on the same directory fails to start with a clear error.
 
-`state.json` is the only mutable file: written to a temp file, fsynced, then renamed over the old one.
-Losing it logs people out and resets read markers; it never loses messages.
+`state/` holds only what is this device's: nothing in it is the owner's to keep across devices. Every file in it is
+replaced whole: written to a temporary file, flushed, then renamed over the old one.
+
+## Trash
+
+Every blob is written to a hidden temporary file (`.tmp-…`) beside it, then renamed over it once whole, so a write that is
+cut off (the Puddle killed, a flat battery) loses nothing: the blob is whole, old or new. But the temporary file stays
+behind, and a large one (a video half encrypted by an upgrade) can take gigabytes. At each start, holding the lock, the
+Puddle moves every temporary file that hasn't changed for a minute to `trash/`, named for where it was
+(`chats--<tag>--tmp-blob-…`), and deletes one that has the same bytes as a file the trash already holds
+([ezp2p/puddle#149](https://github.com/ezp2p/puddle/issues/149)). It logs what it moved and how much the trash holds.
+Backups leave the trash out.
+
+Nothing in the trash is needed. Look in it now and then, and empty it (delete what is in it) when you like, with the Puddle
+running or not. The app doesn't show it yet ([ezp2p/puddle#150](https://github.com/ezp2p/puddle/issues/150)).
 
 ## Chat ids
 
