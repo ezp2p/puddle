@@ -6,9 +6,10 @@ nav_order: 30
 **Status: decided; on a Puddle, built.** Everything a Puddle writes to its data folder is encrypted, and unlocking it is
 built ([ezp2p/puddle#136](https://github.com/ezp2p/puddle/issues/136),
 [ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137)), and so is converting what an install kept before
-([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), [below](#existing-installs)). Not yet: the account log
-([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)) and the **Nimbus** that keeps history without being able
-to read it. The decisions, with why and what else was considered, are on
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), [below](#existing-installs)), and the
+[account log](/wiki/protocol/account/) in place of the files `state/` held
+([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)). Not yet: syncing that log between devices, and the
+**Nimbus** that keeps history without being able to read it. The decisions, with why and what else was considered, are on
 [Puddle, Nimbus and Levee](/wiki/decisions/architecture/); the discussion is
 [ezp2p/puddle#42](https://github.com/ezp2p/puddle/issues/42). This page explains what that means for what's on disk.
 
@@ -28,22 +29,25 @@ as protected by file permissions (`0600` where it matters) and whatever disk enc
 | **Daily keys** (signing, encryption) | `identity/keys` | encrypted | They **are** you: they can sign as you, open what friends seal to you, and read every letter, until you roll your keys. The worst thing to lose. |
 | Chats | `chats/<tag>/<day>.jsonl` | encrypted; the folder is the chat id's tag | Every message, edit and group event, with who and when |
 | Files | `files/`, `media/` | encrypted; still named by their content hash | Every photo, video and file sent or received; profile pictures |
-| Friends | `state/streams/`, `state/people/` | encrypted | Who your friends are, their addresses, notes, profiles |
-| Conversations, blocks, invites | `state/` | encrypted | Summaries, read markers, who you blocked, live invite tokens |
+| Friends, blocks, invites, settings | `account/<day>.jsonl` (the [account log](/wiki/protocol/account/)) | encrypted | Who your friends are, their addresses, notes, profiles; who you blocked; live invite tokens; read markers; paired devices; calls |
+| What is this device's | `state/` | encrypted | What is waiting to be sent, files being fetched, the Levee, group state |
+| Leftovers | `trash/` | as they were: encrypted, unless written while the Puddle was locked | Parts of files whose writing was cut off ([Trash](/wiki/puddle/design/storage/#trash)) |
 | Owner token | `state/owner-token` | encrypted | Full control of the Puddle **while it runs**, from that machine |
 | The keyring | `keyring.json` | in the clear: everything in it is wrapped | Nothing without a way in |
 | Key chain | `identity/chain.jsonl` | in the clear | Nothing: it's public |
 | TLS certificate | beside `puddle.yaml` | in the clear | Nothing that matters ([TLS](/wiki/encryption/tls/)) |
 
 What still shows: the folder names under `files/` and `media/` (content hashes), how many chats there are and on which
-days each had messages, every blob's size and when it changed, and the names of the records under `state/`: among them
-`state/streams/<user id>.json` and `state/people/<user id>.json`, so **your friends' user ids** show until the account log
-replaces `state/` ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
+days each had messages and the account log had changes, every blob's size and when it changed, the data folder's format
+version (`schema.json`), and the names of what is left in `state/`: group ids (`state/groups/<group id>.json`), file ids
+of transfers, and Pond DMs' folders. Your friends' user ids no longer show: they were in file names under `state/` until
+the account log replaced them ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
 
 ## Existing installs
 
 An install from before encryption is converted in place, once, at its first start that can unlock
-([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), `storage/migrate.h`):
+([ezp2p/puddle#139](https://github.com/ezp2p/puddle/issues/139), `storage/migrate.h`). It is the upgrade from format
+version 0 to 1 of the data folder ([Format versions](/wiki/puddle/design/storage/#format-versions)):
 
 1. Its keys and owner token are encrypted first, before anything reads them.
 2. **A backup of everything**, sealed like any backup, beside the data folder:
@@ -53,19 +57,24 @@ An install from before encryption is converted in place, once, at its first star
    before this) is merged, each record once.
 4. Everything else that should be encrypted is, in its place: a log without an append that never finished, any other
    file streamed, so a large video fits.
-5. `migration.json` (encrypted) says it is done, so later starts don't look again. A Puddle started without its key
-   writes in the clear, so it forgets that, and the next start with the key looks again.
+5. `schema.json` says the folder is in version 1 now, so later starts don't look again. A Puddle started without its
+   key writes in the clear, so it marks `schema.json`, and the next start with the key encrypts what it wrote (with no
+   new backup).
 
-**Stopped part way** (quit, crash, power cut), it carries on at the next start. Every write is all or nothing, and what
-is encrypted or moved already is passed over, so nothing is lost or written twice, and no second backup is made. Until it
+**Stopped part way** (quit, crash, a flat battery), it carries on at the next start. `schema.json` says which step it
+had got to; the encrypt step works from the list of files it made when it began (`upgrade.todo`, encrypted), looking at
+each again before doing it. Every write is all or nothing, and what is encrypted or moved already is passed over, so
+nothing is lost or written twice, and no second backup is made. Until it
 has finished, what is still in the clear is read as it is, so the Puddle works meanwhile. The tests stop it after every
 step, and kill it at random moments, and check that the folder always ends up complete and correct.
 
 The desktop app shows how far it is ("Encrypting your Puddle"); `puddled` logs it. It is quick: in the tests, 300
 chats of a month each and 256 MiB of files take under a second, plus the backup, which reads everything once more.
 
-What it doesn't do: turn `state/` into the account log. That comes with the account log itself
-([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)), from `state/` as it is encrypted now.
+The same start goes on to the next format version: what `state/` held is brought into the
+[account log](/wiki/protocol/account/), each record once, and removed from `state/`
+([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138); [Format versions](/wiki/puddle/design/storage/#format-versions)).
+The one backup made first covers both. The app says "Updating your Puddle" while it does.
 
 Already encrypted: **backups** (`puddled --backup`) are sealed to the Puddle's own encryption key, so only the
 recovery phrase opens them ([Backups](/wiki/puddle/design/backup/)). The **recovery phrase** is never stored. The
@@ -193,10 +202,12 @@ arrive while every device is off wait in its inbox, sealed as they came.
 
 ## Still open
 
-1. **Record names** under `state/` show friends' user ids; the account log ends that
-   ([ezp2p/puddle#138](https://github.com/ezp2p/puddle/issues/138)).
-2. **Pond and Levee key files** ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53),
-   [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18)).
+1. **Group ids** still show in file names under `state/groups/`. Groups keep their own logs, so they weren't moved into
+   the account log; a tag for them, like a chat's, would hide them.
+2. **Pond and Levee key files** can now be kept wrapped, for a container secret or a passphrase
+   ([ezp2p/pond#53](https://github.com/ezp2p/pond/issues/53), [ezp2p/levee#18](https://github.com/ezp2p/levee/issues/18);
+   [Pond](/wiki/pond/design/#the-key-at-rest), [Levee](/wiki/levee/reference/#the-key-at-rest)). Plain stays the
+   default; whether to make wrapped the default is left open.
 3. **Noticing a changed data folder**, not just a read one ([ezp2p/protocol#15](https://github.com/ezp2p/protocol/issues/15)).
 4. **What stays in the clear**, as built with [ezp2p/puddle#137](https://github.com/ezp2p/puddle/issues/137), to
    confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is public, and a copy of it is

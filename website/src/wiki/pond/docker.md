@@ -96,6 +96,27 @@ docker run -d --name pond --network proxy -p 443:443/udp -v pond:/data \
 
 - the `pond` volume (`/data`): `pond.yaml`, and under `data/` the Pond's key (`pond.key`: a Pond with a new key is a
   different Pond, so keep it), its TLS certificate, and uploaded files.
+
+To keep `pond.key` wrapped, so a copy of the volume alone isn't the Pond ([the key at rest](/wiki/pond/design/#the-key-at-rest)),
+give the container a secret and wrap the key for it once:
+
+```sh
+openssl rand -hex 32 > pond_unlock && chmod 600 pond_unlock       # keep this file out of the volume's backups
+docker compose exec pond pondctl key wrap --secret-file /run/secrets/pond_unlock
+```
+
+with the secret mounted, and named, in `compose.yaml`:
+
+```yaml
+services:
+  pond:
+    secrets: [pond_unlock]
+    environment:
+      POND_UNLOCK_SECRET_FILE: /run/secrets/pond_unlock
+secrets:
+  pond_unlock:
+    file: ./pond_unlock
+```
 - the `db` volume: MariaDB, so every channel, member and message.
 
 Back up both.

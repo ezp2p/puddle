@@ -18,14 +18,15 @@ records, blocks, invite tokens, the access setting, and the key lookup the signa
 
 ## What each side keeps
 
-One small file per peer under `<data_dir>/state/streams/`, replaced atomically:
+One `stream` record per peer in the [account log](/wiki/protocol/account/) (before format version 2, one small file per
+peer under `<data_dir>/state/streams/`):
 
 - the peer's user id and their **key chain** (verified; see [identity.md](/wiki/puddle/design/identity/))
 - their address(es), as a signed address record with a sequence number
 - the profile they showed us, and which of our profiles we show them
 - the state (below), the note sent with the request, and timestamps
 
-Plus `state/blocks.tsv` (blocked user ids) and `state/invites.tsv` (invite tokens). A block is not
+Plus a `block` record per blocked user id and an `invite` record per invite token, there too. A block is not
 a stream state: it is a separate list that overrides everything.
 
 ## States

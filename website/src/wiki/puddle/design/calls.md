@@ -74,8 +74,8 @@ answer), `no_answer` (nobody answered in 45 seconds; the callee sees it as `miss
 within 20 seconds of accepting, or the connection dropped), `unreachable` (the offer never reached them).
 
 One call at a time for now: an offer while in a call is answered `409 busy`. Every call that ends is noted in
-`<data_dir>/state/calls.jsonl` (one line each: id, friend, direction, reason, and when it began, connected and ended; the
-newest 500 are kept), which is how a chat shows its calls.
+the [account log](/wiki/protocol/account/), one `call` record each (id, friend, direction, reason, and when it began,
+connected and ended; the newest 500 are kept; before format version 2, `<data_dir>/state/calls.jsonl`), which is how a chat shows its calls.
 
 ## Media
 
