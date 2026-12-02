@@ -4,6 +4,7 @@
 
 #include "base/history.h"
 #include "base/log.h"
+#include "platform/clock.h"
 #include "platform/fsutil.h"
 
 #include <openssl/crypto.h>
@@ -53,10 +54,26 @@ struct puddle_storage {
     virtual int truncate(const std::string &path, int64_t len) = 0;
     /* a new blob at `path` (which must not exist), a copy of the open file `fd` from its start: 1 cloned, 0 copied, -1 */
     virtual int adopt(const std::string &path, int fd) = 0;
+    /* leftover temporary files to the trash (puddle_storage_trash_leftovers); none by default */
+    virtual int trashLeftovers(int64_t cutoff_ms, puddle_trash_report &r)
+    {
+        (void)cutoff_ms;
+        (void)r;
+        return 0;
+    }
 
     /* the history key, once given (puddle_storage_set_history_key) */
     unsigned char hk[PUDDLE_HISTORY_KEY_LEN] = { 0 };
     bool keyed = false;
+
+    /* puddle_storage_attach */
+    struct Attached {
+        std::string slot;
+        void *obj;
+        void (*free_fn)(void *);
+    };
+    std::mutex attach_mu;
+    std::vector<Attached> attached;
 };
 
 namespace {
@@ -414,8 +431,112 @@ public:
         return puddle_fd_clone_to(fd, full(path).c_str());
     }
 
+    int trashLeftovers(int64_t cutoff_ms, puddle_trash_report &r) override
+    {
+        std::string trash = full(PUDDLE_TRASH_DIR);
+        std::vector<std::pair<std::string, int64_t>> in_trash; /* names and sizes */
+        if (puddle_dir *d = puddle_dir_open(trash.c_str())) {
+            for (const char *name; (name = puddle_dir_next(d));) {
+                int64_t sz = puddle_path_size((trash + "/" + name).c_str());
+                if (sz >= 0)
+                    in_trash.emplace_back(name, sz);
+            }
+            puddle_dir_close(d);
+        }
+        int rc = 0;
+        std::vector<std::string> found;
+        leftovers(root_, "", cutoff_ms, found);
+        for (const std::string &rel : found) {
+            std::string from = full(rel);
+            int64_t size = puddle_path_size(from.c_str());
+            if (size < 0)
+                continue;
+            bool dup = false;
+            for (const auto &[name, sz] : in_trash)
+                if (sz == size && sameBytes(from, trash + "/" + name)) {
+                    dup = true;
+                    break;
+                }
+            if (dup) {
+                if (puddle_remove_file(from.c_str()) != 0) {
+                    rc = -1;
+                    continue;
+                }
+                puddle_fsync_dir(full(parent_of(rel)).c_str());
+                r.duplicates++;
+                continue;
+            }
+            std::string name; /* where it was, in one name: "chats/x/.tmp-blob-1-2" is "chats--x--tmp-blob-1-2" */
+            for (size_t i = 0; i < rel.size(); i++) {
+                if (rel[i] == '/')
+                    name += "--";
+                else if (!(rel[i] == '.' && (i == 0 || rel[i - 1] == '/')))
+                    name += rel[i];
+            }
+            std::string to = name;
+            for (int n = 2; puddle_path_exists((trash + "/" + to).c_str()); n++)
+                to = name + "-" + std::to_string(n);
+            if (puddle_mkdir_p(trash.c_str()) != 0 || puddle_rename(from.c_str(), (trash + "/" + to).c_str()) != 0) {
+                rc = -1;
+                continue;
+            }
+            puddle_fsync_dir(trash.c_str());
+            puddle_fsync_dir(full(parent_of(rel)).c_str());
+            in_trash.emplace_back(to, size);
+            r.moved++;
+            r.moved_bytes += (uint64_t)size;
+        }
+        for (const auto &[name, sz] : in_trash) {
+            r.files++;
+            r.bytes += (uint64_t)sz;
+        }
+        return rc;
+    }
+
 private:
     std::string full(const std::string &path) const { return path.empty() ? root_ : root_ + "/" + path; }
+
+    /* every temporary file under `dir` (`rel` in the data folder) last changed before `cutoff_ms`; not in the trash */
+    static void leftovers(const std::string &dir, const std::string &rel, int64_t cutoff_ms, std::vector<std::string> &out)
+    {
+        puddle_dir *d = puddle_dir_open(dir.c_str());
+        if (!d)
+            return;
+        std::vector<std::string> names;
+        for (const char *name; (name = puddle_dir_next(d));)
+            names.push_back(name);
+        puddle_dir_close(d);
+        for (const std::string &n : names) {
+            std::string p = dir + "/" + n, r = rel.empty() ? n : rel + "/" + n;
+            if (puddle_path_is_dir(p.c_str())) {
+                if (!(rel.empty() && n == PUDDLE_TRASH_DIR))
+                    leftovers(p, r, cutoff_ms, out);
+            } else if (n.compare(0, 5, ".tmp-") == 0) {
+                int64_t m = puddle_path_mtime_ms(p.c_str());
+                if (m >= 0 && m < cutoff_ms)
+                    out.push_back(r);
+            }
+        }
+    }
+
+    static bool sameBytes(const std::string &a, const std::string &b)
+    {
+        int fa = puddle_fd_open(a.c_str(), PUDDLE_F_READ), fb = puddle_fd_open(b.c_str(), PUDDLE_F_READ);
+        bool same = fa >= 0 && fb >= 0;
+        std::vector<char> x(64 * 1024), y(64 * 1024);
+        while (same) {
+            int64_t n = puddle_fd_read(fa, x.data(), x.size()), m = puddle_fd_read(fb, y.data(), y.size());
+            if (n != m || n < 0 || memcmp(x.data(), y.data(), (size_t)(n > 0 ? n : 0)) != 0)
+                same = false;
+            else if (n == 0)
+                break;
+        }
+        if (fa >= 0)
+            puddle_fd_close(fa);
+        if (fb >= 0)
+            puddle_fd_close(fb);
+        return same;
+    }
 
     static int removeTree(const std::string &dir)
     {
@@ -1174,9 +1295,28 @@ puddle_storage *puddle_storage_open_memory(void)
 
 void puddle_storage_close(puddle_storage *s)
 {
-    if (s)
-        OPENSSL_cleanse(s->hk, sizeof s->hk);
+    if (!s)
+        return;
+    for (auto it = s->attached.rbegin(); it != s->attached.rend(); ++it) /* before the driver goes: they may still use it */
+        if (it->free_fn)
+            it->free_fn(it->obj);
+    s->attached.clear();
+    OPENSSL_cleanse(s->hk, sizeof s->hk);
     delete s;
+}
+
+void *puddle_storage_attached(puddle_storage *s, const char *slot, void *(*make)(puddle_storage *s), void (*free_fn)(void *))
+{
+    std::lock_guard<std::mutex> hold(s->attach_mu);
+    for (auto &a : s->attached)
+        if (a.slot == slot)
+            return a.obj;
+    if (!make)
+        return NULL;
+    void *obj = make(s);
+    if (obj)
+        s->attached.push_back({ slot, obj, free_fn });
+    return obj;
 }
 
 /* ---- records and secrets ---- */
@@ -1459,6 +1599,14 @@ void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk)
         OPENSSL_cleanse(s->hk, sizeof s->hk);
         s->keyed = false;
     }
+}
+
+int puddle_storage_trash_leftovers(puddle_storage *s, int64_t older_than_ms, puddle_trash_report *r)
+{
+    puddle_trash_report scratch = {};
+    puddle_trash_report &out = r ? *r : scratch;
+    out = puddle_trash_report{};
+    return s->trashLeftovers(puddle_wall_ms() - (older_than_ms > 0 ? older_than_ms : 0), out);
 }
 
 int puddle_storage_keyed(const puddle_storage *s)

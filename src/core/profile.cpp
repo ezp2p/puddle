@@ -4,8 +4,10 @@
 #include "platform/paths.h"
 #include "storage/storage.h"
 #include "base/hash.h"
+#include "base/json.h"
 #include "base/log.h"
 #include "base/text.h"
+#include "core/account.h"
 #include "core/link.h"
 #include "core/yamltree.h"
 
@@ -1160,12 +1162,14 @@ typedef struct {
     char profile[PUDDLE_PROFILE_ID_MAX + 1];
 } pair;
 
-#define ASSIGNMENTS "profile-places.tsv"     /* a single document in the "state" collection */
-#define OLD_ASSIGNMENTS "stream-profiles.tsv" /* before: one line per stream, "<user id>\t<profile id>" */
+/* Kept in the account log (core/account.h), kind "place", keyed by the place ("dm:<user id>", "group:<group id>"):
+ * {"profile"}. (Before, state/profile-places.tsv, and before that state/stream-profiles.tsv: core/account_import.cpp.) */
+#define KIND "place"
 
 struct puddle_assignments {
     puddle_storage *storage;
     puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
+    puddle_account *account;
     std::mutex mu;
     pair *items;
     size_t n;
@@ -1173,48 +1177,35 @@ struct puddle_assignments {
 
 static int persist_locked(puddle_assignments *a)
 {
-    size_t cap = a->n * (PUDDLE_PLACE_MAX + PUDDLE_PROFILE_ID_MAX + 4) + 16;
-    char *buf = (char *)malloc(cap);
-    if (!buf)
-        return -1;
-    size_t len = 0;
+    std::vector<std::string> vals;
+    std::vector<const char *> keys, v;
     for (size_t i = 0; i < a->n; i++)
-        len += (size_t)snprintf(buf + len, cap - len, "%s\t%s\n", a->items[i].place, a->items[i].profile);
-    int rc = puddle_record_put(a->storage, "state", ASSIGNMENTS, buf, len);
-    free(buf);
-    return rc;
+        vals.push_back(std::string("{\"profile\":\"") + a->items[i].profile + "\"}"); /* profile ids are plain (puddle_profile_id_valid) */
+    for (size_t i = 0; i < a->n; i++) {
+        keys.push_back(a->items[i].place);
+        v.push_back(vals[i].c_str());
+    }
+    return puddle_account_sync(a->account, KIND, a->n, keys.data(), v.data());
 }
 
-/* the lines of a document into `a`; an `old` document names a user, which is the place "dm:<user>" */
-static void read_lines(puddle_assignments *a, char *doc, const char *name, int old)
+static int load_place(void *user, const char *place, const char *json, size_t len)
 {
-    char *next = doc;
-    while (next && *next) {
-        char *line = next;
-        next = strchr(line, '\n');
-        if (next)
-            *next++ = '\0';
-        line[strcspn(line, "\r")] = '\0';
-        char *tab = strchr(line, '\t');
-        char place[PUDDLE_PLACE_MAX];
-        if (tab)
-            *tab = '\0';
-        int ok = tab && puddle_profile_id_valid(tab + 1) &&
-                 (old ? puddle_place_dm(line, place) == 0
-                      : strlen(line) < sizeof place && puddle_place_valid(line) && snprintf(place, sizeof place, "%s", line) > 0);
-        if (!ok) {
-            if (*line)
-                puddle_log(PUDDLE_LOG_WARN, "state: ignoring a bad line in %s", name);
-            continue;
-        }
-        pair *g = (pair *)realloc(a->items, (a->n + 1) * sizeof *g);
-        if (!g)
-            break;
-        a->items = g;
-        snprintf(g[a->n].place, sizeof g[a->n].place, "%s", place);
-        snprintf(g[a->n].profile, sizeof g[a->n].profile, "%s", tab + 1);
-        a->n++;
+    puddle_assignments *a = (puddle_assignments *)user;
+    char profile[PUDDLE_PROFILE_ID_MAX + 1];
+    puddle_span v;
+    if (strlen(place) >= PUDDLE_PLACE_MAX || !puddle_place_valid(place) || puddle_json_member(json, len, "profile", &v) != 0 ||
+        puddle_json_string(v, profile, sizeof profile) != 0 || !puddle_profile_id_valid(profile)) {
+        puddle_log(PUDDLE_LOG_WARN, "ignoring a damaged profile choice");
+        return 0;
     }
+    pair *g = (pair *)realloc(a->items, (a->n + 1) * sizeof *g);
+    if (!g)
+        return 1;
+    a->items = g;
+    snprintf(g[a->n].place, sizeof g[a->n].place, "%s", place);
+    snprintf(g[a->n].profile, sizeof g[a->n].profile, "%s", profile);
+    a->n++;
+    return 0;
 }
 
 puddle_assignments *puddle_assignments_open(const char *data_dir, char *err, size_t errlen)
@@ -1239,25 +1230,9 @@ puddle_assignments *puddle_assignments_open_with(puddle_storage *st, char *err, 
         return NULL;
     }
     a->storage = st;
-    char *doc;
-    size_t dl;
-    int have = puddle_record_get(st, "state", ASSIGNMENTS, &doc, &dl);
-    int old = 0;
-    if (have == 1) { /* not yet: perhaps the choices made per stream before groups had their own */
-        have = puddle_record_get(st, "state", OLD_ASSIGNMENTS, &doc, &dl);
-        old = have == 0;
-    }
-    if (have < 0) {
+    a->account = puddle_account_of(st);
+    if (!a->account || puddle_account_each(a->account, KIND, load_place, a) != 0) {
         seterr(err, errlen, "cannot read the profile choices: %s", strerror(errno));
-        puddle_assignments_close(a);
-        return NULL;
-    }
-    if (have == 0) {
-        read_lines(a, doc, old ? OLD_ASSIGNMENTS : ASSIGNMENTS, old);
-        free(doc);
-    }
-    if (old && persist_locked(a) != 0) {
-        seterr(err, errlen, "cannot write %s: %s", ASSIGNMENTS, strerror(errno));
         puddle_assignments_close(a);
         return NULL;
     }
@@ -1330,7 +1305,7 @@ int puddle_assignments_set(puddle_assignments *a, const char *place, const char 
         }
     }
     if (rc != 0)
-        seterr(err, errlen, "cannot save %s: %s", ASSIGNMENTS, strerror(errno));
+        seterr(err, errlen, "cannot save the profile choice: %s", strerror(errno));
     return rc;
 }
 

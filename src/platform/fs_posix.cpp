@@ -182,6 +182,18 @@ int64_t puddle_path_size(const char *path)
     return st.st_size;
 }
 
+int64_t puddle_path_mtime_ms(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return -1;
+#ifdef __APPLE__
+    return (int64_t)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
+#else
+    return (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
+#endif
+}
+
 int puddle_remove_file(const char *path)
 {
     return unlink(path) == 0 || errno == ENOENT ? 0 : -1;

@@ -94,22 +94,19 @@ int main(void)
         puddle_conversations_close(c);
         char path[600];
         snprintf(path, sizeof path, "%s/state/conversations/%s.json", root, DAVE);
-        CHECK(access(path, F_OK) == 0);
+        CHECK(access(path, F_OK) != 0); /* nothing on disk is named for the conversation */
+        snprintf(path, sizeof path, "%s/account", root);
+        CHECK(access(path, F_OK) == 0); /* the read marker is in the account log */
 
         /* after a start nothing is current, but what the owner set is kept */
         c = puddle_conversations_open(root, err, sizeof err);
         puddle_conv_record got;
         int fresh = 1;
         CHECK(puddle_conversations_get(c, DAVE, &got, &fresh) == 0 && fresh == 0 && got.read_at == T0 + 9);
-
-        /* a damaged record is reported, and replaced when next worked out */
-        FILE *f = fopen(path, "w");
-        fputs("{\"v\":1,\"id\":", f);
-        fclose(f);
-        CHECK(puddle_conversations_get(c, DAVE, &got, &fresh) == -1);
+        CHECK(!strcmp(got.chat, CHATD) && !got.has_last); /* just the marker, until worked out again */
         puddle_conv_record r = dm(0);
         CHECK(puddle_conversations_put(c, &r, puddle_conversations_generation(c, CHATD)) == 0);
-        CHECK(puddle_conversations_get(c, DAVE, &got, &fresh) == 0 && fresh == 1);
+        CHECK(puddle_conversations_get(c, DAVE, &got, &fresh) == 0 && fresh == 1 && got.read_at == T0 + 9);
         puddle_conversations_close(c);
     }
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);

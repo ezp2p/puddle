@@ -3,10 +3,14 @@
 #include "base/encoding.h"
 #include "base/hash.h"
 #include "base/json.h"
+#include "base/log.h"
+#include "core/account.h"
 #include "core/identity.h"
 #include "platform/fsutil.h"
 
+#include <array>
 #include <errno.h>
+#include <vector>
 #include <mutex>
 #include <new>
 #include <stdarg.h>
@@ -93,12 +97,13 @@ void puddle_device_check(const unsigned char pub[32], char out[7])
 
 /* ---- the list ---- */
 
-#define FILE_NAME "devices.json" /* a single document in the "state" collection */
 
 struct puddle_devices {
     std::mutex mu;
     puddle_storage *storage;
     puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
+    puddle_account *account;
+    bool damaged;
     puddle_device items[PUDDLE_DEVICES_MAX];
     size_t n;
     char secret[PUDDLE_PAIR_SECRET_LEN + 1]; /* "" when none */
@@ -107,86 +112,82 @@ struct puddle_devices {
 
 static const char *state_name(puddle_device_state s) { return s == PUDDLE_DEVICE_ACTIVE ? "active" : "pending"; }
 
-/* caller holds the lock */
-static int save(puddle_devices *d, char *err, size_t errlen)
+/* Kept in the account log (core/account.h), kind "device", keyed by the device id: {"name","key","state","created"}. */
+#define KIND "device"
+
+static int encode_one(const puddle_device *x, char *buf, size_t cap)
 {
-    size_t cap = 512 + d->n * 400;
-    char *buf = (char *)malloc(cap);
-    if (!buf) {
-        seterr(err, errlen, "out of memory");
-        return -1;
-    }
+    char hex[65];
+    puddle_hex_encode(x->pub, 32, hex);
     puddle_jw w;
     puddle_jw_init(&w, buf, cap);
     puddle_jw_object(&w);
-    puddle_jw_num(&w, "v", 1);
-    puddle_jw_key(&w, "devices");
-    puddle_jw_array(&w);
-    for (size_t i = 0; i < d->n; i++) {
-        const puddle_device *x = &d->items[i];
-        char hex[65];
-        puddle_hex_encode(x->pub, 32, hex);
-        puddle_jw_object(&w);
-        puddle_jw_str(&w, "name", x->name);
-        puddle_jw_str(&w, "key", hex);
-        puddle_jw_str(&w, "state", state_name(x->state));
-        puddle_jw_num(&w, "created", x->created_ms);
-        puddle_jw_end_object(&w);
-    }
-    puddle_jw_end_array(&w);
+    puddle_jw_str(&w, "name", x->name);
+    puddle_jw_str(&w, "key", hex);
+    puddle_jw_str(&w, "state", state_name(x->state));
+    puddle_jw_num(&w, "created", x->created_ms);
     puddle_jw_end_object(&w);
-    size_t len = puddle_jw_finish(&w);
-    int rc = len && puddle_record_put(d->storage, "state", FILE_NAME, buf, len) == 0 ? 0 : -1;
-    free(buf);
+    return puddle_jw_finish(&w) ? 0 : -1;
+}
+
+/* caller holds the lock */
+static int save(puddle_devices *d, char *err, size_t errlen)
+{
+    std::vector<std::array<char, 512>> bufs(d->n);
+    const char *keys[PUDDLE_DEVICES_MAX], *vals[PUDDLE_DEVICES_MAX];
+    for (size_t i = 0; i < d->n; i++) {
+        if (encode_one(&d->items[i], bufs[i].data(), bufs[i].size()) != 0) {
+            seterr(err, errlen, "cannot save the device list: a name too long");
+            return -1;
+        }
+        keys[i] = d->items[i].id;
+        vals[i] = bufs[i].data();
+    }
+    int rc = puddle_account_sync(d->account, KIND, d->n, keys, vals);
     if (rc != 0)
         seterr(err, errlen, "cannot save the device list: %s", strerror(errno));
     return rc;
 }
 
+static int load_one(void *user, const char *id, const char *json, size_t len)
+{
+    puddle_devices *d = (puddle_devices *)user;
+    if (d->n == PUDDLE_DEVICES_MAX)
+        return 1;
+    puddle_device *x = &d->items[d->n];
+    memset(x, 0, sizeof *x);
+    char hex[80], st[16];
+    puddle_span v;
+    if (puddle_json_member(json, len, "name", &v) != 0 || puddle_json_string(v, x->name, sizeof x->name) != 0 ||
+        puddle_json_member(json, len, "key", &v) != 0 || puddle_json_string(v, hex, sizeof hex) != 0 || strlen(hex) != 64 ||
+        puddle_hex_decode(hex, x->pub, 32) != 0 || puddle_json_member(json, len, "state", &v) != 0 ||
+        puddle_json_string(v, st, sizeof st) != 0 || puddle_json_member(json, len, "created", &v) != 0 ||
+        puddle_json_int64(v, &x->created_ms) != 0 || (strcmp(st, "active") != 0 && strcmp(st, "pending") != 0)) {
+        d->damaged = true;
+        return 1;
+    }
+    x->state = !strcmp(st, "active") ? PUDDLE_DEVICE_ACTIVE : PUDDLE_DEVICE_PENDING;
+    puddle_device_id(x->pub, x->id);
+    if (strcmp(x->id, id) != 0) {
+        d->damaged = true;
+        return 1;
+    }
+    d->n++;
+    return 0;
+}
+
 static int load(puddle_devices *d, char *err, size_t errlen)
 {
-    char *text;
-    size_t len;
-    int got = puddle_record_get(d->storage, "state", FILE_NAME, &text, &len);
-    if (got == 1)
-        return 0;
-    if (got != 0) {
-        seterr(err, errlen, "cannot read state/" FILE_NAME ": %s", strerror(errno));
+    d->account = puddle_account_of(d->storage);
+    if (!d->account || puddle_account_each(d->account, KIND, load_one, d) != 0) {
+        seterr(err, errlen, "cannot read the device list");
         return -1;
     }
-    puddle_span arr, item, v;
-    int rc = -1;
-    size_t cur = 0;
-    int r = -1;
-    if (!puddle_json_valid_object(text, len) || puddle_json_member(text, len, "devices", &arr) != 0)
-        goto out;
-    while ((r = puddle_json_array_next(arr, &cur, &item)) == 1) {
-        if (d->n == PUDDLE_DEVICES_MAX)
-            goto out;
-        puddle_device *x = &d->items[d->n];
-        memset(x, 0, sizeof *x);
-        char hex[80], st[16];
-        if (puddle_json_member(item.p, item.len, "name", &v) != 0 || puddle_json_string(v, x->name, sizeof x->name) != 0 ||
-            puddle_json_member(item.p, item.len, "key", &v) != 0 || puddle_json_string(v, hex, sizeof hex) != 0 ||
-            puddle_hex_decode(hex, x->pub, 32) != 0 || strlen(hex) != 64 || puddle_json_member(item.p, item.len, "state", &v) != 0 ||
-            puddle_json_string(v, st, sizeof st) != 0 || puddle_json_member(item.p, item.len, "created", &v) != 0 ||
-            puddle_json_int64(v, &x->created_ms) != 0)
-            goto out;
-        if (!strcmp(st, "active"))
-            x->state = PUDDLE_DEVICE_ACTIVE;
-        else if (!strcmp(st, "pending"))
-            x->state = PUDDLE_DEVICE_PENDING;
-        else
-            goto out;
-        puddle_device_id(x->pub, x->id);
-        d->n++;
+    if (d->damaged) { /* not quietly emptied: saving what was read would drop the rest */
+        seterr(err, errlen, "the device list is damaged");
+        return -1;
     }
-    rc = r < 0 ? -1 : 0;
-out:
-    if (rc != 0)
-        seterr(err, errlen, "state/" FILE_NAME " is damaged");
-    free(text);
-    return rc;
+    return 0;
 }
 
 puddle_devices *puddle_devices_open(const char *data_dir, char *err, size_t errlen)

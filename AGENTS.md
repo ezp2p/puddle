@@ -90,6 +90,16 @@ what it has to do (`upgrade.todo`, encrypted). Stopped part way (killed, power c
 it was; the app shows how far it is, `puddled` logs it. It won't start on a folder in a newer format than it knows. A change to
 the data folder's layout adds a version and its steps there.
 
+**The account log** (`src/core/account.h`, the wiki's `protocol/account`) holds what the owner decided and learned that isn't a
+chat: friends and their streams, people's profiles, blocks, invites, the access policy, read markers, which profile each place
+sees, paired devices and calls. Each change is a small signed event in `account/<day>.jsonl`, and the state is what replaying
+them in order of (time, id) gives, so a device that changed things while apart just adds events. A module keeps its records
+there as it kept files (`puddle_account_put` a record whole: only what changed goes in). `state/` keeps only what is this
+device's (owner token, outbox, transfers, Levee, the address record, groups, Pond DMs). A folder from before (format version 1)
+has its `state/` brought in at the next start (`src/core/account_import.h`); the Puddle won't start with one it couldn't bring
+in. Leftover temporary files a kill left behind are moved to `trash/` in the data folder at each start (`puddled` logs it); its
+owner empties it.
+
 **Changing your keys** is optional and never happens by itself. Stop the Puddle and run `puddled --roll`
 from a terminal: it asks for your *current* phrase (not echoed), gives you a **new** phrase, and only
 once you confirm the new one is written down does it change anything. From then on the new phrase is the

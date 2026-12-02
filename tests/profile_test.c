@@ -1,4 +1,5 @@
 #include "core/profile.h"
+#include "core/account_import.h"
 
 #include "base/hash.h"
 #include "base/json.h"
@@ -443,7 +444,8 @@ static void test_places(void)
     CHECK(!puddle_place_valid("dm:short") && !puddle_place_valid("pond:short") && !puddle_place_valid("") && !puddle_place_valid(PEER_A));
     CHECK(puddle_place_dm(PEER_A, place) == 0);
 
-    /* the choices made per stream before groups had their own are read once, as direct places */
+    /* the choices made per stream before groups had their own are brought into the account log once (the upgrade to format
+     * version 2, core/account_import.h), as direct places */
     puddle_config c = fresh(NULL);
     char state[800];
     snprintf(state, sizeof state, "%s/state", c.data_dir);
@@ -453,14 +455,16 @@ static void test_places(void)
     FILE *f = fopen(state, "w");
     fputs(PEER_B "\twork\nnot a line\n" PEER_A "\tBad Id\n", f);
     fclose(f);
+    puddle_storage *st = puddle_storage_open_files(c.data_dir, err, sizeof err);
+    CHECK(puddle_account_import_state(st, 1000, NULL, NULL, err, sizeof err) == 0);
+    puddle_storage_close(st);
+    CHECK(access(state, F_OK) != 0); /* and gone from state/ */
     puddle_assignments *a = puddle_assignments_open(c.data_dir, err, sizeof err);
     CHECK(a != NULL);
     char bplace[PUDDLE_PLACE_MAX];
     puddle_place_dm(PEER_B, bplace);
     CHECK(puddle_assignments_get(a, bplace, id) == 0 && !strcmp(id, "work"));
     CHECK(puddle_assignments_get(a, place, id) == 1);
-    snprintf(state, sizeof state, "%s/state/profile-places.tsv", c.data_dir);
-    CHECK(access(state, F_OK) == 0);
 
     /* nothing chosen: nothing shown */
     puddle_profiles *p = puddle_profiles_open(&c, id, err, sizeof err);

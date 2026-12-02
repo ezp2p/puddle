@@ -107,6 +107,8 @@ add_library(puddle_core STATIC
   src/core/auth.cpp
   src/core/config.cpp
   src/core/context.cpp
+  src/core/account.cpp
+  src/core/account_import.cpp
   src/core/conversations.cpp
   src/core/delivery.cpp
   src/core/group.cpp
@@ -524,7 +526,7 @@ add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/
 # Nothing outside storage/ builds a path into the data folder (tests/data_paths.cmake).
 add_test(NAME data_paths COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/data_paths.cmake)
 
-foreach(t http json seal backup levee store storage migrate keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
+foreach(t http json seal backup levee store storage migrate account keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
   add_executable(${t}_test tests/${t}_test.c)
   target_link_libraries(${t}_test PRIVATE puddle_service)
   add_test(NAME ${t} COMMAND ${t}_test)

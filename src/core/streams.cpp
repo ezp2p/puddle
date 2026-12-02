@@ -3,6 +3,7 @@
 #include "base/encoding.h"
 #include "base/json.h"
 #include "base/log.h"
+#include "core/account.h"
 
 #include <errno.h>
 #include <openssl/crypto.h>
@@ -14,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <vector>
 
 #define FILE_MAX (2u << 20)
 #define RECORD_VERSION 1
@@ -38,6 +41,7 @@ struct puddle_streams {
     std::mutex mu;
     puddle_storage *storage;
     puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
+    puddle_account *account; /* where it is all kept (core/account.h) */
     entry *entries;
     size_t nentries, capentries;
     blocked *blocks;
@@ -163,26 +167,19 @@ void puddle_stream_free(puddle_stream *st)
 
 /* ---- files ---- */
 
-#define COLLECTION "streams" /* one record per peer, keyed by their user id */
+/* Kept in the account log (core/account.h), kinds:
+ *   "stream"       one record per peer, keyed by their user id (what encode writes)
+ *   "block"        one per blocked user id: {"ts"}
+ *   "stream-read"  one per peer: {"at"}, raised (never backwards)
+ *   "invite"       one per live token: {"created","expires","uses"}, "uses" how many it had; each use an account "use"
+ *   "setting"      "access-policy": {"value"} */
+#define KIND "stream"
 
 /* a stream record, or NULL if there is none (or it is too large to be one) */
 static char *read_record(const puddle_streams *s, const char *id, size_t *len)
 {
     char *text;
-    if (puddle_record_get(s->storage, COLLECTION, id, &text, len) != 0)
-        return NULL;
-    if (*len > FILE_MAX) {
-        free(text);
-        return NULL;
-    }
-    return text;
-}
-
-/* one of the single documents (blocks.tsv, read.tsv, invites.tsv, access-policy), or NULL */
-static char *read_state(const puddle_streams *s, const char *name, size_t *len)
-{
-    char *text;
-    if (puddle_record_get(s->storage, "state", name, &text, len) != 0)
+    if (puddle_account_get(s->account, KIND, id, &text, len) != 0)
         return NULL;
     if (*len > FILE_MAX) {
         free(text);
@@ -419,94 +416,81 @@ static int index_put(puddle_streams *s, const char *id, puddle_stream_state stat
 
 /* ---- small tab-separated files ---- */
 
-static int write_state_file(puddle_streams *s, const char *name, const char *data, size_t len)
-{
-    return puddle_record_put(s->storage, "state", name, data, len);
-}
-
 static int save_blocks(puddle_streams *s)
 {
-    const size_t cap = s->nblocks * (PUDDLE_USER_ID_LEN + 24) + 1;
-    char *buf = (char *)malloc(cap);
-    if (!buf)
-        return -1;
-    size_t n = 0;
-    for (size_t i = 0; i < s->nblocks; i++)
-        n += (size_t)snprintf(buf + n, cap - n, "%s\t%lld\n", s->blocks[i].id, (long long)s->blocks[i].ts);
-    int rc = write_state_file(s, "blocks.tsv", buf, n);
-    free(buf);
-    return rc;
+    std::vector<std::string> keys, vals;
+    for (size_t i = 0; i < s->nblocks; i++) {
+        keys.push_back(s->blocks[i].id);
+        vals.push_back("{\"ts\":" + std::to_string(s->blocks[i].ts) + "}");
+    }
+    std::vector<const char *> k, v;
+    for (size_t i = 0; i < keys.size(); i++) {
+        k.push_back(keys[i].c_str());
+        v.push_back(vals[i].c_str());
+    }
+    return puddle_account_sync(s->account, "block", k.size(), k.data(), v.data());
 }
 
 static int save_invites(puddle_streams *s)
 {
-    char buf[PUDDLE_MAX_INVITES * 96 + 1];
-    size_t n = 0;
-    for (size_t i = 0; i < s->ninvites; i++)
-        n += (size_t)snprintf(buf + n, sizeof buf - n, "%s\t%lld\t%lld\t%d\n", s->invites[i].token, (long long)s->invites[i].created_ms,
-                             (long long)s->invites[i].expires_ms, s->invites[i].uses);
-    return write_state_file(s, "invites.tsv", buf, n);
+    std::vector<std::string> keys, vals;
+    for (size_t i = 0; i < s->ninvites; i++) {
+        const puddle_invite *inv = &s->invites[i];
+        int had = inv->uses + puddle_account_uses(s->account, "invite", inv->token); /* left, and taken */
+        keys.push_back(inv->token);
+        vals.push_back("{\"created\":" + std::to_string(inv->created_ms) + ",\"expires\":" + std::to_string(inv->expires_ms) +
+                       ",\"uses\":" + std::to_string(had) + "}");
+    }
+    std::vector<const char *> k, v;
+    for (size_t i = 0; i < keys.size(); i++) {
+        k.push_back(keys[i].c_str());
+        v.push_back(vals[i].c_str());
+    }
+    return puddle_account_sync(s->account, "invite", k.size(), k.data(), v.data());
+}
+
+static int64_t field_int(const char *json, size_t len, const char *name)
+{
+    puddle_span v;
+    int64_t x;
+    return puddle_json_member(json, len, name, &v) == 0 && puddle_json_int64(v, &x) == 0 ? x : -1;
+}
+
+/* a block or a read marker into `*list`: an id and a time */
+static int load_pair(blocked **list, size_t *n, const char *id, int64_t ts)
+{
+    if (!puddle_id_valid(id) || ts < 0)
+        return 0;
+    blocked *g = (blocked *)realloc(*list, (*n + 1) * sizeof *g);
+    if (!g)
+        return 1;
+    *list = g;
+    memcpy(g[*n].id, id, PUDDLE_USER_ID_LEN + 1);
+    g[*n].ts = ts;
+    (*n)++;
+    return 0;
+}
+
+static int load_block(void *user, const char *id, const char *json, size_t len)
+{
+    puddle_streams *s = (puddle_streams *)user;
+    return load_pair(&s->blocks, &s->nblocks, id, field_int(json, len, "ts"));
 }
 
 static void load_blocks(puddle_streams *s)
 {
-    size_t len;
-    char *text = read_state(s, "blocks.tsv", &len);
-    if (!text)
-        return;
-    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *tab = strchr(line, '\t');
-        if (!tab)
-            continue;
-        *tab = '\0';
-        if (!puddle_id_valid(line))
-            continue;
-        blocked *n = (blocked *)realloc(s->blocks, (s->nblocks + 1) * sizeof *n);
-        if (!n)
-            break;
-        s->blocks = n;
-        memcpy(s->blocks[s->nblocks].id, line, PUDDLE_USER_ID_LEN + 1);
-        s->blocks[s->nblocks].ts = atoll(tab + 1);
-        s->nblocks++;
-    }
-    free(text);
+    puddle_account_each(s->account, "block", load_block, s);
 }
 
-static int save_reads(puddle_streams *s)
+static int load_read(void *user, const char *id, const char *json, size_t len)
 {
-    char *buf = (char *)malloc(s->nreads * (PUDDLE_USER_ID_LEN + 24) + 1);
-    if (!buf)
-        return -1;
-    size_t n = 0;
-    for (size_t i = 0; i < s->nreads; i++)
-        n += (size_t)snprintf(buf + n, PUDDLE_USER_ID_LEN + 24, "%s\t%lld\n", s->reads[i].id, (long long)s->reads[i].ts);
-    int rc = write_state_file(s, "read.tsv", buf, n);
-    free(buf);
-    return rc;
+    puddle_streams *s = (puddle_streams *)user;
+    return load_pair(&s->reads, &s->nreads, id, field_int(json, len, "at"));
 }
 
 static void load_reads(puddle_streams *s)
 {
-    size_t len;
-    char *text = read_state(s, "read.tsv", &len);
-    if (!text)
-        return;
-    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *tab = strchr(line, '\t');
-        if (!tab)
-            continue;
-        *tab = '\0';
-        if (!puddle_id_valid(line))
-            continue;
-        blocked *n = (blocked *)realloc(s->reads, (s->nreads + 1) * sizeof *n);
-        if (!n)
-            break;
-        s->reads = n;
-        memcpy(s->reads[s->nreads].id, line, PUDDLE_USER_ID_LEN + 1);
-        s->reads[s->nreads].ts = atoll(tab + 1);
-        s->nreads++;
-    }
-    free(text);
+    puddle_account_each(s->account, "stream-read", load_read, s);
 }
 
 int64_t puddle_streams_read_marker(puddle_streams *s, const char *id)
@@ -538,14 +522,11 @@ int puddle_streams_set_read_marker(puddle_streams *s, const char *id, int64_t ts
         s->mu.unlock(); /* never backwards */
         return 0;
     }
-    if (at) {
-        int64_t old = at->ts;
+    if (puddle_account_raise(s->account, "stream-read", id, "at", ts_ms) != 0) {
+        seterr(err, errlen, "cannot save: %s", strerror(errno));
+        rc = -1;
+    } else if (at) {
         at->ts = ts_ms;
-        if (save_reads(s) != 0) {
-            at->ts = old;
-            seterr(err, errlen, "cannot save: %s", strerror(errno));
-            rc = -1;
-        }
     } else {
         blocked *n = (blocked *)realloc(s->reads, (s->nreads + 1) * sizeof *n);
         if (!n) {
@@ -556,39 +537,32 @@ int puddle_streams_set_read_marker(puddle_streams *s, const char *id, int64_t ts
             memcpy(s->reads[s->nreads].id, id, PUDDLE_USER_ID_LEN + 1);
             s->reads[s->nreads].ts = ts_ms;
             s->nreads++;
-            if (save_reads(s) != 0) {
-                s->nreads--;
-                seterr(err, errlen, "cannot save: %s", strerror(errno));
-                rc = -1;
-            }
         }
     }
     s->mu.unlock();
     return rc;
 }
 
+static int load_invite(void *user, const char *tok, const char *json, size_t len)
+{
+    puddle_streams *s = (puddle_streams *)user;
+    int64_t c = field_int(json, len, "created"), e = field_int(json, len, "expires"), had = field_int(json, len, "uses");
+    int left = (int)had - puddle_account_uses(s->account, "invite", tok);
+    if (s->ninvites >= PUDDLE_MAX_INVITES || !puddle_invite_token_valid(tok) || c < 0 || e < 0 || had < 1 || had > 1000 || left < 1)
+        return 0;
+    puddle_invite inv;
+    memset(&inv, 0, sizeof inv);
+    snprintf(inv.token, sizeof inv.token, "%s", tok);
+    inv.created_ms = c;
+    inv.expires_ms = e;
+    inv.uses = left;
+    s->invites[s->ninvites++] = inv;
+    return 0;
+}
+
 static void load_invites(puddle_streams *s)
 {
-    size_t len;
-    char *text = read_state(s, "invites.tsv", &len);
-    if (!text)
-        return;
-    for (char *save = NULL, *line = strtok_r(text, "\n", &save); line && s->ninvites < PUDDLE_MAX_INVITES;
-         line = strtok_r(NULL, "\n", &save)) {
-        puddle_invite inv;
-        char tok[64];
-        long long c, e;
-        int u;
-        if (sscanf(line, "%63[^\t]\t%lld\t%lld\t%d", tok, &c, &e, &u) != 4 || !puddle_invite_token_valid(tok) || u < 1)
-            continue;
-        memset(&inv, 0, sizeof inv);
-        memcpy(inv.token, tok, sizeof inv.token);
-        inv.created_ms = c;
-        inv.expires_ms = e;
-        inv.uses = u;
-        s->invites[s->ninvites++] = inv;
-    }
-    free(text);
+    puddle_account_each(s->account, "invite", load_invite, s);
 }
 
 /* ---- open / close ---- */
@@ -633,7 +607,8 @@ puddle_streams *puddle_streams_open_with(puddle_storage *storage, char *err, siz
         return NULL;
     }
     s->storage = storage;
-    if (puddle_record_each(storage, COLLECTION, load_record, s) != 0) {
+    s->account = puddle_account_of(storage);
+    if (!s->account || puddle_account_each(s->account, KIND, load_record, s) != 0) {
         seterr(err, errlen, "cannot read the stream records: %s", strerror(errno));
         puddle_streams_close(s);
         return NULL;
@@ -644,9 +619,11 @@ puddle_streams *puddle_streams_open_with(puddle_storage *storage, char *err, siz
     load_invites(s);
     char word[32] = "";
     size_t len;
-    char *text = read_state(s, "access-policy", &len);
-    if (text) {
-        sscanf(text, "%31s", word);
+    char *text;
+    if (puddle_account_get(s->account, "setting", "access-policy", &text, &len) == 0) {
+        puddle_span v;
+        if (puddle_json_member(text, len, "value", &v) != 0 || puddle_json_string(v, word, sizeof word) != 0)
+            word[0] = '\0';
         free(text);
     }
     if (puddle_access_parse(word, &s->access) != 0)
@@ -672,7 +649,7 @@ int puddle_streams_take_profiles(puddle_streams *s, puddle_stream_profile_fn fn,
             if (prof.len && fn(user, id, prof.p, prof.len, st.updated_ms) == 0) {
                 size_t n;
                 char *out = encode(&st, &n); /* the same record, now without it */
-                if (out && puddle_record_put(s->storage, COLLECTION, id, out, n) == 0)
+                if (out && puddle_account_put(s->account, KIND, id, out, n) == 0)
                     moved++;
                 else
                     rc = -1;
@@ -737,7 +714,7 @@ static int put_locked(puddle_streams *s, const puddle_stream *st, char *err, siz
         seterr(err, errlen, "cannot encode the stream record");
         return -1;
     }
-    int rc = puddle_record_put(s->storage, COLLECTION, st->id, text, n);
+    int rc = puddle_account_put(s->account, KIND, st->id, text, n);
     free(text);
     if (rc != 0) {
         seterr(err, errlen, "cannot write the stream record for %s: %s", st->id, strerror(errno));
@@ -886,7 +863,7 @@ int puddle_streams_find_provisional(puddle_streams *s, const char *address, pudd
 /* caller holds the lock */
 static void drop_locked(puddle_streams *s, const char *id)
 {
-    puddle_record_remove(s->storage, COLLECTION, id);
+    puddle_account_remove(s->account, KIND, id);
     for (size_t i = 0; i < s->nentries; i++)
         if (!strcmp(s->entries[i].id, id)) {
             memmove(&s->entries[i], &s->entries[i + 1], (s->nentries - i - 1) * sizeof *s->entries);
@@ -1240,10 +1217,10 @@ puddle_access puddle_streams_access(puddle_streams *s)
 
 int puddle_streams_set_access(puddle_streams *s, puddle_access a, char *err, size_t errlen)
 {
-    char text[32];
-    int n = snprintf(text, sizeof text, "%s\n", puddle_access_name(a));
+    char text[64];
+    int n = snprintf(text, sizeof text, "{\"value\":\"%s\"}", puddle_access_name(a));
     s->mu.lock();
-    int rc = write_state_file(s, "access-policy", text, (size_t)n);
+    int rc = puddle_account_put(s->account, "setting", "access-policy", text, (size_t)n);
     if (rc == 0)
         s->access = a;
     else
@@ -1312,17 +1289,18 @@ int puddle_streams_invite_consume(puddle_streams *s, const char *token, int64_t 
         if (CRYPTO_memcmp(s->invites[i].token, token, PUDDLE_INVITE_TOKEN_LEN) == 0)
             hit = i;
     int ok = 0;
-    if (hit != (size_t)-1) {
-        puddle_invite saved[PUDDLE_MAX_INVITES];
-        size_t nsaved = s->ninvites;
-        memcpy(saved, s->invites, sizeof saved);
-        if (--s->invites[hit].uses <= 0)
-            purge_expired(s, now_ms);
-        if (save_invites(s) == 0) {
+    if (hit != (size_t)-1) { /* the use is taken in the account log first (the first ones win, core/account.h); one that isn't
+                              * durable isn't let in */
+        int took = puddle_account_use(s->account, "invite", s->invites[hit].token);
+        if (took == 1) {
             ok = 1;
-        } else { /* could not make the spend durable: don't let it be used */
-            memcpy(s->invites, saved, sizeof saved);
-            s->ninvites = nsaved;
+            if (--s->invites[hit].uses <= 0) {
+                purge_expired(s, now_ms);
+                save_invites(s); /* gone from the log too (if not, it has no uses left there either) */
+            }
+        } else if (took == 0) { /* none left after all */
+            s->invites[hit].uses = 0;
+            purge_expired(s, now_ms);
         }
     }
     s->mu.unlock();

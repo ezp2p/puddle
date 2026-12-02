@@ -3,6 +3,9 @@
 #include "core/levee.h"
 #include "service/levee.h"
 
+#include "core/account.h"
+#include "core/account_import.h"
+#include "events/message.h"
 #include "core/auth.h"
 #include "http/http.h"
 #include "core/identity.h"
@@ -236,6 +239,9 @@ static void migrate(puddle_server *s)
             g_progress(g_progress_user, stage, done, total);
         return 0;
     };
+    h.import_state = [](void *user, int64_t ts, int (*step)(void *, uint64_t, uint64_t), void *ctx, char *err, size_t errlen) {
+        return puddle_account_import_state(((puddle_server *)user)->storage, ts, step, ctx, err, errlen);
+    };
     char err[512] = "";
     int rc = puddle_migrate(s->storage, s->store, &h, s->migration_backup, sizeof s->migration_backup, err, sizeof err);
     if (rc != 0)
@@ -267,6 +273,18 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
     s->store = puddle_store_open_with(s->storage, cfg->data_dir, err, errlen); /* before anything is read: it holds the lock */
     if (!s->store)
         goto fail;
+    { /* what a write cut off (a crash, a flat battery) left behind, to the trash (storage/storage.h) */
+        puddle_trash_report t;
+        if (puddle_storage_trash_leftovers(s->storage, 60 * 1000, &t) != 0)
+            puddle_log(PUDDLE_LOG_WARN, "some unfinished files left by an earlier run could not be moved to the trash");
+        if (t.moved || t.duplicates)
+            puddle_log(PUDDLE_LOG_INFO, "moved %llu unfinished file%s (%llu bytes) left by an earlier run to %s/%s%s", (unsigned long long)t.moved,
+                       t.moved == 1 ? "" : "s", (unsigned long long)t.moved_bytes, cfg->data_dir, PUDDLE_TRASH_DIR,
+                       t.duplicates ? " (and deleted some it had already)" : "");
+        if (t.files)
+            puddle_log(PUDDLE_LOG_INFO, "the trash (%s/%s) holds %llu file%s, %llu bytes: nothing in it is needed, empty it when you like",
+                       cfg->data_dir, PUDDLE_TRASH_DIR, (unsigned long long)t.files, t.files == 1 ? "" : "s", (unsigned long long)t.bytes);
+    }
     if (hk) {
         puddle_storage_set_history_key(s->storage, hk);
         int sealed = puddle_storage_seal_pending(s->storage);
@@ -293,10 +311,38 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
                cfg->data_dir, puddle_migrate_version(s->storage, NULL), PUDDLE_SCHEMA_VERSION);
         goto fail;
     }
-    if (hk)
+    { /* every event of the account log is signed by this identity (core/account.h) */
+        puddle_account *acct = puddle_account_of(s->storage);
+        if (!acct) {
+            seterr(err, errlen, "cannot read the account log in %s", cfg->data_dir);
+            goto fail;
+        }
+        puddle_account_set_signer(
+            acct,
+            [](void *user, const char *event, size_t len, char *out, size_t outlen) {
+                char sig[PUDDLE_SIG_TEXT_MAX];
+                if (puddle_text_sign((puddle_identity *)user, "puddle-account-v1\n", event, len, sig) != 0 || strlen(sig) >= outlen)
+                    return -1;
+                memcpy(out, sig, strlen(sig) + 1);
+                return 0;
+            },
+            s->identity);
+    }
+    if (hk) {
         migrate(s);
-    else
+    } else {
         puddle_migrate_unkeyed(s->storage);
+        if (puddle_legacy_state(s->storage) > 0) { /* the account log needs no key: brought in now, encrypted later */
+            char why[300] = "";
+            if (puddle_account_import_state(s->storage, puddle_wall_ms(), NULL, NULL, why, sizeof why) != 0)
+                puddle_log(PUDDLE_LOG_WARN, "could not bring state/ into the account log: %s", why);
+        }
+    }
+    if (puddle_legacy_state(s->storage) > 0) { /* what is in state/ is read from the account log now: without it, it would be lost */
+        seterr(err, errlen, "%s/state could not be brought into the account log (see the log above): not starting without it",
+               cfg->data_dir);
+        goto fail;
+    }
     char old_default[PUDDLE_PROFILE_ID_MAX + 1];
     s->profiles = puddle_profiles_open_with(cfg, s->storage, old_default, err, errlen);
     if (!s->profiles)

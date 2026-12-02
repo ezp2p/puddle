@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 static int failures;
@@ -156,6 +157,37 @@ static void contract(puddle_storage *s)
     free(data);
 }
 
+/* a file at `rel` under `root`, as a killed write leaves it; `old`: last changed an hour ago */
+static void leave(const char *root, const char *rel, const char *bytes, size_t n, int old)
+{
+    char p[800], dir[800];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+    snprintf(dir, sizeof dir, "%s", p);
+    *strrchr(dir, '/') = '\0';
+    puddle_mkdir_p(dir);
+    FILE *f = fopen(p, "wb");
+    if (f) { fwrite(bytes, 1, n, f); fclose(f); }
+    if (old) {
+        struct timeval tv[2];
+        gettimeofday(&tv[0], NULL);
+        tv[0].tv_sec -= 3600;
+        tv[1] = tv[0];
+        utimes(p, tv);
+    }
+}
+
+static int file_is(const char *root, const char *rel, const char *want)
+{
+    char p[800], buf[256];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return strcmp(buf, want) == 0;
+}
+
 int main(void)
 {
     const char *base = getenv("TMPDIR");
@@ -207,6 +239,36 @@ int main(void)
     seen all = { 0 };
     CHECK(puddle_record_each(f, "streams", collect, &all) == 0 && all.n == 1 && has(&all, "alice"));
     puddle_storage_close(f);
+
+    /* the trash can: temporary files a kill left behind are moved to trash/, named for where they were; one the trash has
+     * already is deleted; one being written now is left alone; and nothing else is touched */
+    driver = "files (trash)";
+    f = puddle_storage_open_files(root, err, sizeof err);
+    CHECK(puddle_blob_put(f, "files/big", "the whole file", 14) == 0);
+    leave(root, "files/.tmp-blob-1-1", "half of it", 10, 1);
+    leave(root, "chats/abc/.tmp-blob-2-7", "a day, half", 11, 1);
+    leave(root, "media/.tmp-blob-3-3", "still writing", 13, 0); /* changed just now */
+    puddle_trash_report r;
+    CHECK(puddle_storage_trash_leftovers(f, 60 * 1000, &r) == 0);
+    CHECK(r.moved == 2 && r.moved_bytes == 21 && r.duplicates == 0 && r.files == 2 && r.bytes == 21);
+    CHECK(file_is(root, "trash/files--tmp-blob-1-1", "half of it"));
+    CHECK(file_is(root, "trash/chats--abc--tmp-blob-2-7", "a day, half"));
+    CHECK(file_is(root, "media/.tmp-blob-3-3", "still writing"));
+    char *got;
+    size_t glen;
+    CHECK(puddle_blob_get(f, "files/big", 100, &got, &glen) == 0 && glen == 14);
+    free(got);
+    /* again: the same name in the trash already, other bytes: a second name; the same bytes as one in it: deleted */
+    leave(root, "files/.tmp-blob-1-1", "other half", 10, 1);
+    leave(root, "files/.tmp-9-9", "half of it", 10, 1);
+    CHECK(puddle_storage_trash_leftovers(f, 60 * 1000, &r) == 0 && r.moved == 1 && r.duplicates == 1 && r.files == 3 && r.bytes == 31);
+    snprintf(path, sizeof path, "%s/files/.tmp-9-9", root);
+    CHECK(!puddle_path_exists(path));
+    CHECK(file_is(root, "trash/files--tmp-blob-1-1-2", "other half"));
+    puddle_storage_close(f);
+    puddle_storage *mem = puddle_storage_open_memory();                                         /* memory: nothing to do */
+    CHECK(puddle_storage_trash_leftovers(mem, 0, &r) == 0 && r.moved == 0 && r.files == 0);
+    puddle_storage_close(mem);
 
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);

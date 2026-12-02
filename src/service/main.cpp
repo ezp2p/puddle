@@ -941,7 +941,7 @@ serve:;
             OPENSSL_cleanse(hk, sizeof hk);
         unlocked = have;
     }
-    /* encrypting what an install kept before (storage/migrate.h) can take a while: a line at each tenth */
+    /* bringing a data folder up to date (storage/migrate.h) can take a while: a line at each tenth */
     puddle_server_on_progress(
         [](void *, const char *stage, uint64_t done, uint64_t total) {
             static int last = -1;
@@ -955,6 +955,9 @@ serve:;
                 puddle_log(PUDDLE_LOG_INFO, "encrypting what was kept before: %d%%", tenth * 10);
             else if (strcmp(stage, "chats") == 0)
                 puddle_log(PUDDLE_LOG_INFO, "moving chats to their new folders: %llu of %llu", (unsigned long long)done,
+                           (unsigned long long)total);
+            else if (strcmp(stage, "account") == 0)
+                puddle_log(PUDDLE_LOG_INFO, "bringing state/ into the account log: %llu of %llu", (unsigned long long)done,
                            (unsigned long long)total);
         },
         NULL);
