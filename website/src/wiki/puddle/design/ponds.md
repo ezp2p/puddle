@@ -19,6 +19,17 @@ Puddle always opens the connection.
 A Pond is not a stream. It does not take part in the stream flow (asking, `access/result` callbacks, the outbox). The
 Puddle keeps a record of each Pond it has joined, and calls the Pond directly.
 
+## A Pond that couldn't prove itself
+
+([ezp2p/pond#59](https://github.com/ezp2p/pond/issues/59); for people: [When a Pond can't prove itself](/wiki/pond/warning/).) While a
+Pond is `not_proven`, the Puddle sends it only `GET /pond/v1/info`, which carries nothing of the owner's. A good receipt ends the
+doubt. Being out of reach doesn't. What the owner sends meanwhile is asked about first, then refused as `502 not_proven`. A
+restart forgets the doubt until the first answer.
+
+`POST /api/v1/ponds/{pond}/trust {code}` trusts other keys. The code is `<the Pond's id>-<its sealing key, base32>` (`pondctl key
+code`). The Puddle seals `/info` to that key. Only its holder can open that and answer, and the answer gives the signing key. The
+id must be the same, and the keys must be that Pond's (its first key, or a valid chain). They replace the ones held.
+
 ## Joining
 
 The owner pastes a `pond://host[:port]?invite=<token>` link and chooses a profile for the place `pond:<pond id>`.

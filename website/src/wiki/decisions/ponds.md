@@ -117,3 +117,14 @@ Decided 2026-12-04 ([ezp2p/pond#58](https://github.com/ezp2p/pond/issues/58)):
 
 **Limit, accepted:** a Puddle that has never heard of the backup key can be fooled by someone who has the old key and has taken over
 the address.
+
+## A Pond whose key doesn't match
+
+Decided 2026-12-04 ([ezp2p/pond#59](https://github.com/ezp2p/pond/issues/59)): the owner can trust another key, **after a check**.
+
+How it was built:
+
+- The check is a code from the operator, given some other way. It names the Pond's id and its sealing key. Only a Pond that has that
+  key is trusted.
+- It works only while the Pond is `not_proven`, and only for a Pond with the same id.
+- A Pond that lost its first key has another id. It is a different Pond, and needs an invite.
