@@ -16,6 +16,7 @@ add_library(puddle_proto STATIC
   src/keys.cpp
   src/reqsig.cpp
   src/seal.cpp
+  src/unlock.cpp
 )
 target_include_directories(puddle_proto PUBLIC include)
 target_compile_features(puddle_proto PRIVATE cxx_std_17)

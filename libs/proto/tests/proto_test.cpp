@@ -1,5 +1,5 @@
 /* libpuddle-proto against the protocol's vectors (../vectors), RFC 9180's own, and round trips of everything else.
- * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json, chains.json and history.json afresh (only when the protocol
+ * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json, chains.json, history.json and unlock.json afresh (only when the protocol
  * changes). */
 
 #include "puddle_proto.h"
@@ -665,6 +665,71 @@ static void test_history(void)
     CHECK(str(t, n, "passphrase_key") == hexs(pkw, 32) && str(t, n, "secret_key") == hexs(skw, 32));
 }
 
+/* ------------------------------------------------------------------ unlocking from a device */
+
+static void test_unlock(void)
+{
+    unsigned char idseed[32], useed[32], upub[32], esk[32], epk[32], hk[32], kw[32], sk_e[32], got[32], enc[32], ct[48], idpub[32];
+    for (int i = 0; i < 32; i++) {
+        idseed[i] = (unsigned char)(i + 1);
+        useed[i] = (unsigned char)(i * 5 + 2);
+        esk[i] = (unsigned char)(i * 3 + 7);
+        hk[i] = (unsigned char)(i * 11 + 3);
+        kw[i] = (unsigned char)(i * 13 + 4);
+        sk_e[i] = (unsigned char)(i * 17 + 9);
+    }
+    char id[PP_ID_LEN + 1], kid[PP_HISTORY_KID_LEN + 1], cert[PP_UNLOCK_SIG_LEN + 1], offer[PP_UNLOCK_SIG_LEN + 1];
+    CHECK(pp_ed25519_public(idseed, idpub) == 0 && pp_ed25519_public(useed, upub) == 0 && pp_x25519_public(esk, epk) == 0);
+    pp_key_id_b32("", idpub, id);
+    CHECK(pp_history_kid(hk, kid) == 0);
+    pp_signer s;
+    pp_signer_from_seed(&s, id, idseed);
+    CHECK(pp_unlock_cert_sign(&s, upub, cert) == 0 && strlen(cert) == PP_UNLOCK_SIG_LEN);
+    CHECK(pp_unlock_cert_verify(id, idpub, upub, cert) == 1);
+    CHECK(pp_unlock_cert_verify(id, upub, upub, cert) == 0 && pp_unlock_cert_verify(id, idpub, epk, cert) == 0);
+    CHECK(pp_unlock_cert_verify("nobody", idpub, upub, cert) == 0 && pp_unlock_cert_verify(id, idpub, upub, "") == 0 &&
+          pp_unlock_cert_verify(id, idpub, upub, NULL) == 0);
+    CHECK(pp_unlock_offer_sign(useed, id, kid, epk, offer) == 0 && pp_unlock_offer_verify(upub, id, kid, epk, offer) == 1);
+    CHECK(pp_unlock_offer_verify(upub, id, kid, upub, offer) == 0 && pp_unlock_offer_verify(idpub, id, kid, epk, offer) == 0);
+    CHECK(pp_unlock_offer_verify(upub, id, "00000000000000000000000000000000", epk, offer) == 0);
+    CHECK(pp_unlock_offer_verify(upub, id, kid, epk, cert) == 0); /* one label is not the other */
+    CHECK(pp_unlock_seal(epk, kid, "device", kw, sk_e, enc, ct) == 0);
+    CHECK(pp_unlock_open(esk, kid, "device", enc, ct, got) == 0 && !memcmp(got, kw, 32));
+    CHECK(pp_unlock_open(esk, kid, "passphrase", enc, ct, got) == -1);                         /* the kind counts */
+    CHECK(pp_unlock_open(esk, "00000000000000000000000000000000", "device", enc, ct, got) == -1); /* and the kid */
+    CHECK(pp_unlock_open(sk_e, kid, "device", enc, ct, got) == -1);                            /* another start's key */
+    unsigned char enc2[32], ct2[48];
+    CHECK(pp_unlock_seal(epk, kid, "device", kw, NULL, enc2, ct2) == 0 && memcmp(enc, enc2, 32) != 0 &&
+          pp_unlock_open(esk, kid, "device", enc2, ct2, got) == 0 && !memcmp(got, kw, 32));
+    ct2[0] ^= 1;
+    CHECK(pp_unlock_open(esk, kid, "device", enc2, ct2, got) == -1);
+
+    std::string j = slurp(vectors_dir + "/unlock.json");
+    const char *w = getenv("PP_WRITE_VECTORS");
+    if (w && *w) {
+        j = "{\n  \"about\": \"Unlocking from a device (the wiki's protocol/unlock): the certificate of `unlock_public` by the identity `id`; "
+            "the offer of `offer_public`; and `wrapping_key` sealed to it as `kind` with `ephemeral_secret`. All hex but the texts; "
+            "`certificate` and `offer` are base64.\",\n";
+        auto add = [&](const char *k, const std::string &v, bool last = false) { j += std::string("  \"") + k + "\": \"" + v + (last ? "\"\n}\n" : "\",\n"); };
+        add("id", id); add("identity_seed", hexs(idseed, 32)); add("identity_public", hexs(idpub, 32)); add("unlock_seed", hexs(useed, 32));
+        add("unlock_public", hexs(upub, 32)); add("certificate", cert); add("kid", kid); add("offer_secret", hexs(esk, 32));
+        add("offer_public", hexs(epk, 32)); add("offer", offer); add("kind", "device"); add("wrapping_key", hexs(kw, 32));
+        add("ephemeral_secret", hexs(sk_e, 32)); add("enc", hexs(enc, 32)); add("sealed", hexs(ct, 48), true);
+        FILE *f = fopen((std::string(w) + "/unlock.json").c_str(), "wb");
+        CHECK(f != NULL);
+        if (f) {
+            fwrite(j.data(), 1, j.size(), f);
+            fclose(f);
+        }
+    }
+    CHECK(!j.empty());
+    const char *t = j.c_str();
+    size_t n = j.size();
+    CHECK(str(t, n, "id") == id && str(t, n, "identity_public") == hexs(idpub, 32) && str(t, n, "unlock_public") == hexs(upub, 32));
+    CHECK(str(t, n, "certificate") == cert && str(t, n, "offer") == offer && str(t, n, "kid") == kid);
+    CHECK(str(t, n, "enc") == hexs(enc, 32) && str(t, n, "sealed") == hexs(ct, 48));
+}
+
 int main(int argc, char **argv)
 {
     vectors_dir = argc > 1 ? argv[1] : "../vectors";
@@ -676,6 +741,7 @@ int main(int argc, char **argv)
     test_sealed_request();
     test_pieces();
     test_history();
+    test_unlock();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     else
