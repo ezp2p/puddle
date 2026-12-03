@@ -104,6 +104,7 @@ docker exec pond pondctl info
 - **Update to the newest dev build:** `docker compose pull && docker compose up -d`.
 - **Back up both volumes:** `pond` holds the Pond's key (a new key is a new Pond, and members would have to join again),
   and `db` holds everything else.
+- **Move to a new address:** see [Moving a Pond](/wiki/pond/moving/).
 - **Change a setting:** the container writes `/data/pond.yaml` on its first start and reads it from then on. Copy it
   out with `docker cp pond:/data/pond.yaml .`, edit it, copy it back, and `docker restart pond`.
 

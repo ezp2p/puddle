@@ -766,11 +766,11 @@ part of a member's display name that only one member's has.
 ## `pond.yaml`
 
 ```yaml
-listen: 0.0.0.0           # where pondd listens
+listen: 0.0.0.0           # where pondd listens: one IP address, or a list
 ports:
   chat: 443               # TCP (HTTPS): everything but voice: joining, channels, messages, files, invites
   voice: 443              # UDP: voice and video in voice channels; the chat port's number unless set
-address: pond.example.org # what invite links say, host[:chat port]; the port is left off when it is 443
+address: pond.example.org # how people reach it, host[:chat port], one or a list; the first is what invite links say
 data_dir: /var/lib/pond   # pond.key, cert.pem, key.pem
 threads: 0                # threads answering requests; 0 is one per CPU
 events_wait_ms: 25000     # how long a request for events is held open (the tests shorten it)
@@ -784,6 +784,11 @@ database:
   name: pond
   connections: 16
 ```
+
+**Addresses** (feature `addresses`, [ezp2p/pond#56](https://github.com/ezp2p/pond/issues/56)). When pondd starts and the list in
+`address` isn't the one members were last told, it keeps the list with a larger `seq` (the time, or one more than the last)
+in the `settings` table and sends a `pond` event. `pond` in `/info` carries it too, so a Puddle that missed the event still
+learns. How operators use it: [Moving a Pond](/wiki/pond/moving/).
 
 Unknown settings are an error, so a typo is not silently ignored.
 

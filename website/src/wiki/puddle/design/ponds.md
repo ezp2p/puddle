@@ -59,6 +59,11 @@ If the Pond can't be reached, the status is `unreachable` and the thread backs o
 is not about a channel means the Pond no longer knows us (we were removed). The status becomes `removed`, following
 stops, and what was kept stays readable until the owner leaves.
 
+**A Pond that moves** ([ezp2p/pond#56](https://github.com/ezp2p/pond/issues/56)). A Pond may say where it is reached, the address to
+use first at the front. While connected, the Puddle tries those it puts before the one in use: at once when the list changes,
+then every ten minutes. When the Pond can't be reached, or what answers can't prove it is the Pond, it tries all the others.
+It moves only where `/info` is answered with the Pond's receipt, so a wrong address, or someone else's, changes nothing.
+
 Who answers is proven as described in "Proving who answers" below; when it can't be, nothing is sent. Stopping the Puddle cuts
 any request that is waiting (`puddle_net_opts.on_socket` and `puddle_sock_cut`), so shutting down never waits on a
 Pond.
@@ -346,7 +351,7 @@ stream it already follows.
 
 `core/ponds.cpp`, in `<data_dir>/ponds/<pond id>/`:
 
-- `pond.json`: the Pond as it last told us (with its protocol and features), our cursor, its address and certificate.
+- `pond.json`: the Pond as it last told us (with its protocol and features), our cursor, the address in use, and the newest list of addresses it told us.
 - `members.jsonl`: one member per line, with the profile they chose for the Pond.
 - `<channel id>.jsonl`: the newest messages of a channel, at most 200, with what each says of its files, and when it was last
   edited; what it replies to, its reactions and its mentions (protocol 15). A deleted one is taken out.

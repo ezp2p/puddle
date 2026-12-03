@@ -5,6 +5,7 @@ nav_order: 0
 
 A [Pond]({{ '/pond/' | relative_url }}) is a community server that people join from their Puddle.
 
+- [Moving a Pond]({{ '/wiki/pond/moving/' | relative_url }}): to a new address, without anyone joining again.
 - [Installation]({{ '/wiki/pond/installation/' | relative_url }}): with Docker (the easy way), or building it yourself.
 - [Ports]({{ '/wiki/pond/ports/' | relative_url }}): which ports a Pond uses, what each carries, and running behind a
   reverse proxy.

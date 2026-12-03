@@ -22,6 +22,11 @@ a Puddle. Two members may write to each other privately through it, as letters i
 - **Events**: one request held open on `GET /pond/v1/events?after=<cursor>` (up to 25 seconds). Because the Puddle
   always makes the connection, this works from behind NAT and through a Levee.
 - **What a Pond can do** is in `/pond/v1/info`: `protocol` (a number) and `features` (`files`, ...).
+- **Addresses** (feature `addresses`): `pond` in `/info`, in the answer to a join and in `pond` events may carry
+  `"addresses": {"seq": <n>, "list": ["host[:port]", ...]}`, 1 to 8 of them, the one to use first at the front. A Puddle takes
+  a list only if its `seq` is larger than the last one's, and whole or not at all. It MUST NOT use an address until the Pond
+  has answered there with a good receipt. Nothing signs the list by itself: like everything a Pond says, it is believed for
+  the receipt on the answer that carried it.
 - **Pictures** (protocol 6, feature `pictures`): the Pond's icon and the pictures in members' profiles are images of up to
   1 MiB, named by the SHA-256 of their bytes as `{hash, mime, size}`, exactly as a profile names a picture between
   Puddles (part 03). A member sends one with `POST /pond/v1/pictures` (the bytes) before naming it in its profile; members
