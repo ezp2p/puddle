@@ -42,14 +42,29 @@ fixed release and builds it with MariaDB and Redis support, with one small fix o
 ## Who a Pond is
 
 A Pond has an Ed25519 key, made by `pondctl init`. Its **id** is made the way a Puddle's user id is: the base32 of the
-SHA-256 of the public key, so 52 characters. Puddles sign every request for that id, so a request meant for one Pond
+SHA-256 of its first public key, so 52 characters. Puddles sign every request for that id, so a request meant for one Pond
 can't be replayed to another.
 
-There is no recovery phrase and no key rolling. A Pond that loses `pond.key` is a new Pond.
+The key can be replaced, and the id stays (below). A Pond that loses `pond.key` can't be recovered.
 
 The key also signs the Pond's answers, and a key derived from it seals them (see "Receipts and sealing"), so it is the
 key, not the TLS certificate, that members trust.
-The certificate can change freely; `pond.key` must not.
+The certificate can change freely.
+
+### Replacing the key
+
+([ezp2p/pond#58](https://github.com/ezp2p/pond/issues/58); the steps are in [Replacing a Pond's key](/wiki/pond/key/).) The
+chain in `pond.keys` says how the key came to be what it is ([Ponds](/wiki/protocol/ponds/#replacing-the-key)). `pondctl key
+backup` begins it, and `pondctl key replace` adds to it, which needs the **backup key** as well as `pond.key`. A backup key is 52
+characters of base32, kept only by the operator. Each works once: replacing the key gives the next.
+
+- `pond.keys` is public. `pond.key` must hold the key the chain ends in, or `pondd` won't start.
+- The new key is written as `pond.key.next`, then the chain, then it takes `pond.key`'s place. If that stops halfway, either the
+  old key still stands or the next start finishes it.
+- A wrapped `pond.key` stays wrapped, only for what opened it just then.
+- `pondd` reads its key when it starts, so it is restarted. It then tells members in a `pond` event, if the chain is new.
+- The old key is not kept. A member's request sealed to it can't be opened, but its signature covers it as sent, so the Pond
+  knows who it is from. It answers `421 key_changed` with the chain. Anyone else gets the usual `404`.
 
 ### The key at rest
 

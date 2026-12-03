@@ -94,8 +94,8 @@ docker run -d --name pond --network proxy -p 443:443/udp -v pond:/data \
 
 ## What is kept where
 
-- the `pond` volume (`/data`): `pond.yaml`, and under `data/` the Pond's key (`pond.key`: a Pond with a new key is a
-  different Pond, so keep it), its TLS certificate, and uploaded files.
+- the `pond` volume (`/data`): `pond.yaml`, and under `data/` the Pond's key (`pond.key` and, once there is a
+  [backup key](/wiki/pond/key/), `pond.keys`: keep both), its TLS certificate, and uploaded files.
 
 To keep `pond.key` wrapped, so a copy of the volume alone isn't the Pond ([the key at rest](/wiki/pond/design/#the-key-at-rest)),
 give the container a secret and wrap the key for it once:

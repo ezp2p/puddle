@@ -18,7 +18,8 @@ You can move a Pond to a new address without anyone joining again. Members' Pudd
 4. **Wait about a week** with both addresses working. Puddles that are off learn about the move the next time they connect.
 5. **Remove the old address** from `pond.yaml`, restart the Pond, and turn the old address off.
 
-Keep the same `pond.key`. Members' Puddles know your Pond by its key, not by its address. A new key makes it a different Pond.
+Keep the same `pond.key`. Members' Puddles know your Pond by its key, not by its address. To change the key, see
+[Replacing a Pond's key](/wiki/pond/key/).
 
 ## What happens on members' computers
 

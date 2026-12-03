@@ -103,3 +103,17 @@ The owner's answers, built 2026-11-21:
 | Where the format goes | Protocol part 10, [Letters](/wiki/protocol/letters/), for Levee and Drip to reuse. |
 
 **Why:** the letters are sealed end to end and signed by their authors, so the Pond can neither read nor forge them.
+
+## Replacing a Pond's key
+
+Decided 2026-12-04 ([ezp2p/pond#58](https://github.com/ezp2p/pond/issues/58)):
+
+| Question | Decision |
+|---|---|
+| What must approve a new key? | The old key and a **backup key** the operator keeps off the server. |
+| How does the id stay the same? | It is the hash of the **first key only**. Nobody joins again, and existing Ponds work like new ones. |
+
+**Why:** with the old key alone, whoever stole it could replace it with their own.
+
+**Limit, accepted:** a Puddle that has never heard of the backup key can be fooled by someone who has the old key and has taken over
+the address.

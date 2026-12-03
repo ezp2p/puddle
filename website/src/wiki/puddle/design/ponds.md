@@ -27,8 +27,9 @@ The owner pastes a `pond://host[:port]?invite=<token>` link and chooses a profil
 
 On success the Pond answers with its id, name, channels and the member as it sees them. The Puddle records:
 
-- the Pond, its key (`pond.key`, from protocol 3: refused unless its SHA-256 is the Pond's id) and the certificate it
-  showed (first contact trusts whoever answers, as with a Puddle);
+- the Pond, its key (`pond.key`, from protocol 3: refused unless its SHA-256 is the Pond's id, or it is the key the
+  Pond's chain ends in), and that chain (`keys` in `pond.json`; [Replacing the key](/wiki/protocol/ponds/#replacing-the-key)).
+  The chain is only ever added to. The answer must also give the sealing key that the invite named;
 - the profile choice for `pond:<id>`.
 
 Then it starts following the Pond. An invite the Pond did not accept is `409 invite_refused`; the Pond does not say why.
