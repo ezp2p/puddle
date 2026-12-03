@@ -7,7 +7,7 @@
 # Everything the Puddle keeps (puddle.yaml, profiles.yaml, its certificate, keys and chats) is in the /data volume.
 # See docs/docker.md.
 
-FROM debian:bookworm-slim AS build
+FROM debian:trixie-slim AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake libssl-dev libyaml-dev git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
@@ -26,9 +26,9 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPUDDLE_BUILD_GUI=OFF \
  && cmake --build build --parallel 4 --target puddled \
  && strip build/puddled
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3 libyaml-0-2 \
+ && apt-get install -y --no-install-recommends libssl3t64 libyaml-0-2 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin puddle \
  && mkdir /data && chown puddle:puddle /data && chmod 700 /data
