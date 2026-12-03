@@ -33,6 +33,7 @@ Where a part says MUST, it is a rule an implementation breaks at its peril.
 - [Sealing](/wiki/protocol/sealing/): bodies sealed to keys, so TLS is transport only
 - [Letters](/wiki/protocol/letters/): messages sealed from one Puddle to another and carried by a third, such as a Pond
 - [Storage at rest](/wiki/protocol/storage/): the history key, encrypted blobs and tags, which a person's devices and a Nimbus share
+- [Unlocking from a device](/wiki/protocol/unlock/): how a phone opens a Puddle that started locked
 - [The account log](/wiki/protocol/account/): what an owner decided (friends, blocks, invites, settings, devices) as events every device replays the same way
 
 Why the protocol is its own repository, and why it now has a shared library, is in
