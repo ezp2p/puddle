@@ -121,9 +121,9 @@ in the device's own log. The Nimbus API itself is not specified yet.
 
 ## Choices made
 
-- **scrypt, not Argon2id.** Argon2id is the newer recommendation, but OpenSSL has it only from 3.2, and the Puddle image
-  is built on Debian bookworm's OpenSSL 3.0: the headless Puddles that most need a passphrase couldn't use it. The keyring
-  names the function, so `argon2id` can be added as a new entry later without changing anything else.
+- **scrypt, not Argon2id, for now.** Argon2id is the newer recommendation, but OpenSSL has it only from 3.2, and the Linux
+  downloads are built with Ubuntu 22.04's 3.0. It is to be added once every download supports it. The keyring names the
+  function, so `argon2id` can be added as a new entry without changing anything else.
 - **A random nonce for every frame**, under a key made new for every blob. An append or a rewrite never reuses a
   nonce, which a counter can't promise once a blob is rewritten. With 96-bit random nonces, one blob stays safe for
   about 2³² frames (256 TiB in whole frames); no blob comes near that.

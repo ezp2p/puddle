@@ -204,7 +204,7 @@ arrive while every device is off wait in its inbox, sealed as they came.
 | The owner token | Encrypted with the rest. So a locked Puddle can't be unlocked over the owner API; the phone unlock below is for that. *(2026-12-01)* |
 | What stays readable | `keyring.json` and `identity/chain.jsonl`. The keyring has to be read before anything can be unlocked. The chain is public, rebuilds an identity with the recovery phrase and no backup, and lets a locked Puddle prove who it is to a phone. Someone with a copy of the folder can tell whose it is; encrypting the chain alone would not hide that, since the keyring holds the identity's public encryption key. ([ezp2p/puddle#156](https://github.com/ezp2p/puddle/issues/156)) *(2026-12-03)* |
 | A phone unlocking a Puddle | Yes, built: [Unlocking from a device](/wiki/protocol/unlock/) ([ezp2p/puddle#141](https://github.com/ezp2p/puddle/issues/141)): the phone keeps a wrapping key of its own and seals it to a fresh key the locked Puddle signs, so no passphrase travels. `puddled --unlock` uses the same way. *(2026-12-01)* |
-| Passphrases | scrypt; Argon2id to be assessed ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)). *(2026-12-01)* |
+| Passphrases | scrypt for now. Argon2id once every download supports it, so a passphrase set on one computer works on all of them ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)). *(2026-12-03)* |
 
 ## A changed data folder
 
