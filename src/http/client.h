@@ -64,6 +64,8 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
  * address and port `cfg` listens on, with the owner token from its data folder. `body` is JSON or NULL. Fills `out` as
  * puddle_net_request does (result, status, body, reason), without any signature or sealing: it never leaves the computer. */
 void puddle_owner_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out);
+/* The same with no token, for a Puddle that is locked (service/locked.h): what answers proves itself, or isn't believed. */
+void puddle_open_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out);
 
 /* Would we dial this address? (resolved addresses are checked the same way.) For tests and for callers who
  * want to say no early. */

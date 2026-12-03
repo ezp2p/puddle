@@ -92,7 +92,7 @@ Chats::Chats(QObject *parent)
       members_({ "id", "name", "avatar", "color", "state", "isMe", "friend", "canRemove", "votes", "votesNeeded", "voted" }),
       sidebar_({ "key", "kind", "id", "name", "avatar", "color", "preview", "lastTs", "unread", "state", "members", "note", "invitedBy", "section",
                  "pond", "pondName", "pondIcon" }, nullptr, "key"),
-      devices_({ "id", "name", "state", "check", "created_at", "last_seen" }, nullptr, "id")
+      devices_({ "id", "name", "state", "check", "created_at", "last_seen", "unlock" }, nullptr, "id")
 {
     cacheDir_ = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/avatars";
     fileCacheDir_ = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/files";
@@ -324,6 +324,11 @@ void Chats::setLeveePondVoiceDirect(bool direct)
 
 void Chats::acceptDevice(const QString &id) { post(path("devices", id, "accept"), QJsonObject{}, tr("Could not let that phone in.")); }
 void Chats::declineDevice(const QString &id) { post(path("devices", id, "decline"), QJsonObject{}, tr("Could not turn that phone away.")); }
+void Chats::allowUnlock(const QString &id, bool allow)
+{
+    post(path("devices", id, "unlock"), QJsonObject{ { "allow", allow } },
+         tr("That couldn't be changed. (Your Puddle's data has to be encrypted first.)"));
+}
 void Chats::revokeDevice(const QString &id) { post(path("devices", id, "revoke"), QJsonObject{}, tr("Could not remove that phone.")); }
 
 void Chats::refreshBlocked()

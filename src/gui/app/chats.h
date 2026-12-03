@@ -126,6 +126,7 @@ public:
     Q_INVOKABLE void acceptDevice(const QString &id);
     Q_INVOKABLE void declineDevice(const QString &id);
     Q_INVOKABLE void revokeDevice(const QString &id);
+    Q_INVOKABLE void allowUnlock(const QString &id, bool allow); // may this phone unlock the Puddle when it starts locked?
 
     // The desktop app: put this Puddle behind a Levee, with the levee:// link its operator made, or take it out.
     Q_INVOKABLE void joinLevee(const QString &link);

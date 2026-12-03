@@ -140,6 +140,13 @@ ApplicationWindow {
         backend: root.backend
     }
 
+    // a phone whose Puddle started locked
+    Loader {
+        anchors.fill: parent
+        active: root.backend.phone && root.backend.running && root.backend.phoneLink.locked
+        sourceComponent: PhoneUnlock { link: root.backend.phoneLink }
+    }
+
     // A notification about `who` (a person, a group, or "" for the window itself): the system's own where there is one (macOS),
     // else the tray's message. Either, clicked, opens the window there.
     function notify(title, body, who) {

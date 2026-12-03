@@ -221,7 +221,8 @@ add_library(puddle_service STATIC
   src/service/main.cpp
   src/service/routes.cpp
   src/service/server.cpp
-  src/service/unlock.cpp)
+  src/service/unlock.cpp
+  src/service/locked.cpp)
 target_link_libraries(puddle_service PUBLIC puddle_api puddle_federation)
 
 # --- puddled: headless service (systemd --user, launchd, ...) -----------------
@@ -345,6 +346,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/setup/Setup.qml
         src/gui/qml/setup/Pair.qml
         src/gui/qml/setup/Unlock.qml
+        src/gui/qml/setup/PhoneUnlock.qml
         src/gui/qml/setup/Starting.qml
         src/gui/qml/setup/Welcome.qml
         src/gui/qml/shell/CallBar.qml
@@ -533,6 +535,9 @@ foreach(t http json seal backup levee store storage migrate account keyring file
   # fill new and freed heap memory with garbage, so reading memory nobody wrote shows up as a failure
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165")
 endforeach()
+add_executable(locked_test tests/locked_test.cpp)
+target_link_libraries(locked_test PRIVATE puddle_service)
+add_test(NAME locked COMMAND locked_test)
 # call and groupcall skip (77) when built without libdatachannel
 set_tests_properties(call groupcall PROPERTIES SKIP_RETURN_CODE 77)
 # The Puddle Protocol's vectors, from the submodule third_party/protocol (or PUDDLE_PROTOCOL_DIR)

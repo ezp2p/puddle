@@ -18,10 +18,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace {
+
+/* reading the keyring, changing it and writing it back is one step: a phone and the owner may both be at it */
+std::recursive_mutex g_mu;
 
 constexpr unsigned kDefaultLog2N = 17, kR = 8, kP = 1;
 
@@ -355,6 +359,7 @@ int puddle_keyring_open_secret(puddle_storage *st, const void *secret, size_t le
 int puddle_keyring_set_passphrase(puddle_storage *st, const unsigned char hk[32], const char *passphrase, unsigned log2_n, char *err,
                                   size_t errlen)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
     if (strlen(passphrase) < PUDDLE_PASSPHRASE_MIN) {
         seterr(err, errlen, "a passphrase is at least %d characters", PUDDLE_PASSPHRASE_MIN);
         return -1;
@@ -382,6 +387,7 @@ int puddle_keyring_set_passphrase(puddle_storage *st, const unsigned char hk[32]
 
 int puddle_keyring_set_secret(puddle_storage *st, const unsigned char hk[32], const void *secret, size_t len, char *err, size_t errlen)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
     if (len < PUDDLE_SECRET_MIN) {
         seterr(err, errlen, "a container secret is at least %d bytes", PUDDLE_SECRET_MIN);
         return -1;
@@ -406,6 +412,7 @@ int puddle_keyring_set_secret(puddle_storage *st, const unsigned char hk[32], co
 
 int puddle_keyring_set_keychain(puddle_storage *st, const unsigned char hk[32], char *err, size_t errlen)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
     Ring r;
     if (with_ring(st, hk, r, err, errlen) != 0)
         return -1;
@@ -443,6 +450,7 @@ int puddle_keyring_set_keychain(puddle_storage *st, const unsigned char hk[32], 
 
 int puddle_keyring_reseal(puddle_storage *st, const unsigned char hk[32], const unsigned char enc_pub[32], char *err, size_t errlen)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
     Ring r;
     if (with_ring(st, hk, r, err, errlen) != 0)
         return -1;
@@ -457,8 +465,13 @@ int puddle_keyring_reseal(puddle_storage *st, const unsigned char hk[32], const 
 
 int puddle_keyring_remove(puddle_storage *st, const char *kind, char *err, size_t errlen)
 {
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
     if (!strcmp(kind, "identity")) {
         seterr(err, errlen, "the identity's way in stays: it is how the recovery phrase gets history back");
+        return -1;
+    }
+    if (!strcmp(kind, "device") || !strcmp(kind, "unlock")) {
+        seterr(err, errlen, "phones are taken away one by one, in Settings");
         return -1;
     }
     Ring r;
@@ -486,10 +499,152 @@ int puddle_keyring_kinds(puddle_storage *st, char *out, size_t cap)
     if (load(st, r, NULL, 0) != 0)
         return -1;
     std::string all;
-    for (const auto &e : r.wraps)
-        all += (all.empty() ? "" : ",") + field(e, "kind");
+    bool device = false;
+    for (const auto &e : r.wraps) {
+        std::string kind = field(e, "kind");
+        if (kind == "unlock" || (kind == "device" && device)) /* not a way in; and phones are said once */
+            continue;
+        device = device || kind == "device";
+        all += (all.empty() ? "" : ",") + kind;
+    }
     snprintf(out, cap, "%s", all.c_str());
     return 0;
+}
+
+static int find_device(const Ring &r, const char *device)
+{
+    for (size_t i = 0; i < r.wraps.size(); i++)
+        if (field(r.wraps[i], "kind") == "device" && field(r.wraps[i], "device") == device)
+            return (int)i;
+    return -1;
+}
+
+int puddle_keyring_set_device(puddle_storage *st, const unsigned char hk[32], const char *device, const unsigned char kw[32], char *err,
+                              size_t errlen)
+{
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
+    Ring r;
+    if (!pp_id_valid(device)) {
+        seterr(err, errlen, "that isn't a device");
+        return -1;
+    }
+    if (with_ring(st, hk, r, err, errlen) != 0)
+        return -1;
+    std::string w = wrapped_hex(kw, "device", hk);
+    if (w.empty()) {
+        seterr(err, errlen, "cannot wrap the history key");
+        return -1;
+    }
+    std::string e = entry_json("device", { { "device", device }, { "wrapped", w } });
+    int i = find_device(r, device);
+    if (i >= 0)
+        r.wraps[(size_t)i] = e;
+    else
+        r.wraps.push_back(e);
+    return save(st, r, err, errlen);
+}
+
+int puddle_keyring_remove_device(puddle_storage *st, const char *device, char *err, size_t errlen)
+{
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
+    Ring r;
+    int rc = load(st, r, err, errlen);
+    if (rc != 0)
+        return rc;
+    int i = find_device(r, device);
+    if (i < 0)
+        return 1;
+    r.wraps.erase(r.wraps.begin() + i);
+    return save(st, r, err, errlen);
+}
+
+int puddle_keyring_has_device(puddle_storage *st, const char *device)
+{
+    Ring r;
+    return load(st, r, NULL, 0) == 0 && find_device(r, device) >= 0;
+}
+
+int puddle_keyring_certify(puddle_storage *st, const unsigned char hk[32], const pp_signer *identity, char *err, size_t errlen)
+{
+    std::lock_guard<std::recursive_mutex> hold(g_mu);
+    Ring r;
+    if (with_ring(st, hk, r, err, errlen) != 0)
+        return -1;
+    unsigned char seed[32], pub[32];
+    char cert[PP_UNLOCK_SIG_LEN + 1];
+    int i = find(r, "unlock");
+    bool had = i >= 0 && unhex(field(r.wraps[(size_t)i], "seed"), seed, 32);
+    if ((!had && RAND_bytes(seed, 32) != 1) || pp_ed25519_public(seed, pub) != 0) {
+        seterr(err, errlen, "cannot make an unlock key");
+        return -1;
+    }
+    int rc = 0;
+    if (!had || pp_unlock_cert_verify(identity->id, identity->pub, pub, field(r.wraps[(size_t)i], "cert").c_str()) != 1) {
+        rc = pp_unlock_cert_sign(identity, pub, cert);
+        if (rc != 0)
+            seterr(err, errlen, "cannot certify the unlock key");
+        else {
+            put_entry(r, "unlock", entry_json("unlock", { { "seed", hex(seed, 32) }, { "cert", cert } }));
+            rc = save(st, r, err, errlen);
+        }
+    }
+    OPENSSL_cleanse(seed, sizeof seed);
+    return rc;
+}
+
+int puddle_keyring_unlock_key(puddle_storage *st, unsigned char seed[32], char cert[PP_UNLOCK_SIG_LEN + 1],
+                              char kid[PP_HISTORY_KID_LEN + 1])
+{
+    Ring r;
+    int rc = load(st, r, NULL, 0);
+    if (rc != 0)
+        return rc;
+    int i = find(r, "unlock");
+    if (i < 0)
+        return 1;
+    std::string c = field(r.wraps[(size_t)i], "cert");
+    if (!unhex(field(r.wraps[(size_t)i], "seed"), seed, 32) || c.size() != PP_UNLOCK_SIG_LEN)
+        return -1;
+    snprintf(cert, PP_UNLOCK_SIG_LEN + 1, "%s", c.c_str());
+    snprintf(kid, PP_HISTORY_KID_LEN + 1, "%s", r.kid.c_str());
+    return 0;
+}
+
+int puddle_keyring_open_key(puddle_storage *st, const char *kind, const unsigned char kw[32], unsigned char hk[32])
+{
+    Ring r;
+    if (load(st, r, NULL, 0) != 0)
+        return -1;
+    if (!strcmp(kind, "history")) {
+        if (!same_key(r, kw))
+            return -1;
+        memcpy(hk, kw, 32);
+        return 0;
+    }
+    if (strcmp(kind, "device") != 0 && strcmp(kind, "passphrase") != 0)
+        return -1;
+    for (const auto &e : r.wraps)
+        if (field(e, "kind") == kind && unwrap(r, e, kind, kw, hk) == 0)
+            return 0;
+    return -1;
+}
+
+int puddle_keyring_passphrase_key(puddle_storage *st, const char *passphrase, unsigned char kw[32])
+{
+    Ring r;
+    int rc = load(st, r, NULL, 0);
+    if (rc != 0)
+        return rc;
+    int i = find(r, "passphrase");
+    if (i < 0)
+        return 1;
+    const std::string &e = r.wraps[(size_t)i];
+    unsigned char salt[PUDDLE_UNLOCK_SALT_LEN];
+    int64_t n = number(e, "scrypt", "log2_n"), rr = number(e, "scrypt", "r"), p = number(e, "scrypt", "p");
+    return unhex(field(e, "salt"), salt, sizeof salt) && n >= 0 && rr >= 0 && p >= 0 &&
+                   puddle_passphrase_key(passphrase, strlen(passphrase), salt, (unsigned)n, (unsigned)rr, (unsigned)p, kw) == 0
+               ? 0
+               : -1;
 }
 
 /* a small file's contents, trailing newlines left out */

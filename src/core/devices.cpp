@@ -126,6 +126,8 @@ static int encode_one(const puddle_device *x, char *buf, size_t cap)
     puddle_jw_str(&w, "key", hex);
     puddle_jw_str(&w, "state", state_name(x->state));
     puddle_jw_num(&w, "created", x->created_ms);
+    if (x->may_unlock)
+        puddle_jw_flag(&w, "unlock", 1);
     puddle_jw_end_object(&w);
     return puddle_jw_finish(&w) ? 0 : -1;
 }
@@ -166,6 +168,7 @@ static int load_one(void *user, const char *id, const char *json, size_t len)
         d->damaged = true;
         return 1;
     }
+    x->may_unlock = puddle_json_member(json, len, "unlock", &v) == 0 && v.len == 4 && !memcmp(v.p, "true", 4);
     x->state = !strcmp(st, "active") ? PUDDLE_DEVICE_ACTIVE : PUDDLE_DEVICE_PENDING;
     puddle_device_id(x->pub, x->id);
     if (strcmp(x->id, id) != 0) {
@@ -383,6 +386,23 @@ int puddle_devices_remove(puddle_devices *d, const char *id, int only_pending, c
     }
     d->mu.unlock();
     return rc;
+}
+
+int puddle_devices_allow_unlock(puddle_devices *d, const char *id, int allow, char *err, size_t errlen)
+{
+    std::lock_guard<std::mutex> hold(d->mu);
+    puddle_device *x = find(d, id);
+    if (!x)
+        return 1;
+    if (x->state != PUDDLE_DEVICE_ACTIVE)
+        return 2;
+    int was = x->may_unlock;
+    x->may_unlock = allow ? 1 : 0;
+    if (save(d, err, errlen) != 0) {
+        x->may_unlock = was;
+        return -1;
+    }
+    return 0;
 }
 
 void puddle_devices_seen(puddle_devices *d, const char *id, int64_t now_ms)

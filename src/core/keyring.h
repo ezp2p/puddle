@@ -10,11 +10,16 @@
  *   keychain    a key the operating system keeps for this user (platform/keychain.h): nothing to type
  *   passphrase  scrypt of a passphrase
  *   secret      a secret given to a container, from a file
+ *   device      a paired phone's own random key, one entry for each phone the owner lets unlock it (service/locked.h)
+ * and one entry that is not a way in: `unlock`, the Ed25519 key a locked Puddle signs with, in the clear, and the identity's
+ * certificate for it.
  *
  * Opening one gives the history key, which storage then uses (puddle_storage_set_history_key). Changing the ways in rewrites
  * only keyring.json, and needs the history key (an unlocked Puddle). A kind this version doesn't know is kept as it is. */
 
 #include "storage/storage.h"
+
+#include <puddle_proto.h>
 
 #include <stddef.h>
 
@@ -61,6 +66,25 @@ int puddle_keyring_remove(puddle_storage *st, const char *kind, char *err, size_
 
 /* The kinds there are, comma-separated ("identity,keychain"), for showing. */
 int puddle_keyring_kinds(puddle_storage *st, char *out, size_t cap);
+
+/* ---- unlocking from a device (ezp2p/puddle#141, the wiki's protocol/unlock) ---- */
+
+/* Let the phone `device` (its id) unlock this Puddle with `kw`, a key only it keeps; replaces one it had. 0 or -1 with why. */
+int puddle_keyring_set_device(puddle_storage *st, const unsigned char hk[32], const char *device, const unsigned char kw[32], char *err,
+                              size_t errlen);
+/* Not any more: 0, 1 if it couldn't, -1 with why. */
+int puddle_keyring_remove_device(puddle_storage *st, const char *device, char *err, size_t errlen);
+int puddle_keyring_has_device(puddle_storage *st, const char *device);
+/* The unlock key, made if there is none, certified by the identity as it is now (again after its keys roll). 0 or -1. */
+int puddle_keyring_certify(puddle_storage *st, const unsigned char hk[32], const pp_signer *identity, char *err, size_t errlen);
+/* The unlock key's seed, its certificate, and the keyring's kid. 0; 1 none; -1 damaged. */
+int puddle_keyring_unlock_key(puddle_storage *st, unsigned char seed[32], char cert[PP_UNLOCK_SIG_LEN + 1],
+                              char kid[PP_HISTORY_KID_LEN + 1]);
+/* Open with a wrapping key someone sent: any entry of `kind` ("device" or "passphrase") it opens; `kind` "history": `kw` is the
+ * history key itself, if it is this keyring's. 0, or -1. */
+int puddle_keyring_open_key(puddle_storage *st, const char *kind, const unsigned char kw[32], unsigned char hk[32]);
+/* The wrapping key a passphrase gives here, whether or not it is the right one. 0; 1 no such way in; -1. */
+int puddle_keyring_passphrase_key(puddle_storage *st, const char *passphrase, unsigned char kw[32]);
 
 /* Unlock without asking anyone: a container secret if `secret_file` names one (its contents, trailing newlines left out), then
  * the keychain. 0 and the key in `hk`; 1 if neither could (ask for the passphrase, or wait); -1 with why if one was there and

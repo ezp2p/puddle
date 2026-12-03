@@ -50,6 +50,7 @@ typedef struct {
     char name[PUDDLE_DEVICE_NAME_MAX + 1];
     unsigned char pub[32];
     puddle_device_state state;
+    int may_unlock;           /* the owner lets it unlock this Puddle (core/keyring.h, "device") */
     int64_t created_ms;
     int64_t last_seen_ms;     /* its last request since the Puddle started; 0 if none (not kept on disk) */
 } puddle_device;
@@ -82,6 +83,9 @@ int puddle_devices_accept(puddle_devices *d, const char *id, char *err, size_t e
 /* Forget a device (decline, revoke). With `only_pending`, an accepted one is left alone and 2 is returned.
  * 0, 1 no such device, 2, -1 could not save. */
 int puddle_devices_remove(puddle_devices *d, const char *id, int only_pending, char *err, size_t errlen);
+
+/* May it unlock this Puddle? 0, 1 no such device, 2 not accepted yet, -1 could not save. */
+int puddle_devices_allow_unlock(puddle_devices *d, const char *id, int allow, char *err, size_t errlen);
 
 /* Note a request from it, for the list. */
 void puddle_devices_seen(puddle_devices *d, const char *id, int64_t now_ms);
