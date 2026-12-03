@@ -202,6 +202,7 @@ arrive while every device is off wait in its inbox, sealed as they came.
 | The recovery phrase | Always unlocks it too, wherever a passphrase is asked for: a lost keychain or a forgotten passphrase is never the end. *(2026-12-01)* |
 | A Puddle that can't unlock | Waits, locked, until a phone or `puddled --unlock` opens it, or it is started where it can be. To strangers it answers nothing. *(2026-12-01)* |
 | The owner token | Encrypted with the rest. So a locked Puddle can't be unlocked over the owner API; the phone unlock below is for that. *(2026-12-01)* |
+| What stays readable | `keyring.json` and `identity/chain.jsonl`. The keyring has to be read before anything can be unlocked. The chain is public, rebuilds an identity with the recovery phrase and no backup, and lets a locked Puddle prove who it is to a phone. Someone with a copy of the folder can tell whose it is; encrypting the chain alone would not hide that, since the keyring holds the identity's public encryption key. ([ezp2p/puddle#156](https://github.com/ezp2p/puddle/issues/156)) *(2026-12-03)* |
 | A phone unlocking a Puddle | Yes, built: [Unlocking from a device](/wiki/protocol/unlock/) ([ezp2p/puddle#141](https://github.com/ezp2p/puddle/issues/141)): the phone keeps a wrapping key of its own and seals it to a fresh key the locked Puddle signs, so no passphrase travels. `puddled --unlock` uses the same way. *(2026-12-01)* |
 | Passphrases | scrypt; Argon2id to be assessed ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)). *(2026-12-01)* |
 
@@ -222,17 +223,13 @@ since a Nimbus is run by someone else. *(2026-12-03, [ezp2p/protocol#15](https:/
 1. **The Pond key** ([ezp2p/pond#55](https://github.com/ezp2p/pond/issues/55)): its lock stays optional; replacing a Pond's key or
    address is being worked out there. A Levee's key stays plain by default
    ([ezp2p/levee#22](https://github.com/ezp2p/levee/issues/22)).
-2. **What stays in the clear**, to confirm: `keyring.json` (it is what unlocks the rest) and `identity/chain.jsonl` (it is
-   public, and a copy of it is how an identity is rebuilt from the recovery phrase without a backup). Encrypting the chain
-   would hide whose disk it is, and end recovery from a copy of the chain alone
-   ([ezp2p/puddle#156](https://github.com/ezp2p/puddle/issues/156)).
-3. **The folder's shape** (counts, days, sizes, times), above ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), later).
-4. **Keys in memory**: nothing yet keeps the history key and daily keys out of swap, a hibernation file or a crash dump
+2. **The folder's shape** (counts, days, sizes, times), above ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), later).
+3. **Keys in memory**: nothing yet keeps the history key and daily keys out of swap, a hibernation file or a crash dump
    ([ezp2p/puddle#155](https://github.com/ezp2p/puddle/issues/155), later).
-5. **Unlocking behind a Levee**: a phone can only unlock a Puddle it can reach directly
+4. **Unlocking behind a Levee**: a phone can only unlock a Puddle it can reach directly
    ([limits](/wiki/protocol/unlock/#what-this-doesnt-protect-and-what-it-cant-do-yet)).
-6. **The account log** across devices: sync, test vectors, compaction ([ezp2p/puddle#157](https://github.com/ezp2p/puddle/issues/157), later).
-7. **The Nimbus**, which keeps history it can't read, is to use the same tags (files by `file` tags); its format isn't
+5. **The account log** across devices: sync, test vectors, compaction ([ezp2p/puddle#157](https://github.com/ezp2p/puddle/issues/157), later).
+6. **The Nimbus**, which keeps history it can't read, is to use the same tags (files by `file` tags); its format isn't
    designed yet.
 
 ## Related
