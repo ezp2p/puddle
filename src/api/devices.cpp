@@ -6,8 +6,11 @@
 #include "base/json.h"
 #include "base/log.h"
 #include "core/devices.h"
+#include "core/keyring.h"
 #include "core/link.h"
 #include "core/ratelimit.h"
+
+#include <openssl/crypto.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +28,13 @@ static int member_str(const puddle_call *c, const char *key, char *out, size_t c
                : -1;
 }
 
-static void device_json(puddle_jw *w, const puddle_device *d)
+/* "no"; "allowed": the owner says it may, and it hasn't given its key yet; "set": it can */
+static const char *unlock_state(puddle_ctx *ctx, const puddle_device *d)
+{
+    return !d->may_unlock || !ctx->storage ? "no" : puddle_keyring_has_device(ctx->storage, d->id) ? "set" : "allowed";
+}
+
+static void device_json(puddle_ctx *ctx, puddle_jw *w, const puddle_device *d)
 {
     char check[7];
     puddle_device_check(d->pub, check);
@@ -34,6 +43,7 @@ static void device_json(puddle_jw *w, const puddle_device *d)
     puddle_jw_str(w, "name", d->name);
     puddle_jw_str(w, "state", d->state == PUDDLE_DEVICE_ACTIVE ? "active" : "pending");
     puddle_jw_str(w, "check", check);
+    puddle_jw_str(w, "unlock", unlock_state(ctx, d));
     puddle_jw_num(w, "created_at", d->created_ms);
     if (d->last_seen_ms)
         puddle_jw_num(w, "last_seen", d->last_seen_ms);
@@ -52,7 +62,7 @@ static int list_devices(const puddle_call *c, puddle_jw *w)
     puddle_jw_key(w, "devices");
     puddle_jw_array(w);
     for (size_t i = 0; i < n; i++)
-        device_json(w, &all[i]);
+        device_json(c->ctx, w, &all[i]);
     puddle_jw_end_array(w);
     puddle_jw_end_object(w);
     free(all);
@@ -109,7 +119,7 @@ static int accept_device(const puddle_call *c, puddle_jw *w)
     if (puddle_devices_get(c->ctx->devices, id, &d) != 0)
         return puddle_fail(w, 500, "internal");
     puddle_log(PUDDLE_LOG_INFO, "device '%s' may now use this Puddle", d.name);
-    device_json(w, &d);
+    device_json(c->ctx, w, &d);
     return 200;
 }
 
@@ -118,6 +128,10 @@ static int forget_device(const puddle_call *c, puddle_jw *w, int only_pending)
     char id[PUDDLE_DEVICE_ID_LEN + 1], err[300];
     if (device_ref(c, id) != 0)
         return puddle_fail(w, 400, "bad_request");
+    if (!only_pending && c->ctx->storage && puddle_keyring_remove_device(c->ctx->storage, id, err, sizeof err) < 0) {
+        puddle_log(PUDDLE_LOG_WARN, "device %.12s… can still unlock this Puddle: %s", id, err);
+        return puddle_fail(w, 500, "internal"); /* not half removed */
+    }
     int rc = puddle_devices_remove(c->ctx->devices, id, only_pending, err, sizeof err);
     if (rc == 1)
         return puddle_fail(w, 404, "not_found");
@@ -132,7 +146,63 @@ static int forget_device(const puddle_call *c, puddle_jw *w, int only_pending)
 static int decline_device(const puddle_call *c, puddle_jw *w) { return forget_device(c, w, 1); }
 static int revoke_device(const puddle_call *c, puddle_jw *w) { return forget_device(c, w, 0); }
 
+/* {"allow": true|false}: may this phone unlock the Puddle? Taking it away takes its way in out of the keyring. */
+static int allow_unlock(const puddle_call *c, puddle_jw *w)
+{
+    char id[PUDDLE_DEVICE_ID_LEN + 1], err[300];
+    unsigned char hk[32];
+    puddle_span v;
+    if (device_ref(c, id) != 0 || !puddle_json_valid_object(body_text(c), body_size(c)) ||
+        puddle_json_member(body_text(c), body_size(c), "allow", &v) != 0)
+        return puddle_fail(w, 400, "bad_request");
+    int allow = v.len == 4 && !memcmp(v.p, "true", 4);
+    if (!allow && !(v.len == 5 && !memcmp(v.p, "false", 5)))
+        return puddle_fail(w, 400, "bad_request");
+    if (!c->ctx->storage || puddle_storage_history_key(c->ctx->storage, hk) != 0 || !puddle_keyring_exists(c->ctx->storage))
+        return puddle_fail(w, 409, "not_encrypted");
+    OPENSSL_cleanse(hk, sizeof hk);
+    int rc = puddle_devices_allow_unlock(c->ctx->devices, id, allow, err, sizeof err);
+    if (rc == 1)
+        return puddle_fail(w, 404, "not_found");
+    if (rc == 2)
+        return puddle_fail(w, 409, "not_accepted");
+    if (rc != 0 || (!allow && puddle_keyring_remove_device(c->ctx->storage, id, err, sizeof err) < 0))
+        return puddle_fail(w, 500, "internal");
+    puddle_log(PUDDLE_LOG_INFO, "device %.12s… may %s unlock this Puddle", id, allow ? "now" : "no longer");
+    puddle_device d;
+    if (puddle_devices_get(c->ctx->devices, id, &d) != 0)
+        return puddle_fail(w, 404, "not_found");
+    device_json(c->ctx, w, &d);
+    return 200;
+}
+
 /* ---- the phone's side ---- */
+
+/* {"key": 64 hex}: the key this phone made and keeps, which unlocks the Puddle from now on. Only once the owner allows it. */
+static int unlock_key_post(const puddle_call *c, puddle_jw *w)
+{
+    puddle_device d;
+    char hex[80], err[300];
+    unsigned char kw[32], hk[32];
+    if (puddle_devices_get(c->ctx->devices, c->sender, &d) != 0 || d.state != PUDDLE_DEVICE_ACTIVE || !d.may_unlock)
+        return puddle_fail(w, 404, "not_found");
+    if (member_str(c, "key", hex, sizeof hex) != 0 || strlen(hex) != 64 || puddle_hex_decode(hex, kw, 32) != 0)
+        return puddle_fail(w, 400, "bad_request");
+    int rc = c->ctx->storage && puddle_storage_history_key(c->ctx->storage, hk) == 0
+                 ? puddle_keyring_set_device(c->ctx->storage, hk, d.id, kw, err, sizeof err)
+                 : -1;
+    OPENSSL_cleanse(hex, sizeof hex);
+    OPENSSL_cleanse(kw, sizeof kw);
+    OPENSSL_cleanse(hk, sizeof hk);
+    if (rc != 0)
+        return puddle_fail(w, 500, "internal");
+    if (puddle_devices_get(c->ctx->devices, c->sender, &d) != 0 || !d.may_unlock) { /* taken away meanwhile */
+        puddle_keyring_remove_device(c->ctx->storage, c->sender, err, sizeof err);
+        return puddle_fail(w, 404, "not_found");
+    }
+    puddle_log(PUDDLE_LOG_INFO, "device '%s' can now unlock this Puddle", d.name);
+    return 204;
+}
 
 typedef struct {
     unsigned char pub[32];
@@ -239,6 +309,7 @@ static int status_get(const puddle_call *c, puddle_jw *w)
         return puddle_fail(w, 500, "internal");
     puddle_jw_object(w);
     puddle_jw_str(w, "state", d.state == PUDDLE_DEVICE_ACTIVE ? "active" : "pending");
+    puddle_jw_str(w, "unlock", unlock_state(c->ctx, &d));
     puddle_jw_key(w, "chain");
     puddle_jw_string_n(w, chain, cl);
     puddle_jw_end_object(w);
@@ -252,6 +323,8 @@ const puddle_route puddle_device_routes[] = {
     { "POST", "/api/v1/devices/{device:id}/accept",  PUDDLE_AUTH_LOCAL,  64,   accept_device,  NULL },
     { "POST", "/api/v1/devices/{device:id}/decline", PUDDLE_AUTH_LOCAL,  64,   decline_device, NULL },
     { "POST", "/api/v1/devices/{device:id}/revoke",  PUDDLE_AUTH_LOCAL,  64,   revoke_device,  NULL },
+    { "POST", "/api/v1/devices/{device:id}/unlock",  PUDDLE_AUTH_LOCAL,  64,   allow_unlock,   NULL },
+    { "POST", "/device/v1/unlock",       PUDDLE_AUTH_DEVICE, 256,  unlock_key_post, NULL },
     { "POST", "/device/v1/pair",         PUDDLE_AUTH_PAIR,   4096, pair_post,      pair_key },
     { "GET",  "/device/v1/status",       PUDDLE_AUTH_DEVICE, 0,    status_get,     NULL },
 };

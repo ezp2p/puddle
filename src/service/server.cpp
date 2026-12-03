@@ -27,6 +27,7 @@
 #include "federation/groupflow.h"
 #include "core/conversations.h"
 #include "core/group.h"
+#include "core/keyring.h"
 #include "core/people.h"
 #include "core/streams.h"
 #include "http/tls.h"
@@ -336,6 +337,19 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
             s->identity);
     }
     if (hk) {
+        if (puddle_keyring_exists(s->storage)) { /* so it can prove itself while locked (service/locked.h) */
+            char uid[PUDDLE_USER_ID_LEN + 1], why[300] = "";
+            pp_signer me;
+            puddle_identity_id(s->identity, uid);
+            me.id = uid;
+            puddle_identity_public(s->identity, me.pub, NULL, NULL);
+            me.user = s->identity;
+            me.sign = [](void *user, const void *data, size_t len, unsigned char sig[64]) {
+                return puddle_identity_sign((puddle_identity *)user, data, len, sig);
+            };
+            if (puddle_keyring_certify(s->storage, hk, &me, why, sizeof why) != 0)
+                puddle_log(PUDDLE_LOG_WARN, "a phone won't be able to unlock this Puddle: %s", why);
+        }
         migrate(s);
     } else {
         puddle_migrate_unkeyed(s->storage);

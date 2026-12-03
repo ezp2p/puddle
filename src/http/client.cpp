@@ -451,6 +451,9 @@ done:
 
 /* ---- the owner, at a terminal on this computer ---- */
 
+static void local_request(const puddle_config *cfg, const char *token, const char *method, const char *target, const char *body,
+                          puddle_net_reply *out);
+
 void puddle_owner_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out)
 {
     memset(out, 0, sizeof *out);
@@ -460,7 +463,19 @@ void puddle_owner_request(const puddle_config *cfg, const char *method, const ch
             cfg->data_dir);
         return;
     }
+    local_request(cfg, token, method, target, body, out);
+    OPENSSL_cleanse(token, sizeof token);
+}
 
+void puddle_open_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out)
+{
+    memset(out, 0, sizeof *out);
+    local_request(cfg, "", method, target, body, out);
+}
+
+static void local_request(const puddle_config *cfg, const char *token, const char *method, const char *target, const char *body,
+                          puddle_net_reply *out)
+{
     /* "every interface" is reached on loopback */
     const char *host = !strcmp(cfg->address, "0.0.0.0") || !cfg->address[0] ? "127.0.0.1" : !strcmp(cfg->address, "::") ? "::1" : cfg->address;
     puddle_address addr;
@@ -488,9 +503,9 @@ void puddle_owner_request(const puddle_config *cfg, const char *method, const ch
         char head[1024];
         size_t bl = body ? strlen(body) : 0;
         int hn = snprintf(head, sizeof head,
-                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddled\r\nAuthorization: Bearer %s\r\n"
+                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddled\r\n%s%s%s"
                           "Content-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-                          method, target, addr.address, token, bl);
+                          method, target, addr.address, *token ? "Authorization: Bearer " : "", token, *token ? "\r\n" : "", bl);
         if (hn <= 0 || (size_t)hn >= sizeof head || ssl_send_all(ssl, head, (size_t)hn) != 0 || (bl && ssl_send_all(ssl, body, bl) != 0)) {
             why(out, PUDDLE_NET_FAILED, "could not send the request to %s", addr.address);
             goto done;

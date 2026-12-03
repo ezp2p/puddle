@@ -539,6 +539,11 @@ static int apply_pending(puddle_identity *id, int announce, char *err, size_t er
         if (puddle_storage_history_key(id->st, hk) != 0 || puddle_keyring_reseal(id->st, hk, kenc.pub, why, sizeof why) != 0)
             puddle_log(PUDDLE_LOG_WARN, "keys changed, but the keyring still has the history key sealed to the old ones: the new "
                                         "recovery phrase won't unlock this Puddle's history until it is sealed again");
+        else { /* and the unlock key, certified by the new signing key (if this fails, the next start does it) */
+            pp_signer s;
+            pp_signer_from_seed(&s, h.id, ksign.priv);
+            puddle_keyring_certify(id->st, hk, &s, why, sizeof why);
+        }
         OPENSSL_cleanse(hk, sizeof hk);
     }
     puddle_blob_remove(id->st, jpath);

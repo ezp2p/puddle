@@ -381,6 +381,18 @@ Pane {
                                 text: qsTr("Decline")
                                 onClicked: page.chats.declineDevice(model.id)
                             }
+                            CheckBox {
+                                objectName: "mayUnlock"
+                                visible: model.state !== "pending"
+                                text: model.unlock === "allowed" ? qsTr("May unlock (waiting for the phone)") : qsTr("May unlock")
+                                checked: model.unlock === "set" || model.unlock === "allowed"
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("If your Puddle restarts locked, this phone can unlock it. Whoever can use the phone can, too.")
+                                onToggled: {
+                                    page.chats.allowUnlock(model.id, checked)
+                                    checked = Qt.binding(() => model.unlock === "set" || model.unlock === "allowed") // as the Puddle says
+                                }
+                            }
                             Button {
                                 visible: model.state !== "pending"
                                 text: qsTr("Remove")

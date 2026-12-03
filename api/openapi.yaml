@@ -1268,6 +1268,13 @@ paths:
   /api/v1/devices/{device}/decline:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Turn a waiting phone away; it is forgotten (`409 not_pending` for an accepted one: revoke it)", responses: { "204": { description: Gone } } }
+  /api/v1/devices/{device}/unlock:
+    parameters: [{ $ref: "#/components/parameters/Device" }]
+    post:
+      tags: [devices]
+      summary: "May this phone unlock the Puddle when it starts locked? (`409 not_accepted`, `409 not_encrypted`)"
+      requestBody: { content: { application/json: { schema: { type: object, required: [allow], properties: { allow: { type: boolean } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } }
   /api/v1/devices/{device}/revoke:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Cut a phone off: its next request is a 404. Nothing about the identity changes", responses: { "204": { description: Gone } } }
@@ -1288,6 +1295,24 @@ paths:
         "202": { description: Waiting for the owner, content: { application/json: { schema: { type: object, properties: { device: { type: string }, check: { type: string }, state: { const: pending }, puddle: { type: object, properties: { id: { $ref: "wire/ids.yaml#/$defs/UserId" }, chain: { type: string } } } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Error" }
+  /device/v1/unlock:
+    post:
+      tags: [devices]
+      security: []
+      summary: A phone the owner lets unlock the Puddle gives the key it will do it with
+      requestBody: { content: { application/json: { schema: { type: object, required: [key], properties: { key: { type: string, pattern: "^[0-9a-f]{64}$" } } } } } }
+      responses: { "204": { description: Kept }, "404": { $ref: "#/components/responses/NotFound" } }
+  /unlock/v1:
+    get:
+      tags: [devices]
+      security: []
+      summary: Only while the Puddle is locked - the key to seal to, proven (the wiki's protocol/unlock). `?id=` its user id; else 404
+      responses: { "200": { description: "kid, key, sig, unlock_key, cert, chain" }, "404": { $ref: "#/components/responses/NotFound" } }
+    post:
+      tags: [devices]
+      security: []
+      summary: Unlock it - {kind, enc, sealed}
+      responses: { "204": { description: Unlocked }, "404": { $ref: "#/components/responses/NotFound" } }
   /device/v1/status:
     get:
       tags: [devices]
@@ -1297,7 +1322,7 @@ paths:
         For any phone on the list, waiting or accepted. A phone's handshake: it carries nothing, and its receipt proves which
         certificate is the Puddle's before anything else is sent. After a key roll the chain is how the phone learns the new key.
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, chain: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, chain: { type: string } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---- updates ----

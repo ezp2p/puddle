@@ -71,6 +71,13 @@ public:
     // Ask the Puddle in `link` to pair this phone (`deviceSeed`, a fresh 32-byte key) under `name`.
     void pair(const PairingLink &link, const QString &name, const QByteArray &deviceSeed, std::function<void(const Paired &)> done);
 
+    // ---- a locked Puddle (service/locked.h) ----
+    // Ask whether the Puddle this phone is configured for is waiting to be unlocked. `offer`: what it answered, checked against
+    // the Puddle's id; empty when it isn't locked, can't be reached, or couldn't prove itself.
+    void lockedOffer(std::function<void(const QByteArray &offer)> done);
+    // Unlock it with the key this phone keeps, sealed to the offer. False: it didn't open.
+    void unlock(const QByteArray &offer, const QByteArray &key, std::function<void(bool)> done);
+
     // Make a phone's key: 32 random bytes to keep.
     static QByteArray newDeviceSeed();
     // The device id and check code for a seed.

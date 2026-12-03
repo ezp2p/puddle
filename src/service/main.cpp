@@ -4,11 +4,13 @@
 #include "core/backup.h"
 #include "core/identity.h"
 #include "core/keyring.h"
+#include "core/phrase.h"
 #include "base/json.h"
 #include "base/log.h"
 #include "http/client.h"
 #include "platform/process.h"
 #include "service/server.h"
+#include "service/locked.h"
 #include "service/unlock.h"
 #include "storage/store.h"
 
@@ -56,7 +58,7 @@ static void usage(FILE *out)
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
             "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
-            "                --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
+            "                --unlock | --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
             "  --wait   with no identity yet and no terminal, wait for `puddled --init` to be run (in a\n"
@@ -88,7 +90,8 @@ static void usage(FILE *out)
             "\n"
             "Everything in the data folder is encrypted. A Puddle unlocks with its container secret (unlock_secret_file in\n"
             "puddle.yaml, or PUDDLE_UNLOCK_SECRET_FILE), or the system's keychain, or else asks for its passphrase in the\n"
-            "terminal. With none of those it waits, locked. Your recovery phrase always unlocks it too.\n"
+            "terminal. With none of those it waits, locked, for a phone or --unlock. Your recovery phrase always unlocks it too.\n"
+            "  --unlock unlock the locked Puddle running here: asks for its passphrase (or your recovery phrase)\n"
             "  --unlock-methods\n"
             "           the ways this Puddle unlocks\n"
             "  --passphrase\n"
@@ -240,16 +243,97 @@ static int setup_here(const puddle_config *cfg)
     return 0;
 }
 
-/* Locked, and nobody to ask: say so once, and wait for a stop. (ezp2p/puddle#141 unlocks it from here.) */
-static int wait_locked(void)
+/* Locked, and nobody to ask: wait for a phone the owner lets unlock it, or `puddled --unlock` (service/locked.h), or a stop. 0
+ * unlocked, 1 stopped. */
+static int wait_locked(const puddle_config *cfg)
 {
+    char err[512] = "";
+    unsigned char hk[32];
     puddle_on_stop_signal(on_stop);
-    puddle_log(PUDDLE_LOG_WARN, "locked: this Puddle's data is encrypted and nothing here could unlock it. Start it in a terminal to "
-                                "type its passphrase, or give it a container secret (unlock_secret_file in puddle.yaml, or "
-                                "PUDDLE_UNLOCK_SECRET_FILE). It answers nothing until then.");
-    while (!g_stop)
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    return 0;
+    puddle_log(PUDDLE_LOG_WARN, "locked: this Puddle's data is encrypted and nothing here could unlock it. Unlock it from a phone that "
+                                "may, run `puddled --unlock` here, or start it in a terminal to type its passphrase. (A container "
+                                "secret lets it start by itself: unlock_secret_file in puddle.yaml, or PUDDLE_UNLOCK_SECRET_FILE.)");
+    int rc = puddle_locked_serve(cfg, [] { return g_stop ? 1 : 0; }, hk, err, sizeof err);
+    OPENSSL_cleanse(hk, sizeof hk); /* remembered for the process */
+    if (rc == 0) {
+        puddle_log(PUDDLE_LOG_INFO, "unlocked");
+        return 0;
+    }
+    if (rc < 0) {
+        puddle_log(PUDDLE_LOG_WARN, "%s. Waiting, locked.", err);
+        while (!g_stop)
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    return 1;
+}
+
+/* --unlock: open the locked Puddle running here. The passphrase (or recovery phrase) is turned into a key in this process, and
+ * only that key is sent, sealed to the one the Puddle made at this start. */
+static int unlock_running(const puddle_config *cfg)
+{
+    char err[512] = "", typed[512] = "", target[100], body[600], why[200];
+    unsigned char kw[32];
+    const char *kind = "passphrase";
+    char *chain = NULL;
+    size_t cl = 0;
+    puddle_chain_head head;
+    puddle_unlock_offer offer;
+    puddle_net_reply r;
+    int rc = 1;
+    puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, sizeof err);
+    if (!st || puddle_blob_get(st, "identity/chain.jsonl", 0, &chain, &cl) != 0 ||
+        puddle_chain_verify(chain, cl, NULL, &head, why, sizeof why) != 0) {
+        fprintf(stderr, "puddled: there is no identity to unlock in %s.\n", cfg->data_dir);
+        free(chain);
+        puddle_storage_close(st);
+        return 1;
+    }
+    free(chain);
+    snprintf(target, sizeof target, "/unlock/v1?id=%s", head.id);
+    puddle_open_request(cfg, "GET", target, NULL, &r);
+    if (r.result != PUDDLE_NET_OK)
+        fprintf(stderr, "puddled: %s\n", r.reason);
+    else if (r.status != 200 || !r.body)
+        fprintf(stderr, "puddled: this Puddle isn't waiting to be unlocked.\n");
+    else if (puddle_unlock_offer_read(r.body, r.body_len, head.id, &offer) != 0)
+        fprintf(stderr, "puddled: what answered couldn't prove it is this Puddle, so nothing was sent to it.\n");
+    else
+        rc = 0;
+    puddle_net_reply_free(&r);
+    if (rc == 0) {
+        rc = 1;
+        if (read_secret("Passphrase to unlock this Puddle (or your recovery phrase): ", typed, sizeof typed) == 0) {
+            int k;
+            if (puddle_phrase_parse(typed, NULL) == PUDDLE_PHRASE_OK) { /* opens the history key itself */
+                unsigned char sk[32], pk[32];
+                kind = "history";
+                k = puddle_identity_phrase_enc(typed, sk, pk, err, sizeof err) == 0 ? puddle_keyring_open_identity(st, sk, kw, err, sizeof err) : -1;
+                OPENSSL_cleanse(sk, sizeof sk);
+            } else {
+                k = puddle_keyring_passphrase_key(st, typed, kw);
+                if (k == 1)
+                    snprintf(err, sizeof err, "this Puddle has no passphrase to unlock with: type your recovery phrase");
+                else if (k != 0)
+                    snprintf(err, sizeof err, "the keyring is damaged");
+            }
+            if (k != 0)
+                fprintf(stderr, "puddled: %s\n", err);
+            else if (puddle_unlock_body(&offer, kind, kw, body, sizeof body)) {
+                puddle_open_request(cfg, "POST", target, body, &r);
+                if (r.result != PUDDLE_NET_OK)
+                    fprintf(stderr, "puddled: %s\n", r.reason);
+                else if (r.status == 204)
+                    printf("Unlocked.\n"), rc = 0;
+                else
+                    fprintf(stderr, "puddled: that didn't unlock it.\n");
+                puddle_net_reply_free(&r);
+            }
+        }
+    }
+    OPENSSL_cleanse(typed, sizeof typed);
+    OPENSSL_cleanse(kw, sizeof kw);
+    puddle_storage_close(st);
+    return rc;
 }
 
 /* The ways in there are, and changing them: --unlock-methods, --passphrase, --add-secret, --forget KIND. */
@@ -789,7 +873,7 @@ int main(int argc, char **argv)
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
     int pair = 0, levee = 0, leave_levee = 0;
     const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
-    int show_token = 0;
+    int show_token = 0, unlock = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
             path = argv[++i];
@@ -817,6 +901,8 @@ int main(int argc, char **argv)
             show_token = 1;
         } else if (!strcmp(argv[i], "--unlock-methods")) {
             ways = "list";
+        } else if (!strcmp(argv[i], "--unlock")) {
+            unlock = 1;
         } else if (!strcmp(argv[i], "--passphrase")) {
             ways = "passphrase";
         } else if (!strcmp(argv[i], "--add-secret")) {
@@ -843,10 +929,12 @@ int main(int argc, char **argv)
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
     if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) +
-            (ways != NULL) + show_token > 1) {
+            (ways != NULL) + show_token + unlock > 1) {
         usage(stderr);
         return 2;
     }
+    if (unlock)
+        return unlock_running(&cfg);
     if (ways)
         return unlock_methods(&cfg, ways);
     if (show_token) { /* for scripts at this computer (curl to the owner API); it is encrypted with the rest */
@@ -929,8 +1017,11 @@ serve:;
     unlocked = unlock_here(&cfg);
     if (unlocked == 2 && setup_here(&cfg) == 0) /* from before encryption: encrypted now, if it can be */
         unlocked = 0;
-    if (unlocked == 1)
-        return wait_locked();
+    if (unlocked == 1) {
+        if (wait_locked(&cfg) != 0)
+            return 0;
+        unlocked = 0;
+    }
     if (unlocked < 0)
         return 1;
     {
