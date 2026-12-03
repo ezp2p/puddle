@@ -23,7 +23,7 @@ uses, so the question can be answered quickly the next time it comes up.
 | History kept on disk and on a Nimbus | **ChaCha20-Poly1305** in 64 KiB frames, keys from **HKDF-SHA256** | [Storage at rest](/wiki/protocol/storage/) |
 | Tags a Nimbus files history under | **HMAC-SHA256** | [Storage at rest](/wiki/protocol/storage/) |
 | The history key, for each way in | sealed with HPKE to the identity's X25519 key, or wrapped with ChaCha20-Poly1305 | [Storage at rest](/wiki/protocol/storage/) |
-| Passphrase → key | **scrypt** (N = 2¹⁷, r = 8, p = 1); Argon2id being assessed ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)) | [Storage at rest](/wiki/protocol/storage/) |
+| Passphrase → key | **scrypt** (N = 2¹⁷, r = 8, p = 1); Argon2id later ([ezp2p/protocol#16](https://github.com/ezp2p/protocol/issues/16)) | [Storage at rest](/wiki/protocol/storage/) |
 | Backups | sealed to the identity's key, as above | [Backup](/wiki/puddle/design/backup/) |
 | TLS certificate a Puddle, Pond or Levee makes for itself | **ECDSA P-256**, self-signed | [TLS](/wiki/encryption/tls/) |
 | Voice and video calls (WebRTC: DTLS-SRTP) | ECDSA P-256 certificates, libdatachannel's default | [Calls](/wiki/protocol/calls/) |
