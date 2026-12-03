@@ -62,6 +62,11 @@ int puddle_pond_voice_call(puddle_ctx *ctx, const char *pond, const char *target
 /* Leave: tell the Pond (if it can be reached; we leave either way) and forget it, with what was kept of it. 0, or -1 "no_pond". */
 int puddle_pond_leave(puddle_ctx *ctx, const char *pond, const char **code);
 
+/* The owner checked a Pond that couldn't prove itself (pond#59): `check_code` is "<the Pond's id>-<its sealing key, base32>", from
+ * its operator (`pondctl key code`). 0, or -1 with `code`: "no_pond", "not_needed" (nothing is wrong with it), "bad_code",
+ * "other_pond" (the code is for a Pond with another id), "code_refused" (what is there can't answer to it), "unreachable". */
+int puddle_pond_trust(puddle_ctx *ctx, const char *pond, const char *check_code, const char **code);
+
 /* The profile chosen for "pond:<id>" changed: tell that Pond, soon (its follower carries it). 0, or -1 if we are not in it. */
 int puddle_pond_profile_push(puddle_ctx *ctx, const char *pond);
 

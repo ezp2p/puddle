@@ -2098,6 +2098,35 @@ void puddle_ponds_set_status(puddle_ponds *p, const char *id, const char *status
     }
 }
 
+int puddle_ponds_doubted(puddle_ponds *p, const char *id)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    return it != p->ponds.end() && it->second.status == "not_proven";
+}
+
+int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal_key[32], const char *info, size_t len)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    Pond &pd = it->second, fresh;
+    fresh.id = pd.id;
+    Member me;
+    std::vector<Channel> channels;
+    char want[65];
+    puddle_hex_encode(seal_key, 32, want);
+    if (!parse_info(p, info, len, fresh, channels, fresh.me, me) || fresh.me != pd.me || fresh.key.empty() || fresh.seal_key != want)
+        return -1;
+    pd.key = fresh.key, pd.seal_key = fresh.seal_key, pd.keys = fresh.keys;
+    pd.status = "connecting";
+    save_pond(p, pd);
+    p->version++;
+    puddle_log(PUDDLE_LOG_INFO, "ponds: the owner trusts another key for %s, after checking it", pd.id.c_str());
+    return 0;
+}
+
 int puddle_ponds_remove(puddle_ponds *p, const char *id)
 {
     std::lock_guard<std::mutex> g(p->mu);

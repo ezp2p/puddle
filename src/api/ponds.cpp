@@ -707,6 +707,22 @@ static int leave_pond(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
+/* {"code": ...}: what the Pond's operator gave the owner to check a Pond that couldn't prove itself (pond#59) */
+static int trust_pond(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    std::string text = b.string("code", 256);
+    const char *code = "internal";
+    if (!c->ctx->courier || !c->ctx->courier->pond_trust || c->ctx->courier->pond_trust(c->ctx, puddle_param(c, "pond"), text.c_str(), &code) != 0) {
+        if (!strcmp(code, "bad_code"))
+            throw Error::badRequest(code);
+        if (!strcmp(code, "not_needed") || !strcmp(code, "other_pond") || !strcmp(code, "code_refused"))
+            throw Error(409, code);
+        throw failure(code);
+    }
+    return 204;
+}
+
 /* Choose which of the owner's profiles the Pond's members see. `profile: null`: none (they see only the id). */
 static int pond_profile(const puddle_call *c, puddle_jw *w)
 {
@@ -856,6 +872,7 @@ const puddle_route puddle_pond_api_routes[] = {
     { "POST", POND "/channels/{channel:num}/seen",                PUDDLE_AUTH_OWNER, 0,     channel_seen,     NULL },
     { "POST", POND "/profile",                                    PUDDLE_AUTH_OWNER, 128,   pond_profile,     NULL },
     { "POST", POND "/leave",                                      PUDDLE_AUTH_OWNER, 64,    leave_pond,       NULL },
+    { "POST", POND "/trust",                                      PUDDLE_AUTH_OWNER, 512,   trust_pond,       NULL },
     { "POST", POND "/offer/accept",                               PUDDLE_AUTH_OWNER, 64,    accept_offer,     NULL },
     { "POST", POND "/offer/decline",                              PUDDLE_AUTH_OWNER, 64,    decline_offer,    NULL },
     { "POST", POND "/admin/pond",                                 PUDDLE_AUTH_OWNER, 8192,  admin_pond,       NULL },

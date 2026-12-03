@@ -1453,6 +1453,21 @@ void Ponds::leave(const QString &pondId)
     });
 }
 
+void Ponds::trust(const QString &pondId, const QString &code)
+{
+    api_->post(QStringLiteral("/api/v1/ponds/%1/trust").arg(pondId), QJsonObject{ { "code", code.trimmed() } }, [this](int status, const QJsonDocument &json) {
+        const QString e = json.object().value("error").toString();
+        emit trustResult(status == 204 ? QString()
+                         : e == QLatin1String("bad_code") ? tr("That isn't a check code. Paste all of it.")
+                         : e == QLatin1String("other_pond") ? tr("That code is for a different Pond. If this Pond lost its key, ask its operator for a new invite.")
+                         : e == QLatin1String("code_refused") ? tr("What's at this Pond's address doesn't match that code. Don't trust it.")
+                         : e == QLatin1String("not_needed") ? tr("This Pond has proved itself again. There's nothing to do.")
+                                                            : why(status, json, tr("check that code")));
+        version_ = -1;
+        refresh();
+    });
+}
+
 void Ponds::setProfile(const QString &pondId, const QString &profile)
 {
     QJsonObject body;

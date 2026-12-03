@@ -236,6 +236,7 @@ public:
     Q_INVOKABLE void purgeMessage(const QString &messageId);
     Q_INVOKABLE void fetchLogFile(const QString &messageId, const QString &fileId); // a file the log shows, to save
     Q_INVOKABLE void leave(const QString &pondId);
+    Q_INVOKABLE void trust(const QString &pondId, const QString &code); // a key checked with the Pond's operator: trustResult
     Q_INVOKABLE void setProfile(const QString &pondId, const QString &profile);
     Q_INVOKABLE QString nameAt(int row) const { return list_.at(row).value("name").toString(); }
     // A member of the open Pond's name, as they chose to appear there (their id's start if they show nothing)
@@ -348,6 +349,7 @@ signals:
     void hasOlderChanged();
     void joiningChanged();
     void joined(const QString &pondId);
+    void trustResult(const QString &problem); // "" when it worked
     void voiceChanged();
     void failed(const QString &what);
     void adminDone(const QString &what);   // said in words, for a short notice

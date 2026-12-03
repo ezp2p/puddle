@@ -1294,6 +1294,40 @@ int main(int argc, char **argv)
         }
     }
 
+    /* ---- checking a Pond that couldn't prove itself (pond#59): the code goes to the Puddle, and what is wrong with it is said ---- */
+    {
+        QQmlApplicationEngine te;
+        te.loadData(QString(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import "file://%1/dialogs" as D
+            ApplicationWindow { id: w; width: 560; height: 440; visible: true
+                property string asked: ""
+                QtObject { id: fake; property string current: "thepond"; property string currentName: "Lily Pad"
+                    signal trustResult(string problem)
+                    function trust(id, code) { w.asked = id + " " + code; trustResult(code === "good" ? "" : "That isn't a check code. Paste all of it.") } }
+                D.TrustPondDialog { id: d; ponds: fake }
+                Component.onCompleted: d.show()
+                function type(t) { d.contentItem.children[0].children[2].text = t; d.check() }
+                function shown() { return d.visible }
+                function problem() { return d.problem } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///trust_test.qml"));
+        CHECK(!te.rootObjects().isEmpty());
+        if (QObject *o = te.rootObjects().isEmpty() ? nullptr : te.rootObjects().at(0)) {
+            QVariant v;
+            auto shown = [&] { QMetaObject::invokeMethod(o, "shown", Q_RETURN_ARG(QVariant, v)); return v.toBool(); };
+            CHECK(until([&] { return shown(); }, 3000));
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("bad")));
+            CHECK(o->property("asked").toString() == "thepond bad" && shown());
+            QMetaObject::invokeMethod(o, "problem", Q_RETURN_ARG(QVariant, v));
+            CHECK(v.toString().contains("check code"));
+            settle();
+            if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty())
+                qobject_cast<QQuickWindow *>(o)->grabWindow().save(shot + "-trust-pond.png");
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("good")));
+            CHECK(until([&] { return !shown(); }, 3000));
+        }
+    }
+
     /* ---- a Pond (docs/ponds.md), only against a real one: PUDDLE_TEST_POND is an invite to it, and PUDDLE_TEST_PONDCTL the
      * command that runs its pondctl (to give the window's owner a role). Its icon and members' pictures; the screens an
      * administrator has. ---- */
