@@ -118,6 +118,8 @@ struct Pond {
     bool role_colors_enforced = false; /* every member's name in their role's colour, whatever they chose (protocol 12) */
     int64_t dm_files_max = 0;          /* the largest file one may carry; 0 none */
     std::vector<std::string> features;
+    int64_t addr_seq = 0;                /* of the newest list of addresses it has told us */
+    std::vector<std::string> addresses;  /* where it is reached, the one to use first; `address` is the one in use */
     std::string key;      /* the Pond's public key, hex, as its /info says; its id is base32(SHA-256(key)) */
     std::string seal_key; /* its sealing key, hex (spec/09): what every request to it is sealed to */
     std::string me;
@@ -767,6 +769,30 @@ static void parse_protocol(puddle_span all, Pond &pd)
 }
 
 /* The pond, me and channels of an Info answer into `pd` (its id must match unless `pd` is new). */
+/* `addresses` in a `pond`: {seq, list}. Taken only if it is newer than what is held, and whole: one that can't be read, or with
+ * an address nobody could dial, changes nothing. */
+static void parse_addresses(puddle_span pond, Pond &pd)
+{
+    puddle_span a, list, item;
+    int64_t seq;
+    if (!member(pond, "addresses", &a) || !get_int(a, "seq", &seq) || seq <= pd.addr_seq || !member(a, "list", &list))
+        return;
+    std::vector<std::string> got;
+    size_t cur = 0;
+    int r;
+    while ((r = puddle_json_array_next(list, &cur, &item)) == 1) {
+        char t[PUDDLE_ADDR_MAX + 4];
+        puddle_address pa;
+        if (got.size() >= PUDDLE_POND_ADDRESSES_MAX || puddle_json_string(item, t, sizeof t) != 0 || puddle_address_parse(t, &pa) != 0)
+            return;
+        got.push_back(pa.address);
+    }
+    if (r != 0 || got.empty())
+        return;
+    pd.addr_seq = seq;
+    pd.addresses = std::move(got);
+}
+
 static bool parse_info(puddle_ponds *p, const char *json, size_t len, Pond &pd, std::vector<Channel> &channels, std::string &me_id,
                        Member &me)
 {
@@ -800,6 +826,7 @@ static bool parse_info(puddle_ponds *p, const char *json, size_t len, Pond &pd, 
         pd.seal_key = seal;
     }
     parse_protocol(all, pd);
+    parse_addresses(pond, pd);
     parse_files_max(pond, pd);
     parse_dms(pond, pd);
     parse_role_colors(pond, pd);
@@ -1129,6 +1156,17 @@ static void save_pond(puddle_ponds *p, const Pond &pd)
             puddle_jw_str(w, "key", pd.key.c_str());
         if (!pd.seal_key.empty())
             puddle_jw_str(w, "seal_key", pd.seal_key.c_str());
+        if (pd.addr_seq > 0) {
+            puddle_jw_key(w, "addresses");
+            puddle_jw_object(w);
+            puddle_jw_num(w, "seq", pd.addr_seq);
+            puddle_jw_key(w, "list");
+            puddle_jw_array(w);
+            for (auto &a : pd.addresses)
+                puddle_jw_string_n(w, a.data(), a.size());
+            puddle_jw_end_array(w);
+            puddle_jw_end_object(w);
+        }
         write_files_max(w, pd);
         write_dms(w, pd);
         if (pd.role_colors_enforced)
@@ -1410,6 +1448,39 @@ int puddle_ponds_conn(puddle_ponds *p, const char *id, puddle_pond_conn *out)
     return 0;
 }
 
+size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX])
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    size_t n = 0;
+    if (it == p->ponds.end())
+        return 0;
+    for (const std::string &a : it->second.addresses) {
+        if (a == it->second.address) {
+            if (better)
+                break;
+            continue;
+        }
+        if (n < PUDDLE_POND_ADDRESSES_MAX && puddle_address_parse(a.c_str(), &out[n]) == 0)
+            n++;
+    }
+    return n;
+}
+
+int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    if (it->second.address == addr->address)
+        return 0;
+    it->second.address = addr->address;
+    save_pond(p, it->second);
+    p->version++;
+    return 0;
+}
+
 int puddle_ponds_add(puddle_ponds *p, const puddle_address *addr, const unsigned char link_key[32], const char *info, size_t len,
                      char id_out[PUDDLE_USER_ID_LEN + 1])
 {
@@ -1430,6 +1501,8 @@ int puddle_ponds_add(puddle_ponds *p, const puddle_address *addr, const unsigned
     }
     if (it != p->ponds.end() && pd.key != it->second.key)
         return -1; /* a Pond's key never changes: this is not the Pond we are in */
+    if (it != p->ponds.end() && it->second.addr_seq > pd.addr_seq)
+        pd.addr_seq = it->second.addr_seq, pd.addresses = it->second.addresses;
     pd.address = addr->address;
     pd.joined = puddle_wall_ms();
     pd.channels = std::move(channels);
@@ -1478,6 +1551,8 @@ int puddle_ponds_info(puddle_ponds *p, const char *id, const char *info, size_t 
         return -1;
     if (fresh.key != pd.key || fresh.seal_key != pd.seal_key)
         return -1; /* a Pond's keys never change (its sealing key is derived from the other) */
+    if (fresh.addr_seq > pd.addr_seq)
+        pd.addr_seq = fresh.addr_seq, pd.addresses = std::move(fresh.addresses);
     replace_channels(p, pd, std::move(channels), reset);
     pd.name = fresh.name;
     pd.description = fresh.description;
@@ -1886,6 +1961,7 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
         } else if (kind == "pond") {
             get_text(data, "name", NAME_MAX_CHARS, 0, pd.name);
             get_text(data, "description", DESCRIPTION_MAX_CHARS, 1, pd.description);
+            parse_addresses(data, pd);
             parse_files_max(data, pd);
             parse_dms(data, pd);
             parse_role_colors(data, pd);
