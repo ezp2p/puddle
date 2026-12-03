@@ -61,6 +61,9 @@ typedef struct {
 /* Addresses to try instead of the one in use, in the Pond's order. `better`: only those it puts before the one in use (all of
  * them, when it doesn't name that one). How many (0 also for a Pond we are not in). */
 size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX]);
+/* The Pond's answer to a request sealed to a key it no longer has (pond#58): {error: "key_changed", keys}. The chain proves
+ * itself, whoever carried it: taken if it only adds to the one held. 0 if the Pond has another key now (ask again), or -1. */
+int puddle_ponds_key_changed(puddle_ponds *p, const char *id, const char *json, size_t len);
 /* It answered there, proven by its key: used from now on. 0 or -1. */
 int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr);
 

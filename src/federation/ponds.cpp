@@ -163,6 +163,18 @@ static void member_call(puddle_ctx *ctx, puddle_pond_conn &conn, const char *met
     call.pond_key = conn.key;
     call.seal_key = conn.seal_key;
     pond_call(ctx, &conn.address, conn.id, method, target, body, max_body, total_s, &call, r);
+    /* it has replaced its key and we missed it (pond#58): it couldn't read what we said, so nothing was done, and we say it again */
+    if (r->status == 421 && r->result == PUDDLE_NET_NOT_PROVEN && r->body &&
+        puddle_ponds_key_changed(ctx->ponds, conn.id, r->body, r->body_len) == 0) {
+        puddle_pond_conn now;
+        if (puddle_ponds_conn(ctx->ponds, conn.id, &now) != 0)
+            return;
+        memcpy(conn.key, now.key, sizeof conn.key);
+        memcpy(conn.seal_key, now.seal_key, sizeof conn.seal_key);
+        puddle_net_reply_free(r);
+        memset(r, 0, sizeof *r);
+        pond_call(ctx, &conn.address, conn.id, method, target, body, max_body, total_s, &call, r);
+    }
 }
 
 /* ---------------------------------------------------------------- the followers */
