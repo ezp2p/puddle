@@ -311,6 +311,31 @@ int pp_passphrase_key(const char *passphrase, size_t len, const unsigned char sa
                       unsigned p, unsigned char kw[32]);
 int pp_secret_key(const void *secret, size_t len, const unsigned char salt[PP_UNLOCK_SALT_LEN], unsigned char kw[32]);
 
+/* ------------------------------------------------------------------ unlocking from a device (the wiki's protocol/unlock) */
+
+/* A Puddle that can't unlock by itself offers a fresh X25519 key (`epk`), held only in memory, signed by its unlock key: an
+ * Ed25519 key kept in its keyring in the clear, so it can sign while locked, and certified by the identity's signing key. A
+ * device that may unlock it holds a 32-byte wrapping key (the keyring's entry of kind "device") and seals it to `epk`.
+ *
+ * Both signatures are base64 of 64 bytes, over:
+ *   the certificate  "puddle-unlock-cert-v1\n" <id> "\n" <unlock key, hex> "\n"                  by the identity's signing key
+ *   the offer        "puddle-unlock-offer-v1\n" <id> "\n" <kid> "\n" <epk, hex> "\n"            by the unlock key
+ * Signing: 0 or -1. Verifying: 1 good, 0 not. */
+#define PP_UNLOCK_SIG_LEN 88 /* characters of base64 */
+int pp_unlock_cert_sign(const pp_signer *identity, const unsigned char unlock_pub[32], char out[PP_UNLOCK_SIG_LEN + 1]);
+int pp_unlock_cert_verify(const char *id, const unsigned char identity_pub[32], const unsigned char unlock_pub[32], const char *sig);
+int pp_unlock_offer_sign(const unsigned char unlock_seed[32], const char *id, const char *kid, const unsigned char epk[32],
+                         char out[PP_UNLOCK_SIG_LEN + 1]);
+int pp_unlock_offer_verify(const unsigned char unlock_pub[32], const char *id, const char *kid, const unsigned char epk[32], const char *sig);
+
+/* The wrapping key `kw` of the keyring's entry of `kind` ("device", "passphrase", "secret"), sealed to the offered key: HPKE
+ * (as sealing), info "puddle-unlock-v1\n" <kid> "\n" <epk, hex>, aad `kind`. `sk_e` NULL: a fresh ephemeral key (always, but
+ * in test vectors). 0 or -1. */
+int pp_unlock_seal(const unsigned char epk[32], const char *kid, const char *kind, const unsigned char kw[32], const unsigned char *sk_e,
+                   unsigned char enc[PP_SEAL_ENC_LEN], unsigned char ct[32 + PP_SEAL_TAG_LEN]);
+int pp_unlock_open(const unsigned char esk[32], const char *kid, const char *kind, const unsigned char enc[PP_SEAL_ENC_LEN],
+                   const unsigned char ct[32 + PP_SEAL_TAG_LEN], unsigned char kw[32]);
+
 #ifdef __cplusplus
 }
 #endif
