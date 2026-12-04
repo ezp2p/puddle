@@ -55,6 +55,15 @@ typedef struct {
     unsigned char seal_key[32]; /* its sealing key: every request is sealed to it (the protocol's spec/09) */
 } puddle_pond_conn;
 
+/* Where the Pond says it is reached (its /info and `pond` events, feature `addresses`; ezp2p/pond#56), the one to use first.
+ * Only a list with a larger `seq` than the last counts, so an older one never comes back. */
+#define PUDDLE_POND_ADDRESSES_MAX 8
+/* Addresses to try instead of the one in use, in the Pond's order. `better`: only those it puts before the one in use (all of
+ * them, when it doesn't name that one). How many (0 also for a Pond we are not in). */
+size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX]);
+/* It answered there, proven by its key: used from now on. 0 or -1. */
+int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr);
+
 /* 0, or -1 if we have not joined `id`. `out` may be NULL, to ask only that. */
 int puddle_ponds_conn(puddle_ponds *p, const char *id, puddle_pond_conn *out);
 

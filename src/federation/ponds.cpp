@@ -38,6 +38,7 @@
 #define EVENTS_MAX_BODY (16u << 20)  /* 200 events, each up to a message or a member with a profile */
 #define MEMBERS_MAX_BODY (64u << 20)
 #define BACKOFF_MAX_S 60
+#define MOVE_RETRY_MS (10 * 60 * 1000LL)            /* how often an address the Pond puts first is tried again when it didn't answer */
 #define FETCH_REST_S 60                            /* how often the fetcher looks again when nothing wakes it */
 #define ASKED_KEEP_MS (7LL * 24 * 3600 * 1000)     /* a file the owner asked for is kept this long past its message's */
 
@@ -659,11 +660,46 @@ static void poke_fetcher(Follower *f)
     f->fetch_cv.notify_all();
 }
 
+/* Try the addresses the Pond has told us of, other than the one in use (`better`: only those it puts before it), and use the
+ * first where it answers, proven by its key. What answers there without that key is not the Pond, and nothing changes: so
+ * neither a wrong address nor someone else's takes us from a Pond that can be reached. true if moved. */
+static bool try_addresses(puddle_ctx *ctx, Follower *f, bool better)
+{
+    puddle_address to[PUDDLE_POND_ADDRESSES_MAX];
+    const size_t n = puddle_ponds_other_addresses(ctx->ponds, f->id.c_str(), better ? 1 : 0, to);
+    for (size_t i = 0; i < n; i++) {
+        puddle_pond_conn conn;
+        if (puddle_ponds_conn(ctx->ponds, f->id.c_str(), &conn) != 0)
+            return false;
+        {
+            std::lock_guard<std::mutex> g(f->mu);
+            if (f->stopping)
+                return false;
+        }
+        conn.address = to[i];
+        Call call;
+        call.mu = &f->mu;
+        call.sock = &f->sock;
+        call.stopping = &f->stopping;
+        puddle_net_reply r;
+        member_call(ctx, conn, "GET", "/pond/v1/info", "", 1u << 20, 20, call, &r);
+        const bool there = r.result == PUDDLE_NET_OK && r.status == 200;
+        puddle_net_reply_free(&r);
+        if (there && puddle_ponds_moved(ctx->ponds, f->id.c_str(), &to[i]) == 0) {
+            puddle_log(PUDDLE_LOG_INFO, "pond %.12s… is at %s now", f->id.c_str(), to[i].address);
+            return true;
+        }
+    }
+    return false;
+}
+
 static void follow(puddle_ctx *ctx, Follower *f)
 {
     const char *id = f->id.c_str();
     bool synced = false, reset = false;
     int backoff = 0;
+    int64_t tried_ms = 0;        /* when the addresses the Pond puts first were last tried */
+    std::string tried;           /* and which they were: new ones are tried at once */
     while (true) {
         {
             std::lock_guard<std::mutex> g(f->mu);
@@ -689,6 +725,17 @@ static void follow(puddle_ctx *ctx, Follower *f)
             if (puddle_ponds_conn(ctx->ponds, id, &conn) != 0)
                 break;
             puddle_ponds_set_status(ctx->ponds, id, "connected");
+            {
+                puddle_address first[PUDDLE_POND_ADDRESSES_MAX];
+                const size_t n = puddle_ponds_other_addresses(ctx->ponds, id, 1, first);
+                std::string now;
+                for (size_t i = 0; i < n; i++)
+                    now += std::string(first[i].address) + " ";
+                if (n && (now != tried || puddle_mono_ms() - tried_ms >= MOVE_RETRY_MS)) {
+                    try_addresses(ctx, f, true);
+                    tried = now, tried_ms = puddle_mono_ms();
+                }
+            }
             o = follow_call(ctx, f, "GET", "/pond/v1/events?after=" + std::to_string(conn.cursor), "", EVENTS_MAX_BODY, 40, &r);
             if (o == GOT) {
                 if (r.status == 200 && r.body)
@@ -718,6 +765,10 @@ static void follow(puddle_ctx *ctx, Follower *f)
             puddle_ponds_set_status(ctx->ponds, id, "removed");
             puddle_log(PUDDLE_LOG_INFO, "pond %.12s… no longer knows us; not following it", id);
             break;
+        }
+        if (try_addresses(ctx, f, false)) { /* not there (or something else is): somewhere else it told us of */
+            synced = false, backoff = 0;
+            continue;
         }
         puddle_ponds_set_status(ctx->ponds, id, o != CERT ? "unreachable" : "not_proven");
         backoff = backoff ? std::min(backoff * 2, BACKOFF_MAX_S) : 2;

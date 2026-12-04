@@ -112,6 +112,32 @@ int main(void)
     CHECK(p && strstr(kept(p, pond), "the frogs!") && strstr(kept(p, pond), "\"edited\":30") && !strstr(kept(p, pond), "first") &&
           !strstr(kept(p, pond), "third"));
 
+    /* where it is reached (ezp2p/pond#56): a newer list counts, an older or a bad one doesn't; kept; and moved to only when told */
+    {
+        puddle_address o[PUDDLE_POND_ADDRESSES_MAX];
+        puddle_pond_conn conn;
+        CHECK(puddle_ponds_other_addresses(p, pond, 0, o) == 0);
+#define AT(seq, list) "{\"id\":" #seq "0,\"kind\":\"pond\",\"data\":{\"addresses\":{\"seq\":" #seq ",\"list\":" list "}}}"
+        CHECK(events(p, pond, AT(5, "[\"new.example.org\",\"old.example.org:8443\"]"), 50) == 0);
+        CHECK(puddle_ponds_other_addresses(p, pond, 1, o) == 2 && !strcmp(o[0].host, "new.example.org") && o[0].port == 443 && o[1].port == 8443);
+        CHECK(puddle_ponds_conn(p, pond, &conn) == -1 || strstr(conn.address.address, "127.0.0.1")); /* not moved by being told */
+        CHECK(events(p, pond, AT(4, "[\"older.example.org\"]") "," AT(5, "[\"same.example.org\"]"), 51) == 0);
+        CHECK(events(p, pond, AT(6, "[]") "," AT(7, "[\"not an address\"]") "," AT(8, "\"x\"") "," AT(9, "[\"a\",1]"), 52) == 0);
+        CHECK(events(p, pond, AT(10, "[\"a:1\",\"b:1\",\"c:1\",\"d:1\",\"e:1\",\"f:1\",\"g:1\",\"h:1\",\"i:1\"]"), 53) == 0); /* too many */
+        CHECK(puddle_ponds_other_addresses(p, pond, 1, o) == 2 && !strcmp(o[0].host, "new.example.org"));
+        CHECK(puddle_ponds_moved(p, pond, &o[1]) == 0);
+        CHECK(puddle_ponds_conn(p, pond, &conn) == 0 && !strcmp(conn.address.host, "old.example.org"));
+        CHECK(puddle_ponds_other_addresses(p, pond, 1, o) == 1 && puddle_ponds_other_addresses(p, pond, 0, o) == 1); /* the one it puts first */
+        CHECK(puddle_ponds_moved(p, pond, &o[0]) == 0 && puddle_ponds_other_addresses(p, pond, 1, o) == 0 &&
+              puddle_ponds_other_addresses(p, pond, 0, o) == 1);
+        puddle_ponds_close(p); /* kept, the number too: an older list is still older */
+        p = puddle_ponds_open(root, NULL, err, sizeof err);
+        CHECK(p && puddle_ponds_conn(p, pond, &conn) == 0 && !strcmp(conn.address.host, "new.example.org"));
+        CHECK(events(p, pond, AT(3, "[\"older.example.org\"]"), 54) == 0);
+        CHECK(puddle_ponds_other_addresses(p, pond, 0, o) == 1 && !strcmp(o[0].host, "old.example.org"));
+        CHECK(puddle_ponds_other_addresses(p, "nobody", 0, o) == 0 && puddle_ponds_moved(p, "nobody", &o[0]) == -1);
+    }
+
     /* the log, cleaned: its versions, who deleted it, and the files an edit dropped; a bad file id in a version is left out */
     char log[4096];
     snprintf(log, sizeof log,
