@@ -2046,6 +2046,44 @@ int main(int argc, char **argv)
         CHECK(until([&] { return P.friendCount() == A.friendCount() && P.connected() && P.problem().isEmpty(); }, 8000));
         CHECK(until([&] { return find("acceptPhone") == nullptr && button(QObject::tr("Remove")) != nullptr; }, 5000));
 
+        /* unlocking (core/keyring.h, "device"): the owner ticks the box, the phone makes its key; unticked, it is gone. And what the
+         * phone shows when its Puddle is locked, either way */
+        {
+            QQmlApplicationEngine ue;
+            ue.rootContext()->setContextProperty("thePhone", &phone);
+            ue.loadData(QString(R"(
+                import QtQuick
+                import QtQuick.Controls
+                import "file://%1/setup" as S
+                ApplicationWindow { width: 390; height: 780; visible: true
+                    S.PhoneUnlock { anchors.fill: parent; link: thePhone } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///unlock_test.qml"));
+            CHECK(!ue.rootObjects().isEmpty());
+            auto *uw = ue.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(ue.rootObjects().at(0));
+            auto unlockShown = [&] {
+                bool hit = false;
+                if (uw)
+                    walk(uw->contentItem(), [&](QQuickItem *i) { hit = hit || (i->objectName() == "phoneUnlock" && i->isVisible()); return hit; });
+                return hit;
+            };
+            CHECK(until([&] { return find("mayUnlock") != nullptr; }, 5000));
+            CHECK(find("mayUnlock") && !find("mayUnlock")->property("checked").toBool() && !phone.canUnlock() && !unlockShown());
+            settle();
+            if (uw && !shot.isEmpty())
+                uw->grabWindow().save(shot + "-unlock-no.png");
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return phone.canUnlock() && find("mayUnlock") && find("mayUnlock")->property("checked").toBool() &&
+                                     !find("mayUnlock")->property("text").toString().contains("waiting"); }, 8000));
+            CHECK(until([&] { return unlockShown(); }, 3000));
+            settle();
+            if (!shot.isEmpty()) {
+                win->grabWindow().save(shot + "-may-unlock.png");
+                if (uw)
+                    uw->grabWindow().save(shot + "-unlock-yes.png");
+            }
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return !phone.canUnlock() && find("mayUnlock") && !find("mayUnlock")->property("checked").toBool(); }, 8000));
+        }
+
         /* profiles from the phone: the Puddle keeps them, so a picture chosen there goes to the Puddle, and the window sees it */
         {
             const QString png = home.path() + "/pic.png";
