@@ -164,7 +164,12 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
     memset(&sealed, 0, sizeof sealed);
     char sig[800];
     puddle_reqsig mine;
-    if (o.seal_pub) {
+    memset(&mine, 0, sizeof mine);
+    sig[0] = '\0';
+    if (o.unsigned_request) {
+        o.seal_pub = NULL;
+        o.peer_pub = NULL;
+    } else if (o.seal_pub) {
         if (puddle_seal_request(me, method, target, body, body_len, peer_id, o.seal_pub, 0, &sealed) != 0) {
             why(out, PUDDLE_NET_FAILED, "cannot seal the request");
             return;
@@ -176,7 +181,7 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
         why(out, PUDDLE_NET_FAILED, "cannot sign the request");
         return;
     }
-    if (puddle_reqsig_parse(sig, &mine) != 0) {
+    if (!o.unsigned_request && puddle_reqsig_parse(sig, &mine) != 0) {
         puddle_sealed_request_free(&sealed);
         why(out, PUDDLE_NET_FAILED, "cannot sign the request");
         return;
@@ -235,7 +240,9 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
     /* whatever certificate it showed: TLS only carries this, and nothing here depends on which one (spec/09) */
 
     {
-        char head[4000], seal_line[200] = "", levee_lines[1600] = "";
+        char head[4000], sig_line[900] = "", seal_line[200] = "", levee_lines[1600] = "";
+        if (!o.unsigned_request)
+            snprintf(sig_line, sizeof sig_line, "%s: %s\r\n", o.sig_header ? o.sig_header : "X-Puddle-Signature", sig);
         if (o.seal_pub)
             snprintf(seal_line, sizeof seal_line, "X-Puddle-Seal: %s\r\n", sealed.seal);
         if (via)
@@ -243,10 +250,10 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
                      "X-Levee-Signature: %s\r\nX-Levee-To: %s\r\nX-Levee-Method: %s\r\nX-Levee-Target: %s\r\nX-Levee-Timeout: %d\r\n", outer,
                      addr->address, method, target, total_s > 60 ? 60 : total_s);
         int hn = snprintf(head, sizeof head,
-                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddle\r\n%s%s: %s\r\n%s%s"
+                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddle\r\n%s%s%s%s"
                           "Content-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
                           via ? "POST" : method, via ? "/levee/v1/send" : target, to->address, levee_lines,
-                          o.sig_header ? o.sig_header : "X-Puddle-Signature", sig, seal_line, o.extra_headers ? o.extra_headers : "",
+                          sig_line, seal_line, o.extra_headers ? o.extra_headers : "",
                           o.content_type ? o.content_type : o.seal_pub ? PUDDLE_SEALED_TYPE : "application/json", body ? body_len : 0);
         if (hn <= 0 || (size_t)hn >= sizeof head || ssl_send_all(ssl, head, (size_t)hn) != 0 ||
             (body && body_len && ssl_send_all(ssl, (const char *)body, body_len) != 0)) {

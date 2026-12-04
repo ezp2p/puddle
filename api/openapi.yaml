@@ -628,6 +628,35 @@ paths:
         "404": { description: "`no_pond`" }
         "409": { description: "`not_needed` (nothing is wrong), `other_pond` (the code is for a Pond with another id), `code_refused` (what answers hasn't that key)" }
         "502": { description: "`unreachable`" }
+  /api/v1/ponds/{pond}/unlock:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    get:
+      tags: [ponds]
+      summary: Whether this Puddle may unlock the Pond when it starts locked
+      description: |
+        `no`; `allowed`: the Pond's admin let the owner (`pondctl key allow`), who hasn't set it up; `set`: the Pond has a key
+        from the owner's Puddle. Whether this Puddle still keeps that key is `can_unlock` in the Pond.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { unlock: { enum: ["no", allowed, set] } } } } } }
+    post:
+      tags: [ponds]
+      summary: Unlock a Pond that is `locked`, with the key this Puddle keeps
+      description: The key is sealed to what the locked Pond offers, once that has proved to be the Pond's. Nothing else is sent.
+      responses:
+        "204": { description: Unlocked }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_locked`, `no_key` (none here for the key the Pond has now), `unlock_refused`" }
+        "502": { description: "`unreachable`" }
+  /api/v1/ponds/{pond}/unlock/setup:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: Make a key that unlocks the Pond, give it to the Pond, and keep it
+      responses:
+        "204": { description: Done }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_allowed`" }
+        "502": { description: "`unreachable`, `not_proven`, `failed`" }
   /api/v1/levee/settings:
     post:
       tags: [levee]

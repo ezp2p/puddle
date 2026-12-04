@@ -19,11 +19,13 @@ properties:
       - type: "null"
   address: { type: string, description: "host[:port] it is reached at" }
   status:
-    enum: [connecting, connected, unreachable, removed, certificate_changed, not_proven]
+    enum: [connecting, connected, unreachable, removed, certificate_changed, not_proven, locked]
     description: |
       `removed`: the Pond no longer has the owner as a member; what was kept can still be read until they leave.
       `certificate_changed`: a Pond without receipts showed a certificate other than the one pinned at join.
       `not_proven`: a Pond that signs its answers didn't prove what answered (docs/ponds.md, "Proving who answers").
+      `locked`: the Pond proved it is itself, but it has restarted and waits for an operator to unlock it.
+  can_unlock: { type: boolean, description: This Puddle keeps a key that unlocks the Pond }
   protocol: { type: integer, minimum: 1, description: "Which additions to /pond/v1 the Pond said it has, at its last /info" }
   features: { type: array, items: { type: string, pattern: "^[a-z0-9_-]{1,32}$" }, description: Optional parts the Pond said it has }
   files:

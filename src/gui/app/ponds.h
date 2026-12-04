@@ -73,7 +73,9 @@ class Ponds : public QObject {
     Q_PROPERTY(QObject *messages READ messages CONSTANT)   // the open channel, oldest first: id, author, name, tint, avatar, text, files, ts, mine, grouped, dayStart
     Q_PROPERTY(QString current READ current NOTIFY currentChanged)            // the open Pond's id, "" for none
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentInfoChanged)
-    Q_PROPERTY(QString currentStatus READ currentStatus NOTIFY currentInfoChanged) // connecting, connected, unreachable, removed, not_proven
+    Q_PROPERTY(QString currentStatus READ currentStatus NOTIFY currentInfoChanged) // connecting, connected, unreachable, removed, not_proven, locked
+    Q_PROPERTY(bool canUnlock READ canUnlock NOTIFY currentInfoChanged) // this Puddle keeps a key that unlocks it when it starts locked
+    Q_PROPERTY(QString unlockState READ unlockState NOTIFY unlockStateChanged) // what the Pond says of that: "no", "allowed", "set"; "" not asked
     Q_PROPERTY(QString currentDescription READ currentDescription NOTIFY currentInfoChanged)
     Q_PROPERTY(QString currentIcon READ currentIcon NOTIFY currentInfoChanged)  // its icon, a picture's hash; "" for none
     Q_PROPERTY(bool canIcon READ canIcon NOTIFY currentInfoChanged)             // it has icons (its `features` say `pictures`)
@@ -190,6 +192,8 @@ public:
     QObject *messages() { return &messages_; }
     QString current() const { return current_; }
     QString currentName() const { return info_.value("name").toString(); }
+    bool canUnlock() const { return info_.value("can_unlock").toBool(); }
+    QString unlockState() const { return unlockState_; }
     QString currentStatus() const { return info_.value("status").toString(); }
     QString currentDescription() const { return info_.value("description").toString(); }
     QString currentIcon() const { return info_.value("icon").toObject().value("hash").toString(); }
@@ -236,6 +240,9 @@ public:
     Q_INVOKABLE void purgeMessage(const QString &messageId);
     Q_INVOKABLE void fetchLogFile(const QString &messageId, const QString &fileId); // a file the log shows, to save
     Q_INVOKABLE void leave(const QString &pondId);
+    Q_INVOKABLE void loadUnlock();              // asks the open Pond: unlockState
+    Q_INVOKABLE void setUpUnlock();             // this Puddle may unlock the open Pond: adminDone or adminFailed
+    Q_INVOKABLE void unlock();                  // the open Pond: failed, if it didn't
     Q_INVOKABLE void trust(const QString &pondId, const QString &code); // a key checked with the Pond's operator: trustResult
     Q_INVOKABLE void setProfile(const QString &pondId, const QString &profile);
     Q_INVOKABLE QString nameAt(int row) const { return list_.at(row).value("name").toString(); }
@@ -349,6 +356,7 @@ signals:
     void hasOlderChanged();
     void joiningChanged();
     void joined(const QString &pondId);
+    void unlockStateChanged();
     void trustResult(const QString &problem); // "" when it worked
     void voiceChanged();
     void failed(const QString &what);
@@ -402,6 +410,8 @@ private:
     void post(const QString &path, const QJsonObject &body, const QString &done, const QString &doing, std::function<void()> then = {});
     qint64 version_ = -1;
     QString current_, channel_, me_;
+    QString unlockState_;
+    bool unlocking_ = false;
     QJsonObject info_;
     QHash<QString, QString> lastChannel_;          // pond id -> the channel open there last
     QHash<QString, QJsonObject> people_;           // member id -> {name, color, avatar}
