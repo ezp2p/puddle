@@ -449,6 +449,7 @@ Pane {
                         TapHandler { onTapped: shell.openPond(pondIcon.model.id) }
                         ToolTip.visible: pondHover.hovered
                         ToolTip.text: pondIcon.model.status === "unreachable" ? qsTr("%1 (can't be reached)").arg(pondIcon.model.name)
+                                      : pondIcon.model.status === "not_proven" ? qsTr("%1 (couldn't prove it's this Pond)").arg(pondIcon.model.name)
                                       : pondIcon.model.status === "removed" ? qsTr("%1 (no longer a member)").arg(pondIcon.model.name)
                                       : pondIcon.model.name
                     }

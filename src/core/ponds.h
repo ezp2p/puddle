@@ -111,6 +111,13 @@ int puddle_ponds_unfilled(puddle_ponds *p, const char *id, int64_t **channels, s
  * (what answered couldn't prove it is the Pond). Shown to the owner. */
 void puddle_ponds_set_status(puddle_ponds *p, const char *id, const char *status);
 
+/* 1 while it is "not_proven": nothing is sent to it then but the question that tells whether it is the Pond again (pond#59). */
+int puddle_ponds_doubted(puddle_ponds *p, const char *id);
+
+/* The owner checked with the Pond's operator (pond#59): `info` is what the holder of `seal_key` answered. Its keys replace the ones
+ * held, whatever they were, if it is the same Pond and says that sealing key. 0 or -1. */
+int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal_key[32], const char *info, size_t len);
+
 /* Forget a Pond, and everything kept of it. 0, or -1 if there was none. */
 int puddle_ponds_remove(puddle_ponds *p, const char *id);
 

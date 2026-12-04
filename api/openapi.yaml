@@ -614,6 +614,20 @@ paths:
       tags: [ponds]
       summary: Leave. The Pond is told if it can be reached; it is forgotten here either way, with everything kept of it.
       responses: { "204": { description: Left } }
+  /api/v1/ponds/{pond}/trust:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: Trust another key for a Pond that is `not_proven`, after checking with its operator
+      description: |
+        `code` is what `pondctl key code` shows the operator, given to the owner some other way. The Pond keeps its id.
+      requestBody: { content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } } }
+      responses:
+        "204": { description: Trusted }
+        "400": { description: "`bad_code`" }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_needed` (nothing is wrong), `other_pond` (the code is for a Pond with another id), `code_refused` (what answers hasn't that key)" }
+        "502": { description: "`unreachable`" }
   /api/v1/levee/settings:
     post:
       tags: [levee]
