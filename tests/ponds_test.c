@@ -8,6 +8,8 @@
 #include "base/encoding.h"
 #include "base/hash.h"
 
+#include <puddle_proto.h>
+
 #include <ftw.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +138,72 @@ int main(void)
         CHECK(events(p, pond, AT(3, "[\"older.example.org\"]"), 54) == 0);
         CHECK(puddle_ponds_other_addresses(p, pond, 0, o) == 1 && !strcmp(o[0].host, "old.example.org"));
         CHECK(puddle_ponds_other_addresses(p, "nobody", 0, o) == 0 && puddle_ponds_moved(p, "nobody", &o[0]) == -1);
+    }
+
+    /* its key replaced (pond#58): believed only as its chain says, only ever added to, and kept */
+    {
+        unsigned char k1[32], k2[32], k3[32], b1[32], b2[32], b3[32], bp[32], pub[32], sk[32], pk[32];
+        memset(k1, 1, 32), memset(k2, 2, 32), memset(k3, 3, 32), memset(b1, 4, 32), memset(b2, 5, 32), memset(b3, 6, 32);
+        char chain[PP_POND_RECORD_MAX * 3], fork[PP_POND_RECORD_MAX * 3], kh[65], sh[65], pid[PP_ID_LEN + 1], got[PUDDLE_USER_ID_LEN + 1];
+        static char info2[16384], body[16384], esc[12288];
+        puddle_pond_conn conn;
+        puddle_jw jw;
+#define KEYS_OF(seed) (pp_ed25519_public(seed, pub), pp_seal_key_from_seed(seed, PP_SEAL_INFO_POND, sk, pk), puddle_hex_encode(pub, 32, kh), puddle_hex_encode(pk, 32, sh))
+#define INFO(keys) (puddle_jw_init(&jw, esc, sizeof esc), puddle_jw_string_n(&jw, (keys), strlen(keys)), esc[puddle_jw_finish(&jw)] = '\0', \
+        snprintf(info2, sizeof info2, "{\"pond\":{\"id\":\"%s\",\"key\":\"%s\",\"seal_key\":\"%s\",\"name\":\"N\",\"description\":\"\"%s%s},\"protocol\":14,\"features\":[]," \
+                 "\"cursor\":0,\"me\":{\"id\":\"%s\",\"profile\":null,\"joined\":1,\"role\":\"member\"},\"channels\":[]}", pid, kh, sh, *(keys) ? ",\"keys\":" : "", \
+                 *(keys) ? esc : "", me))
+#define CHANGED(keys) (puddle_jw_init(&jw, esc, sizeof esc), puddle_jw_string_n(&jw, (keys), strlen(keys)), esc[puddle_jw_finish(&jw)] = '\0', \
+        snprintf(body, sizeof body, "{\"error\":\"key_changed\",\"keys\":%s}", esc), puddle_ponds_key_changed(p, pid, body, strlen(body)))
+        KEYS_OF(k1);
+        pp_key_id_b32(PP_LABEL_POND, pub, pid);
+        INFO("");
+        CHECK(puddle_ponds_add(p, &addr, pk, info2, strlen(info2), got) == 0 && !strcmp(got, pid)); /* joined before it had a backup key */
+        pp_ed25519_public(b1, bp);
+        size_t n1 = pp_pond_chain_start(k1, bp, chain, sizeof chain);
+        CHECK(n1 > 0);
+        CHECK(CHANGED(chain) == -1); /* the same key: remembered, and no reason to ask again */
+        INFO(chain);
+        CHECK(puddle_ponds_info(p, pid, info2, strlen(info2), 0) == 0);
+        INFO("");
+        CHECK(puddle_ponds_info(p, pid, info2, strlen(info2), 0) == -1); /* a Pond that has told its keys doesn't stop */
+        /* replaced with the backup key: followed; and kept */
+        pp_ed25519_public(b2, bp);
+        memcpy(fork, chain, n1 + 1);
+        CHECK(pp_pond_chain_next(chain, n1, k1, k2, b1, bp, chain + n1, sizeof chain - n1) > 0);
+        CHECK(pp_pond_chain_next(fork, n1, k1, k3, b1, bp, fork + n1, sizeof fork - n1) > 0);
+        INFO(chain);
+        CHECK(puddle_ponds_info(p, pid, info2, strlen(info2), 0) == -1); /* the key it says isn't the one its chain ends in */
+        CHECK(CHANGED(chain) == 0 && CHANGED(chain) == -1);
+        KEYS_OF(k2);
+        CHECK(puddle_ponds_conn(p, pid, &conn) == 0 && !memcmp(conn.key, pub, 32) && !memcmp(conn.seal_key, pk, 32));
+        puddle_ponds_close(p);
+        p = puddle_ponds_open(root, NULL, err, sizeof err);
+        CHECK(p && puddle_ponds_conn(p, pid, &conn) == 0 && !memcmp(conn.key, pub, 32));
+        /* never back to an older chain, nor to another end */
+        char one[PP_POND_RECORD_MAX];
+        memcpy(one, chain, n1);
+        one[n1] = '\0';
+        CHECK(CHANGED(one) == -1 && CHANGED(fork) == -1 && CHANGED("nonsense") == -1);
+        CHECK(puddle_ponds_conn(p, pid, &conn) == 0 && !memcmp(conn.key, pub, 32));
+        KEYS_OF(k3);
+        INFO(fork);
+        CHECK(puddle_ponds_add(p, &addr, pk, info2, strlen(info2), got) == -1); /* a thief's invite to "the same" Pond */
+        KEYS_OF(k2);
+        INFO(chain);
+        CHECK(puddle_ponds_add(p, &addr, pk, info2, strlen(info2), got) == 0);
+        /* told in an event too */
+        size_t n2 = strlen(chain);
+        pp_ed25519_public(b3, bp);
+        CHECK(pp_pond_chain_next(chain, n2, k2, k3, b2, bp, chain + n2, sizeof chain - n2) > 0);
+        puddle_jw_init(&jw, esc, sizeof esc);
+        puddle_jw_string_n(&jw, chain, strlen(chain));
+        esc[puddle_jw_finish(&jw)] = '\0';
+        snprintf(body, sizeof body, "{\"events\":[{\"id\":1,\"kind\":\"pond\",\"data\":{\"keys\":%s}}],\"cursor\":1}", esc);
+        CHECK(puddle_ponds_events(p, pid, body, strlen(body)) == 0);
+        KEYS_OF(k3);
+        CHECK(puddle_ponds_conn(p, pid, &conn) == 0 && !memcmp(conn.key, pub, 32));
+        CHECK(puddle_ponds_remove(p, pid) == 0);
     }
 
     /* the log, cleaned: its versions, who deleted it, and the files an edit dropped; a bad file id in a version is left out */
