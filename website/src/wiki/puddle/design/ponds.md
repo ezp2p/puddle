@@ -30,6 +30,11 @@ restart forgets the doubt until the first answer.
 code`). The Puddle seals `/info` to that key. Only its holder can open that and answer, and the answer gives the signing key. The
 id must be the same, and the keys must be that Pond's (its first key, or a valid chain). They replace the ones held.
 
+A Pond that has restarted **locked** ([ezp2p/pond#60](https://github.com/ezp2p/pond/issues/60)) couldn't prove itself either, so the
+Puddle then asks `GET /unlock/v1`, unsigned. If that is [proven](/wiki/protocol/unlock/#a-pond), the status is `locked`, and the rest
+is as for `not_proven`. `POST /api/v1/ponds/{pond}/unlock/setup` makes a key, gives it to the Pond and keeps it in `pond.json`
+(`can_unlock`). `POST /api/v1/ponds/{pond}/unlock` uses it.
+
 ## Joining
 
 The owner pastes a `pond://host[:port]?invite=<token>` link and chooses a profile for the place `pond:<pond id>`.

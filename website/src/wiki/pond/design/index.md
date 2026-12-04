@@ -84,6 +84,26 @@ the seed sealed with ChaCha20-Poly1305 under the key that way gives (a secret: H
 at least 16 bytes. Keep the secret (or the passphrase) somewhere other than the data folder's backups: with both, a copy
 is the Pond again.
 
+### A locked Pond
+
+With a wrapped key and nothing given to open it, `pondd` starts **locked** and waits
+([ezp2p/pond#60](https://github.com/ezp2p/pond/issues/60); the steps are in [Locking a Pond](/wiki/pond/locking/)). A secret or
+passphrase that is given and wrong is still an error. How it proves itself and is unlocked is
+[Unlocking from a device](/wiki/protocol/unlock/#a-pond).
+
+A wrapped `pond.key` also holds:
+
+- `unlock`: an Ed25519 key in the clear, the Pond's public key, and its certificate for the unlock key. A `pond.key` wrapped before
+  this gets one the next time `pondd` opens it.
+- `puddles`: the members allowed with `pondctl key allow`, each with the seed wrapped under a key only their Puddle keeps (kind
+  `puddle`), or `""` until their Puddle has given one.
+
+`GET /pond/v1/unlock` tells a member `no`, `allowed` or `set`. `POST /pond/v1/unlock {"key"}` gives the key; only for an operator who
+is allowed. Both are signed and sealed as everything is (feature `unlock`). When a Puddle's key opens it, the database must still say
+that member is an operator. Those who aren't are taken out at each start.
+
+Wrapping the key another way keeps `puddles`. Replacing the key keeps who is allowed, but each must set it up again.
+
 ## Invite links
 
 ```

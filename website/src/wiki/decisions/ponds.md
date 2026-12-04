@@ -128,3 +128,14 @@ How it was built:
   key is trusted.
 - It works only while the Pond is `not_proven`, and only for a Pond with the same id.
 - A Pond that lost its first key has another id. It is a different Pond, and needs an invite.
+
+## Unlocking a locked Pond
+
+Decided 2026-12-04 ([ezp2p/pond#60](https://github.com/ezp2p/pond/issues/60)): a locked Pond recognizes its operator **the way a
+locked Puddle recognizes a phone**.
+
+How it was built:
+
+- The server's admin allows each operator with `pondctl key allow`. Being an operator isn't enough.
+- The operator turns it on in their app. Their Puddle makes a key, gives it to the Pond and keeps it.
+- Members see that the Pond is locked, not that it couldn't prove itself.
