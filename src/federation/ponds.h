@@ -65,6 +65,11 @@ int puddle_pond_leave(puddle_ctx *ctx, const char *pond, const char **code);
 /* The owner checked a Pond that couldn't prove itself (pond#59): `check_code` is "<the Pond's id>-<its sealing key, base32>", from
  * its operator (`pondctl key code`). 0, or -1 with `code`: "no_pond", "not_needed" (nothing is wrong with it), "bad_code",
  * "other_pond" (the code is for a Pond with another id), "code_refused" (what is there can't answer to it), "unreachable". */
+/* Unlocking a locked Pond (pond#60; the wiki's protocol/unlock), for an operator its admin allowed. Setting up makes a key, gives
+ * it to the Pond and keeps it: "not_allowed" if the Pond won't have it. Unlocking seals it to what the locked Pond offers, once
+ * that is proven: "no_key" if there is none for the key the Pond has now, "not_locked" if it isn't waiting, "unlock_refused". */
+int puddle_pond_unlock_setup(puddle_ctx *ctx, const char *pond, const char **code);
+int puddle_pond_unlock(puddle_ctx *ctx, const char *pond, const char **code);
 int puddle_pond_trust(puddle_ctx *ctx, const char *pond, const char *check_code, const char **code);
 
 /* The profile chosen for "pond:<id>" changed: tell that Pond, soon (its follower carries it). 0, or -1 if we are not in it. */

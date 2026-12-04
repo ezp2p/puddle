@@ -72,6 +72,8 @@ QString Ponds::why(int status, const QJsonDocument &json, const QString &doing) 
         return tr("You're sending messages too quickly. Wait a moment.");
     if (code == QLatin1String("not_proven"))
         return tr("Something answered for the Pond without proving it's the Pond, so nothing was sent.");
+    if (code == QLatin1String("locked"))
+        return tr("The Pond is locked. Its operator needs to unlock it.");
     if (code == QLatin1String("no_edits"))
         return tr("This Pond is too old to edit or delete messages.");
     if (code == QLatin1String("busy"))
@@ -1448,6 +1450,54 @@ void Ponds::leave(const QString &pondId)
         }
         if (pondId == current_)
             close();
+        version_ = -1;
+        refresh();
+    });
+}
+
+void Ponds::loadUnlock()
+{
+    const QString pond = current_;
+    if (!unlockState_.isEmpty()) {
+        unlockState_.clear();
+        emit unlockStateChanged();
+    }
+    if (currentRole() != QLatin1String("operator"))
+        return;
+    api_->get(QStringLiteral("/api/v1/ponds/%1/unlock").arg(pond), [this, pond](int status, const QJsonDocument &json) {
+        if (pond != current_ || status != 200)
+            return;
+        unlockState_ = json.object().value("unlock").toString();
+        emit unlockStateChanged();
+    });
+}
+
+void Ponds::setUpUnlock()
+{
+    api_->post(QStringLiteral("/api/v1/ponds/%1/unlock/setup").arg(current_), {}, [this](int status, const QJsonDocument &json) {
+        if (status == 204)
+            emit adminDone(tr("This Puddle can now unlock this Pond."));
+        else
+            emit adminFailed(json.object().value("error").toString() == QLatin1String("not_allowed") ? tr("This Pond's admin doesn't let you unlock it.")
+                                                                                               : why(status, json, tr("set that up")));
+        version_ = -1;
+        refresh();
+        loadUnlock();
+    });
+}
+
+void Ponds::unlock()
+{
+    if (unlocking_)
+        return;
+    unlocking_ = true;
+    api_->post(QStringLiteral("/api/v1/ponds/%1/unlock").arg(current_), {}, [this](int status, const QJsonDocument &json) {
+        unlocking_ = false;
+        const QString e = json.object().value("error").toString();
+        if (status != 204 && e != QLatin1String("not_locked"))
+            emit failed(e == QLatin1String("no_key")           ? tr("The Pond's key has changed, so this Puddle can't unlock it. Set it up again in Server Settings once the Pond is open.")
+                        : e == QLatin1String("unlock_refused") ? tr("The Pond refused. Its admin may no longer let you unlock it.")
+                                                               : why(status, json, tr("unlock that Pond")));
         version_ = -1;
         refresh();
     });

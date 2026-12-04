@@ -192,6 +192,44 @@ int main(void)
         KEYS_OF(k2);
         INFO(chain);
         CHECK(puddle_ponds_add(p, &addr, pk, info2, strlen(info2), got) == 0);
+        /* locked (pond#60): believed only if the Pond's key, as held, certifies the unlock key and that signs the offer */
+        {
+            unsigned char useed[32], upub[32], esk[32], epk[32], other[32], uk[32], got_key[32];
+            char uh[65], eh[65], ph[65], kid[33], full[65], cert[PP_UNLOCK_SIG_LEN + 1], sig[PP_UNLOCK_SIG_LEN + 1];
+            puddle_pond_offer o;
+            pp_signer signer;
+            memset(useed, 7, 32), memset(esk, 8, 32), memset(other, 9, 32), memset(uk, 10, 32);
+            pp_ed25519_public(useed, upub), pp_x25519_public(esk, epk);
+            puddle_hex_encode(upub, 32, uh), puddle_hex_encode(epk, 32, eh);
+#define OFFER(seed, keys, sign_seed) (pp_ed25519_public(seed, pub), puddle_hex_encode(pub, 32, ph), pp_sha256_hex(pub, 32, full), memcpy(kid, full, 32), kid[32] = '\0', \
+        pp_signer_from_seed(&signer, pid, seed), pp_unlock_cert_sign(&signer, upub, cert), pp_unlock_offer_sign(sign_seed, pid, kid, epk, sig), \
+        puddle_jw_init(&jw, esc, sizeof esc), puddle_jw_string_n(&jw, (keys), strlen(keys)), esc[puddle_jw_finish(&jw)] = '\0', \
+        snprintf(body, sizeof body, "{\"v\":1,\"kid\":\"%s\",\"key\":\"%s\",\"sig\":\"%s\",\"unlock_key\":\"%s\",\"cert\":\"%s\",\"pond_key\":\"%s\",\"keys\":%s}", \
+                 kid, eh, sig, uh, cert, ph, esc), puddle_ponds_locked_offer(p, pid, body, strlen(body), &o))
+            CHECK(OFFER(k2, chain, useed) == 0 && !strcmp(o.kid, kid) && !memcmp(o.key, epk, 32));
+            CHECK(OFFER(k2, chain, other) == -1);  /* not signed by the unlock key */
+            CHECK(OFFER(k3, fork, useed) == -1);   /* a thief's end of the chain */
+            CHECK(OFFER(k1, one, useed) == -1);    /* its old key, stolen */
+            CHECK(OFFER(k1, "", useed) == -1 && OFFER(k3, chain, useed) == -1 && OFFER(other, "", useed) == -1);
+            CHECK(puddle_ponds_locked_offer(p, pid, "{}", 2, &o) == -1 && puddle_ponds_locked_offer(p, "nobody", body, strlen(body), &o) == -1);
+            CHECK(OFFER(k2, chain, useed) == 0);
+            char *at = strstr(body, eh);
+            *at = *at == '0' ? '1' : '0'; /* another key to seal to */
+            CHECK(puddle_ponds_locked_offer(p, pid, body, strlen(body), &o) == -1);
+            /* the key we keep: for the key the Pond has now, and kept */
+            CHECK(puddle_ponds_unlock_key(p, pid, NULL, got_key) == -1 && puddle_ponds_set_unlock_key(p, pid, uk) == 0);
+            CHECK(OFFER(k2, chain, useed) == 0);
+            puddle_ponds_close(p);
+            p = puddle_ponds_open(root, NULL, err, sizeof err);
+            CHECK(p && puddle_ponds_unlock_key(p, pid, kid, got_key) == 0 && !memcmp(got_key, uk, 32));
+            OFFER(k1, one, useed);
+            CHECK(puddle_ponds_unlock_key(p, pid, kid, got_key) == -1);
+            CHECK(puddle_ponds_set_unlock_key(p, pid, NULL) == 0 && puddle_ponds_unlock_key(p, pid, NULL, got_key) == -1);
+            CHECK(!puddle_ponds_doubted(p, pid));
+            puddle_ponds_set_status(p, pid, "locked");
+            CHECK(puddle_ponds_locked(p, pid) && puddle_ponds_doubted(p, pid));
+            puddle_ponds_set_status(p, pid, "connecting");
+        }
         /* told in an event too */
         size_t n2 = strlen(chain);
         pp_ed25519_public(b3, bp);

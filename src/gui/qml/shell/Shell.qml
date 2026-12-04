@@ -426,7 +426,7 @@ Pane {
                         }
                         // it cannot be reached, or no longer has us
                         Rectangle {
-                            visible: pondIcon.model.status === "unreachable" || pondIcon.model.status === "removed" || pondIcon.model.status === "not_proven"
+                            visible: pondIcon.model.status === "unreachable" || pondIcon.model.status === "removed" || pondIcon.model.status === "not_proven" || pondIcon.model.status === "locked"
                             anchors.right: parent.right; anchors.bottom: parent.bottom
                             anchors.rightMargin: -2; anchors.bottomMargin: -2
                             width: 14; height: 14; radius: 7
@@ -450,6 +450,7 @@ Pane {
                         ToolTip.visible: pondHover.hovered
                         ToolTip.text: pondIcon.model.status === "unreachable" ? qsTr("%1 (can't be reached)").arg(pondIcon.model.name)
                                       : pondIcon.model.status === "not_proven" ? qsTr("%1 (couldn't prove it's this Pond)").arg(pondIcon.model.name)
+                                      : pondIcon.model.status === "locked" ? qsTr("%1 (locked)").arg(pondIcon.model.name)
                                       : pondIcon.model.status === "removed" ? qsTr("%1 (no longer a member)").arg(pondIcon.model.name)
                                       : pondIcon.model.name
                     }

@@ -723,6 +723,33 @@ static int trust_pond(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
+/* Unlocking a locked Pond (pond#60). May this Puddle, and does the Pond have its key: "no", "allowed", "set". */
+static int unlock_state(const puddle_call *c, puddle_jw *w)
+{
+    const char *pond = puddle_param(c, "pond");
+    if (puddle_ponds_conn(pondsOf(c), pond, nullptr) != 0)
+        throw Error::notFound("no_pond");
+    if (puddle_ponds_has_feature(pondsOf(c), pond, "unlock"))
+        return relay(c, "GET", "/pond/v1/unlock", "");
+    puddle_jw_object(w); /* an older Pond */
+    puddle_jw_str(w, "unlock", "no");
+    puddle_jw_end_object(w);
+    return 200;
+}
+
+static int unlock_call(const puddle_call *c, int (*fn)(puddle_ctx *, const char *, const char **))
+{
+    const char *code = "internal";
+    if (!fn || fn(c->ctx, puddle_param(c, "pond"), &code) != 0) {
+        if (!strcmp(code, "not_allowed") || !strcmp(code, "not_locked") || !strcmp(code, "no_key") || !strcmp(code, "unlock_refused"))
+            throw Error(409, code);
+        throw failure(code);
+    }
+    return 204;
+}
+static int unlock_setup(const puddle_call *c, puddle_jw *) { return unlock_call(c, c->ctx->courier ? c->ctx->courier->pond_unlock_setup : nullptr); }
+static int unlock_pond(const puddle_call *c, puddle_jw *) { return unlock_call(c, c->ctx->courier ? c->ctx->courier->pond_unlock : nullptr); }
+
 /* Choose which of the owner's profiles the Pond's members see. `profile: null`: none (they see only the id). */
 static int pond_profile(const puddle_call *c, puddle_jw *w)
 {
@@ -873,6 +900,9 @@ const puddle_route puddle_pond_api_routes[] = {
     { "POST", POND "/profile",                                    PUDDLE_AUTH_OWNER, 128,   pond_profile,     NULL },
     { "POST", POND "/leave",                                      PUDDLE_AUTH_OWNER, 64,    leave_pond,       NULL },
     { "POST", POND "/trust",                                      PUDDLE_AUTH_OWNER, 512,   trust_pond,       NULL },
+    { "GET",  POND "/unlock",                                     PUDDLE_AUTH_OWNER, 0,     unlock_state,     NULL },
+    { "POST", POND "/unlock/setup",                               PUDDLE_AUTH_OWNER, 64,    unlock_setup,     NULL },
+    { "POST", POND "/unlock",                                     PUDDLE_AUTH_OWNER, 64,    unlock_pond,      NULL },
     { "POST", POND "/offer/accept",                               PUDDLE_AUTH_OWNER, 64,    accept_offer,     NULL },
     { "POST", POND "/offer/decline",                              PUDDLE_AUTH_OWNER, 64,    decline_offer,    NULL },
     { "POST", POND "/admin/pond",                                 PUDDLE_AUTH_OWNER, 8192,  admin_pond,       NULL },
