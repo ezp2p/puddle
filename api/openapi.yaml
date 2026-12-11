@@ -1228,7 +1228,7 @@ paths:
       tags: [levee]
       summary: Whether this Puddle is behind a Levee
       description: "`{joined}`; when joined also `address` (where others reach it now), `id` (the Levee's), `since`, `attached` (connected to it now), `calls` (it has a relay) and `pond_voice_direct` (the owner's choice, below). Always `dropped`: what the Levee gave up on before this Puddle came back (docs/levee.md, \"Given up\"), oldest first, until cleared: who it was `from`, its `target`, when it `received` it and when we were told (`noted`). Never what it said: the Levee held it sealed."
-      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, required: [joined, dropped], properties: { joined: { type: boolean }, address: { type: string }, id: { type: string }, since: { type: integer }, attached: { type: boolean }, calls: { type: boolean }, pond_voice_direct: { type: boolean }, dropped: { type: array, items: { type: object, properties: { from: { type: string }, target: { type: string }, received: { type: integer }, noted: { type: integer } } } } } } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, required: [joined, dropped], properties: { joined: { type: boolean }, address: { type: string }, id: { type: string }, since: { type: integer }, attached: { type: boolean }, calls: { type: boolean }, pond_voice_direct: { type: boolean }, dropped: { type: array, items: { type: object, properties: { from: { type: string }, target: { type: string }, received: { type: integer }, noted: { type: integer } } } } } } } } } }
   /api/v1/levee/dropped/clear:
     post:
       tags: [levee]
