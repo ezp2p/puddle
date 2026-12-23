@@ -62,6 +62,7 @@ paths:
       tags: [access]
       operationId: getIdentityChain
       summary: This Puddle's key chain
+      x-status: not built yet (restoring from a friend's copy of the chain; the wiki's puddle/design/identity, "Restoring on a new computer"). Until then it is answered `404` like any unknown path.
       description: |
         Signed like everything else, answered only to a known peer. Used by an owner recovering after
         losing a device, who signs with keys re-derived from their recovery phrase.
