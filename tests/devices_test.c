@@ -411,6 +411,22 @@ int main(void)
         CHECK(puddle_account_put(puddle_account_of(st), "device", "x", "{\"name\":\"x\"}", 12) == 0);
         puddle_storage_close(st);
         CHECK(puddle_devices_open(data, err, sizeof err) == NULL && strstr(err, "damaged"));
+        /* one more than the list holds, first by its key or last: never left out quietly */
+        static const char *const keys[] = { "2", "zz" };
+        for (int i = 0; i < 2; i++) {
+            st = puddle_storage_open_files(data, err, sizeof err);
+            CHECK(puddle_account_remove(puddle_account_of(st), "device", "x") == 0);
+            if (i)
+                CHECK(puddle_account_remove(puddle_account_of(st), "device", keys[0]) == 0);
+            puddle_storage_close(st);
+            puddle_devices *ok = puddle_devices_open(data, err, sizeof err);
+            CHECK(ok != NULL); /* the list itself, full, is fine */
+            puddle_devices_close(ok);
+            st = puddle_storage_open_files(data, err, sizeof err);
+            CHECK(puddle_account_put(puddle_account_of(st), "device", keys[i], "{\"name\":\"x\"}", 12) == 0);
+            puddle_storage_close(st);
+            CHECK(puddle_devices_open(data, err, sizeof err) == NULL && strstr(err, "damaged"));
+        }
     }
 
     puddle_replay_free(ctx.replay);
