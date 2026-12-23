@@ -82,6 +82,36 @@ int pp_chain_verify(const char *text, size_t len, const char *expected_id, pp_ch
 /* A Puddle's user id from its first signing key and the commitment to its first roll key (raw SHA-256 of the roll key). */
 void pp_user_id(const unsigned char first_sign_pub[32], const unsigned char first_roll_commit[32], char out[PP_ID_LEN + 1]);
 
+/* ------------------------------------------------------------------ a Pond's key chain (spec/05, "Keys") */
+
+/* A Pond's id is the hash of its first key and stays when the key is replaced. The chain says how the key came to be what it is:
+ * one record per line, each line ending in "\n". The first is signed by the first key; each later one by the key before, the new
+ * key, and the backup key the record before committed to (kept offline), so a stolen key alone can't replace itself. */
+typedef struct {
+    char id[PP_ID_LEN + 1];
+    uint64_t seq;
+    unsigned char sign_pub[32]; /* the current keys */
+    unsigned char seal_pub[32];
+    char backup[65];    /* commitment to the backup key: hex SHA-256 of its public key */
+    char head_hash[65]; /* SHA-256 of the last record */
+} pp_pond_head;
+
+#define PP_POND_CHAIN_MAX (64 * 1024)
+#define PP_POND_RECORD_MAX 1200 /* room for one line */
+
+/* Check a Pond's chain. With `expected_id`, it must be that Pond's. The reason in `err` on failure. */
+int pp_pond_chain_verify(const char *text, size_t len, const char *expected_id, pp_pond_head *out, char *err, size_t errlen);
+/* 1 if `now` is `kept` with nothing but whole records added (or the same): the only change to a chain already known that may be
+ * believed. Both must have been verified. */
+int pp_pond_chain_extends(const char *kept, size_t kept_len, const char *now, size_t now_len);
+/* 1 if a record names the sealing key with this key id (hex SHA-256). The chain must have been verified. */
+int pp_pond_chain_seal_kid(const char *text, size_t len, const char *kid);
+/* The first record, for the Pond whose key is `seed`; and the one that replaces `seed` by `new_seed`, after `text`, with the
+ * backup key's seed, committing to the next backup key. The line's length (with its "\n"; NUL added), or 0. */
+size_t pp_pond_chain_start(const unsigned char seed[32], const unsigned char backup_pub[32], char *out, size_t cap);
+size_t pp_pond_chain_next(const char *text, size_t len, const unsigned char seed[32], const unsigned char new_seed[32],
+                          const unsigned char backup_seed[32], const unsigned char next_backup_pub[32], char *out, size_t cap);
+
 /* ------------------------------------------------------------------ signers */
 
 /* Something that signs: `user` is whatever holds the key. 0 or -1. */

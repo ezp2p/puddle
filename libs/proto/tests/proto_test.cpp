@@ -1,5 +1,5 @@
 /* libpuddle-proto against the protocol's vectors (../vectors), RFC 9180's own, and round trips of everything else.
- * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json, chains.json, history.json and unlock.json afresh (only when the protocol
+ * With PP_WRITE_VECTORS=<the vectors folder> it writes levee.json, chains.json, history.json, unlock.json and pond_keys.json afresh (only when the protocol
  * changes). */
 
 #include "puddle_proto.h"
@@ -730,6 +730,94 @@ static void test_unlock(void)
     CHECK(str(t, n, "enc") == hexs(enc, 32) && str(t, n, "sealed") == hexs(ct, 48));
 }
 
+/* ------------------------------------------------------------------ a Pond's key chain */
+
+static void test_pond_chain(void)
+{
+    unsigned char k1[32], k2[32], k3[32], b1[32], b2[32], b3[32], other[32], bp1[32], bp2[32], bp3[32], pub[32];
+    fill(k1, 32, 1), fill(k2, 32, 41), fill(k3, 32, 81), fill(b1, 32, 121), fill(b2, 32, 161), fill(b3, 32, 201), fill(other, 32, 7);
+    CHECK(pp_ed25519_public(b1, bp1) == 0 && pp_ed25519_public(b2, bp2) == 0 && pp_ed25519_public(b3, bp3) == 0);
+    char line[PP_POND_RECORD_MAX], id[PP_ID_LEN + 1], err[200], kid[65];
+    size_t n = pp_pond_chain_start(k1, bp1, line, sizeof line);
+    CHECK(n > 0);
+    std::string one(line, n);
+    pp_ed25519_public(k1, pub);
+    pp_key_id_b32(PP_LABEL_POND, pub, id);
+    pp_pond_head h;
+    CHECK(pp_pond_chain_verify(one.data(), one.size(), id, &h, err, sizeof err) == 0 && h.seq == 0 && !memcmp(h.sign_pub, pub, 32) && !strcmp(h.id, id));
+
+    /* replaced twice: the id stays, the keys are the new ones */
+    n = pp_pond_chain_next(one.data(), one.size(), k1, k2, b1, bp2, line, sizeof line);
+    CHECK(n > 0);
+    std::string two = one + std::string(line, n);
+    n = pp_pond_chain_next(two.data(), two.size(), k2, k3, b2, bp3, line, sizeof line);
+    CHECK(n > 0);
+    std::string three = two + std::string(line, n);
+    unsigned char sk[32], seal[32], seal1[32];
+    pp_ed25519_public(k3, pub);
+    CHECK(pp_seal_key_from_seed(k3, PP_SEAL_INFO_POND, sk, seal) == 0 && pp_seal_key_from_seed(k1, PP_SEAL_INFO_POND, sk, seal1) == 0);
+    CHECK(pp_pond_chain_verify(three.data(), three.size(), id, &h, err, sizeof err) == 0 && h.seq == 2 && !strcmp(h.id, id) &&
+          !memcmp(h.sign_pub, pub, 32) && !memcmp(h.seal_pub, seal, 32));
+    CHECK(pp_pond_chain_extends(one.data(), one.size(), three.data(), three.size()));
+    CHECK(pp_pond_chain_extends(three.data(), three.size(), three.data(), three.size()));
+    CHECK(!pp_pond_chain_extends(three.data(), three.size(), two.data(), two.size()));
+    pp_key_id(seal1, kid);
+    CHECK(pp_pond_chain_seal_kid(three.data(), three.size(), kid));
+    pp_key_id(pub, kid);
+    CHECK(!pp_pond_chain_seal_kid(three.data(), three.size(), kid));
+
+    /* a thief with the key but not the backup key; the key that was replaced; a backup key already used */
+    CHECK(pp_pond_chain_next(one.data(), one.size(), k1, other, other, bp2, line, sizeof line) == 0);
+    CHECK(pp_pond_chain_next(two.data(), two.size(), k1, other, b2, bp3, line, sizeof line) == 0);
+    CHECK(pp_pond_chain_next(two.data(), two.size(), k2, other, b1, bp3, line, sizeof line) == 0);
+    /* another end to the same start is valid by itself, and is not an extension of what is held */
+    n = pp_pond_chain_next(one.data(), one.size(), k1, other, b1, bp3, line, sizeof line);
+    std::string fork = one + std::string(line, n);
+    CHECK(n > 0 && pp_pond_chain_verify(fork.data(), fork.size(), id, &h, err, sizeof err) == 0);
+    CHECK(!pp_pond_chain_extends(two.data(), two.size(), fork.data(), fork.size()));
+
+    /* broken ones: every byte of the last record and its signatures counts, as does the order, the Pond, and the end */
+    auto good = [&](const std::string &c) { return pp_pond_chain_verify(c.data(), c.size(), id, &h, err, sizeof err) == 0; };
+    for (const char *what : {"\"seq\":1", "\"prev\":\"", "\"signing\":\"", "\"sealing\":\"", "\"backup\":\"", "\"backup_key\":\"", "\"sig\":\"", "\"sig_prev\":\"", "\"sig_backup\":\""}) {
+        std::string bad = two;
+        size_t at = bad.find(what, one.size());
+        CHECK(at != std::string::npos);
+        at += strlen(what) - (what[strlen(what) - 1] == '"' ? 0 : 1);
+        bad[at] = bad[at] == '2' ? '3' : '2';
+        CHECK(!good(bad));
+    }
+    CHECK(!good("") && !good(two.substr(0, two.size() - 1)) && !good(two.substr(one.size())) && !good(two + "\n") && !good(one + one));
+    CHECK(pp_pond_chain_verify(two.data(), two.size(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &h, err, sizeof err) != 0);
+
+    const char *w = getenv("PP_WRITE_VECTORS");
+    if (w) {
+        std::string out = "{\n  \"seeds\": [\"" + hexs(k1, 32) + "\", \"" + hexs(k2, 32) + "\", \"" + hexs(k3, 32) + "\"],\n  \"backup_seeds\": [\"" +
+                          hexs(b1, 32) + "\", \"" + hexs(b2, 32) + "\", \"" + hexs(b3, 32) + "\"],\n  \"id\": \"" + id + "\",\n  \"lines\": [";
+        for (size_t at = 0; at < three.size();) {
+            size_t nl = three.find('\n', at);
+            out += at ? ",\n    \"" : "\n    \"";
+            for (char c : three.substr(at, nl - at))
+                out += c == '"' ? std::string("\\\"") : std::string(1, c);
+            out += "\"";
+            at = nl + 1;
+        }
+        out += "\n  ]\n}\n";
+        FILE *f = fopen((std::string(w) + "/pond_keys.json").c_str(), "wb");
+        CHECK(f && fwrite(out.data(), 1, out.size(), f) == out.size());
+        if (f)
+            fclose(f);
+        return;
+    }
+    std::string v = slurp(vectors_dir + "/pond_keys.json"), text;
+    CHECK(str(v.data(), v.size(), "id") == id);
+    for (const pp_span &l : items(v.data(), v.size(), "lines")) {
+        std::string s(l.len + 1, '\0');
+        CHECK(pp_json_string(l, &s[0], s.size()) == 0);
+        text += std::string(s.c_str()) + "\n";
+    }
+    CHECK(text == three);
+}
+
 int main(int argc, char **argv)
 {
     vectors_dir = argc > 1 ? argv[1] : "../vectors";
@@ -742,6 +830,7 @@ int main(int argc, char **argv)
     test_pieces();
     test_history();
     test_unlock();
+    test_pond_chain();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     else
