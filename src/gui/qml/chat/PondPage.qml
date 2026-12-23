@@ -4,6 +4,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import Puddle.Files
 import "../components"
+import "../dialogs"
 import "../theme"
 
 // A Pond's text channel, laid out like a conversation: each message under the name and time of who wrote it, following messages from the same
@@ -210,10 +211,14 @@ Pane {
         Rectangle {
             objectName: "pondStatus"
             readonly property string status: page.ponds.currentStatus
-            visible: status === "unreachable" || status === "removed" || status === "not_proven"
+            visible: status === "unreachable" || status === "removed" || status === "not_proven" || status === "locked"
             Layout.fillWidth: true
             implicitHeight: statusLabel.implicitHeight + 12
-            color: status === "removed" ? Theme.danger : Theme.banner
+            color: status === "connecting" || status === "unreachable" || status === "locked" ? Theme.banner : Theme.danger
+            TapHandler { enabled: parent.status === "not_proven"; onTapped: trustDialog.show() }
+            TapHandler { enabled: parent.status === "locked" && page.ponds.canUnlock; onTapped: page.ponds.unlock() }
+            HoverHandler { enabled: parent.status === "not_proven" || (parent.status === "locked" && page.ponds.canUnlock); cursorShape: Qt.PointingHandCursor }
+            TrustPondDialog { id: trustDialog; ponds: page.ponds }
             Label {
                 id: statusLabel
                 anchors.centerIn: parent
@@ -222,7 +227,9 @@ Pane {
                 wrapMode: Text.Wrap
                 color: "white"
                 text: parent.status === "removed" ? qsTr("You are no longer a member of %1. You can still read what was kept.").arg(page.ponds.currentName)
-                      : parent.status === "not_proven" ? qsTr("Something at %1's address answered without proving it's %1, so your Puddle isn't talking to it. Trying again…").arg(page.ponds.currentName)
+                      : parent.status === "not_proven" ? qsTr("Warning: what answers at %1's address couldn't prove it's %1. Someone may have taken over the address. Nothing is sent there. Click to learn more.").arg(page.ponds.currentName)
+                      : parent.status === "locked" ? (page.ponds.canUnlock ? qsTr("%1 has restarted and is locked. Click to unlock it.").arg(page.ponds.currentName)
+                                                                         : qsTr("%1 has restarted and is locked. It opens once its operator unlocks it.").arg(page.ponds.currentName))
                       : qsTr("Can't reach %1. Trying again…").arg(page.ponds.currentName)
             }
         }

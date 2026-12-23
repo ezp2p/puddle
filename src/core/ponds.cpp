@@ -8,6 +8,8 @@
 #include "platform/clock.h"
 #include "platform/fsutil.h"
 
+#include <puddle_proto.h>
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -118,7 +120,11 @@ struct Pond {
     bool role_colors_enforced = false; /* every member's name in their role's colour, whatever they chose (protocol 12) */
     int64_t dm_files_max = 0;          /* the largest file one may carry; 0 none */
     std::vector<std::string> features;
+    int64_t addr_seq = 0;                /* of the newest list of addresses it has told us */
+    std::vector<std::string> addresses;  /* where it is reached, the one to use first; `address` is the one in use */
     std::string key;      /* the Pond's public key, hex, as its /info says; its id is base32(SHA-256(key)) */
+    std::string keys;     /* its key chain as it last told it (pond#58); "" if it has none. Only ever added to. */
+    std::string unlock, unlock_kid; /* the key that unlocks it, hex, and for which of its keys (pond#60); "" if we have none */
     std::string seal_key; /* its sealing key, hex (spec/09): what every request to it is sealed to */
     std::string me;
     std::vector<Channel> channels;
@@ -767,6 +773,77 @@ static void parse_protocol(puddle_span all, Pond &pd)
 }
 
 /* The pond, me and channels of an Info answer into `pd` (its id must match unless `pd` is new). */
+/* `addresses` in a `pond`: {seq, list}. Taken only if it is newer than what is held, and whole: one that can't be read, or with
+ * an address nobody could dial, changes nothing. */
+/* A Pond's key chain as it says it, checked to be the Pond `id`'s: kept in `out`, with the keys it ends in. */
+static bool read_chain(puddle_span v, const std::string &id, Pond &out)
+{
+    std::string text(PP_POND_CHAIN_MAX + 1, '\0');
+    char why[200] = "";
+    pp_pond_head head;
+    if (puddle_json_string(v, text.data(), text.size()) != 0)
+        return false;
+    text.resize(strlen(text.c_str()));
+    if (pp_pond_chain_verify(text.data(), text.size(), id.c_str(), &head, why, sizeof why) != 0) {
+        puddle_log(PUDDLE_LOG_WARN, "ponds: the keys %s gave don't check out: %s", id.c_str(), why);
+        return false;
+    }
+    char hex[65];
+    puddle_hex_encode(head.sign_pub, 32, hex);
+    out.key = hex;
+    puddle_hex_encode(head.seal_pub, 32, hex);
+    out.seal_key = hex;
+    out.keys = std::move(text);
+    return true;
+}
+
+/* May the keys in `now` (checked) take the place of those held of the same Pond? The same ones; or a chain that only adds to the
+ * one held, so nobody who lacks the Pond's backup key can have made it. Where no chain was held yet, the first one told is
+ * remembered: it begins with the key held, which the Pond's id is the hash of. */
+static bool keys_follow(const Pond &held, const Pond &now)
+{
+    if (held.keys.empty())
+        return !now.keys.empty() || (now.key == held.key && now.seal_key == held.seal_key);
+    return pp_pond_chain_extends(held.keys.data(), held.keys.size(), now.keys.data(), now.keys.size()) == 1;
+}
+
+/* Take the keys in `now` if they may be. true if anything changed. */
+static bool take_keys(Pond &held, const Pond &now)
+{
+    if (!keys_follow(held, now)) {
+        puddle_log(PUDDLE_LOG_WARN, "ponds: %s gave keys that don't follow from the ones held; not believed", held.id.c_str());
+        return false;
+    }
+    if (now.keys == held.keys)
+        return false;
+    if (now.key != held.key)
+        puddle_log(PUDDLE_LOG_INFO, "ponds: %s has replaced its key, as its backup key approved", held.id.c_str());
+    held.keys = now.keys, held.key = now.key, held.seal_key = now.seal_key;
+    return true;
+}
+
+static void parse_addresses(puddle_span pond, Pond &pd)
+{
+    puddle_span a, list, item;
+    int64_t seq;
+    if (!member(pond, "addresses", &a) || !get_int(a, "seq", &seq) || seq <= pd.addr_seq || !member(a, "list", &list))
+        return;
+    std::vector<std::string> got;
+    size_t cur = 0;
+    int r;
+    while ((r = puddle_json_array_next(list, &cur, &item)) == 1) {
+        char t[PUDDLE_ADDR_MAX + 4];
+        puddle_address pa;
+        if (got.size() >= PUDDLE_POND_ADDRESSES_MAX || puddle_json_string(item, t, sizeof t) != 0 || puddle_address_parse(t, &pa) != 0)
+            return;
+        got.push_back(pa.address);
+    }
+    if (r != 0 || got.empty())
+        return;
+    pd.addr_seq = seq;
+    pd.addresses = std::move(got);
+}
+
 static bool parse_info(puddle_ponds *p, const char *json, size_t len, Pond &pd, std::vector<Channel> &channels, std::string &me_id,
                        Member &me)
 {
@@ -778,28 +855,37 @@ static bool parse_info(puddle_ponds *p, const char *json, size_t len, Pond &pd, 
         pd.cursor < 0 || !member(all, "me", &mev) || !parse_member(p, mev, me_id, me) || !member(all, "channels", &chans))
         return false;
     pd.id = id;
-    /* the Pond's key, if it says it (protocol 3): only one whose hash is the Pond's id, so it can't be anyone else's */
-    std::string key;
-    pd.key.clear();
+    /* the Pond's keys, if it says them: the key its id is the hash of, or the one its chain ends in (pond#58), so they can't be
+     * anyone else's */
+    std::string key, seal;
+    pd.key.clear(), pd.seal_key.clear(), pd.keys.clear();
+    unsigned char pub[32];
     if (get_text(pond, "key", 64, 0, key)) {
-        unsigned char pub[32], h[32];
-        char hid[PUDDLE_USER_ID_LEN + 8];
         if (key.size() != 64 || puddle_hex_decode(key.c_str(), pub, 32) != 0)
-            return false;
-        puddle_sha256(pub, 32, h);
-        if (puddle_base32_encode(h, 32, hid, sizeof hid) != PUDDLE_USER_ID_LEN || id != hid)
             return false;
         pd.key = key;
     }
-    std::string seal;
-    pd.seal_key.clear();
     if (get_text(pond, "seal_key", 64, 0, seal)) {
         unsigned char raw[32];
         if (seal.size() != 64 || puddle_hex_decode(seal.c_str(), raw, 32) != 0)
             return false;
         pd.seal_key = seal;
     }
+    puddle_span keysv;
+    if (member(pond, "keys", &keysv)) {
+        Pond said;
+        if (!read_chain(keysv, id, said) || said.key != pd.key || said.seal_key != pd.seal_key)
+            return false;
+        pd.keys = std::move(said.keys);
+    } else if (!pd.key.empty()) {
+        unsigned char h[32];
+        char hid[PUDDLE_USER_ID_LEN + 8];
+        puddle_sha256(pub, 32, h);
+        if (puddle_base32_encode(h, 32, hid, sizeof hid) != PUDDLE_USER_ID_LEN || id != hid)
+            return false;
+    }
     parse_protocol(all, pd);
+    parse_addresses(pond, pd);
     parse_files_max(pond, pd);
     parse_dms(pond, pd);
     parse_role_colors(pond, pd);
@@ -1118,7 +1204,7 @@ static void write_files_max(puddle_jw *w, const Pond &pd)
 /* pond.json: the Info shape, with what only we know of it. */
 static void save_pond(puddle_ponds *p, const Pond &pd)
 {
-    std::string data = build(4096 + pd.channels.size() * 2048, [&](puddle_jw *w) {
+    std::string data = build(4096 + pd.keys.size() * 2 + pd.channels.size() * 2048, [&](puddle_jw *w) {
         puddle_jw_object(w);
         puddle_jw_key(w, "pond");
         puddle_jw_object(w);
@@ -1129,6 +1215,19 @@ static void save_pond(puddle_ponds *p, const Pond &pd)
             puddle_jw_str(w, "key", pd.key.c_str());
         if (!pd.seal_key.empty())
             puddle_jw_str(w, "seal_key", pd.seal_key.c_str());
+        if (!pd.keys.empty())
+            puddle_jw_str(w, "keys", pd.keys.c_str());
+        if (pd.addr_seq > 0) {
+            puddle_jw_key(w, "addresses");
+            puddle_jw_object(w);
+            puddle_jw_num(w, "seq", pd.addr_seq);
+            puddle_jw_key(w, "list");
+            puddle_jw_array(w);
+            for (auto &a : pd.addresses)
+                puddle_jw_string_n(w, a.data(), a.size());
+            puddle_jw_end_array(w);
+            puddle_jw_end_object(w);
+        }
         write_files_max(w, pd);
         write_dms(w, pd);
         if (pd.role_colors_enforced)
@@ -1158,6 +1257,10 @@ static void save_pond(puddle_ponds *p, const Pond &pd)
         write_pages(w, pd);
         puddle_jw_str(w, "address", pd.address.c_str());
         puddle_jw_num(w, "joined", pd.joined);
+        if (!pd.unlock.empty()) {
+            puddle_jw_str(w, "unlock", pd.unlock.c_str());
+            puddle_jw_str(w, "unlock_kid", pd.unlock_kid.c_str());
+        }
         puddle_jw_key(w, "filled");
         puddle_jw_array(w);
         for (auto &c : pd.channels)
@@ -1242,6 +1345,8 @@ static void load_one(puddle_ponds *p, const std::string &folder)
         return;
     }
     get_int(all, "joined", &pd.joined);
+    if (!get_text(all, "unlock", 64, 0, pd.unlock) || !get_text(all, "unlock_kid", 32, 0, pd.unlock_kid))
+        pd.unlock.clear(), pd.unlock_kid.clear();
     pd.channels = std::move(channels);
     pd.members[pd.me] = me;
     if (member(all, "filled", &filled)) {
@@ -1410,6 +1515,58 @@ int puddle_ponds_conn(puddle_ponds *p, const char *id, puddle_pond_conn *out)
     return 0;
 }
 
+size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX])
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    size_t n = 0;
+    if (it == p->ponds.end())
+        return 0;
+    for (const std::string &a : it->second.addresses) {
+        if (a == it->second.address) {
+            if (better)
+                break;
+            continue;
+        }
+        if (n < PUDDLE_POND_ADDRESSES_MAX && puddle_address_parse(a.c_str(), &out[n]) == 0)
+            n++;
+    }
+    return n;
+}
+
+int puddle_ponds_key_changed(puddle_ponds *p, const char *id, const char *json, size_t len)
+{
+    puddle_span all = {json, len}, v;
+    Pond said;
+    std::string e;
+    if (!json || !puddle_json_valid_object(json, len) || !get_text(all, "error", 32, 0, e) || e != "key_changed" || !member(all, "keys", &v))
+        return -1;
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end() || !read_chain(v, it->second.id, said))
+        return -1;
+    const std::string was = it->second.key;
+    if (!take_keys(it->second, said))
+        return -1;
+    save_pond(p, it->second);
+    p->version++;
+    return it->second.key != was ? 0 : -1;
+}
+
+int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    if (it->second.address == addr->address)
+        return 0;
+    it->second.address = addr->address;
+    save_pond(p, it->second);
+    p->version++;
+    return 0;
+}
+
 int puddle_ponds_add(puddle_ponds *p, const puddle_address *addr, const unsigned char link_key[32], const char *info, size_t len,
                      char id_out[PUDDLE_USER_ID_LEN + 1])
 {
@@ -1422,14 +1579,18 @@ int puddle_ponds_add(puddle_ponds *p, const puddle_address *addr, const unsigned
         return -1; /* the invite named the Pond by its sealing key: an answer with another is someone else's */
     std::lock_guard<std::mutex> g(p->mu);
     auto it = p->ponds.find(pd.id);
+    if (it != p->ponds.end() && !keys_follow(it->second, pd))
+        return -1; /* not the Pond we are in, whatever it says */
     if (it != p->ponds.end()) { /* joined again: keep what is held of channels that are still there */
         for (auto &c : channels)
             if (Channel *old = find_channel(it->second, c.id))
                 c.recent = std::move(old->recent), c.filled = old->filled, c.complete = old->complete;
         pd.members = std::move(it->second.members);
     }
-    if (it != p->ponds.end() && pd.key != it->second.key)
-        return -1; /* a Pond's key never changes: this is not the Pond we are in */
+    if (it != p->ponds.end() && it->second.addr_seq > pd.addr_seq)
+        pd.addr_seq = it->second.addr_seq, pd.addresses = it->second.addresses;
+    if (it != p->ponds.end())
+        pd.unlock = it->second.unlock, pd.unlock_kid = it->second.unlock_kid;
     pd.address = addr->address;
     pd.joined = puddle_wall_ms();
     pd.channels = std::move(channels);
@@ -1476,8 +1637,11 @@ int puddle_ponds_info(puddle_ponds *p, const char *id, const char *info, size_t 
     std::vector<Channel> channels;
     if (!parse_info(p, info, len, fresh, channels, fresh.me, me) || fresh.me != pd.me)
         return -1;
-    if (fresh.key != pd.key || fresh.seal_key != pd.seal_key)
-        return -1; /* a Pond's keys never change (its sealing key is derived from the other) */
+    if (!keys_follow(pd, fresh))
+        return -1; /* its key only changes as its chain says (pond#58) */
+    take_keys(pd, fresh);
+    if (fresh.addr_seq > pd.addr_seq)
+        pd.addr_seq = fresh.addr_seq, pd.addresses = std::move(fresh.addresses);
     replace_channels(p, pd, std::move(channels), reset);
     pd.name = fresh.name;
     pd.description = fresh.description;
@@ -1886,6 +2050,11 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
         } else if (kind == "pond") {
             get_text(data, "name", NAME_MAX_CHARS, 0, pd.name);
             get_text(data, "description", DESCRIPTION_MAX_CHARS, 1, pd.description);
+            parse_addresses(data, pd);
+            puddle_span keysv;
+            Pond said;
+            if (member(data, "keys", &keysv) && read_chain(keysv, pd.id, said))
+                take_keys(pd, said);
             parse_files_max(data, pd);
             parse_dms(data, pd);
             parse_role_colors(data, pd);
@@ -1938,6 +2107,115 @@ void puddle_ponds_set_status(puddle_ponds *p, const char *id, const char *status
     }
 }
 
+int puddle_ponds_doubted(puddle_ponds *p, const char *id)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    return it != p->ponds.end() && (it->second.status == "not_proven" || it->second.status == "locked");
+}
+
+int puddle_ponds_locked(puddle_ponds *p, const char *id)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    return it != p->ponds.end() && it->second.status == "locked";
+}
+
+/* which of a Pond's keys: the first 32 hex characters of its SHA-256 */
+static bool kid_of(const std::string &key, std::string &kid)
+{
+    unsigned char pub[32];
+    char h[65];
+    if (puddle_hex_decode(key.c_str(), pub, 32) != 0)
+        return false;
+    pp_sha256_hex(pub, 32, h);
+    kid.assign(h, PP_HISTORY_KID_LEN);
+    return true;
+}
+
+int puddle_ponds_locked_offer(puddle_ponds *p, const char *id, const char *json, size_t len, puddle_pond_offer *out)
+{
+    puddle_span all = {json, len}, v;
+    std::string kid, key, sig, unlock, cert, pond_key, want;
+    unsigned char upub[32], ppub[32], h[32];
+    char text[PUDDLE_USER_ID_LEN + 1];
+    Pond said;
+    if (!json || !puddle_json_valid_object(json, len) || !get_text(all, "kid", 32, 0, kid) || !get_text(all, "key", 64, 0, key) ||
+        !get_text(all, "sig", PP_UNLOCK_SIG_LEN, 0, sig) || !get_text(all, "unlock_key", 64, 0, unlock) ||
+        !get_text(all, "cert", PP_UNLOCK_SIG_LEN, 0, cert) || !get_text(all, "pond_key", 64, 0, pond_key) || !member(all, "keys", &v) ||
+        key.size() != 64 || unlock.size() != 64 || pond_key.size() != 64 || puddle_hex_decode(key.c_str(), out->key, 32) != 0 ||
+        puddle_hex_decode(unlock.c_str(), upub, 32) != 0 || puddle_hex_decode(pond_key.c_str(), ppub, 32) != 0 || !kid_of(pond_key, want) ||
+        kid != want || pp_unlock_cert_verify(id, ppub, upub, cert.c_str()) != 1 ||
+        pp_unlock_offer_verify(upub, id, kid.c_str(), out->key, sig.c_str()) != 1)
+        return -1;
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    if (v.len == 2) { /* no chain: its first key, which the id is the hash of, as long as we hold no chain either */
+        puddle_sha256(ppub, 32, h);
+        puddle_base32_encode(h, 32, text, sizeof text);
+        if (it->second.id != text || it->second.key != pond_key || !it->second.keys.empty())
+            return -1;
+    } else if (!read_chain(v, it->second.id, said) || said.key != pond_key || !keys_follow(it->second, said)) {
+        return -1;
+    }
+    snprintf(out->kid, sizeof out->kid, "%s", kid.c_str());
+    return 0;
+}
+
+int puddle_ponds_unlock_key(puddle_ponds *p, const char *id, const char *kid, unsigned char out[32])
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    return it != p->ponds.end() && it->second.unlock.size() == 64 && (!kid || it->second.unlock_kid == kid) &&
+                   puddle_hex_decode(it->second.unlock.c_str(), out, 32) == 0
+               ? 0
+               : -1;
+}
+
+int puddle_ponds_set_unlock_key(puddle_ponds *p, const char *id, const unsigned char key[32])
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    it->second.unlock.clear();
+    it->second.unlock_kid.clear();
+    if (key) {
+        char hex[65];
+        if (!kid_of(it->second.key, it->second.unlock_kid))
+            return -1;
+        puddle_hex_encode(key, 32, hex);
+        it->second.unlock = hex;
+    }
+    save_pond(p, it->second);
+    p->version++;
+    return 0;
+}
+
+int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal_key[32], const char *info, size_t len)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return -1;
+    Pond &pd = it->second, fresh;
+    fresh.id = pd.id;
+    Member me;
+    std::vector<Channel> channels;
+    char want[65];
+    puddle_hex_encode(seal_key, 32, want);
+    if (!parse_info(p, info, len, fresh, channels, fresh.me, me) || fresh.me != pd.me || fresh.key.empty() || fresh.seal_key != want)
+        return -1;
+    pd.key = fresh.key, pd.seal_key = fresh.seal_key, pd.keys = fresh.keys;
+    pd.status = "connecting";
+    save_pond(p, pd);
+    p->version++;
+    puddle_log(PUDDLE_LOG_INFO, "ponds: the owner trusts another key for %s, after checking it", pd.id.c_str());
+    return 0;
+}
+
 int puddle_ponds_remove(puddle_ponds *p, const char *id)
 {
     std::lock_guard<std::mutex> g(p->mu);
@@ -1966,6 +2244,7 @@ static void write_summary(puddle_jw *w, const Pond &pd)
     char link[PUDDLE_ADDR_MAX + 16];
     puddle_jw_str(w, "address", puddle_link_format(pd.address.c_str(), NULL, NULL, link, sizeof link) == 0 ? link : pd.address.c_str());
     puddle_jw_str(w, "status", pd.status.c_str());
+    puddle_jw_flag(w, "can_unlock", !pd.unlock.empty()); /* this Puddle keeps a key that unlocks it (pond#60) */
     write_protocol(w, pd);
     write_files_max(w, pd);
     write_dms(w, pd);

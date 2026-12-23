@@ -1294,6 +1294,40 @@ int main(int argc, char **argv)
         }
     }
 
+    /* ---- checking a Pond that couldn't prove itself (pond#59): the code goes to the Puddle, and what is wrong with it is said ---- */
+    {
+        QQmlApplicationEngine te;
+        te.loadData(QString(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import "file://%1/dialogs" as D
+            ApplicationWindow { id: w; width: 560; height: 440; visible: true
+                property string asked: ""
+                QtObject { id: fake; property string current: "thepond"; property string currentName: "Lily Pad"
+                    signal trustResult(string problem)
+                    function trust(id, code) { w.asked = id + " " + code; trustResult(code === "good" ? "" : "That isn't a check code. Paste all of it.") } }
+                D.TrustPondDialog { id: d; ponds: fake }
+                Component.onCompleted: d.show()
+                function type(t) { d.contentItem.children[0].children[2].text = t; d.check() }
+                function shown() { return d.visible }
+                function problem() { return d.problem } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///trust_test.qml"));
+        CHECK(!te.rootObjects().isEmpty());
+        if (QObject *o = te.rootObjects().isEmpty() ? nullptr : te.rootObjects().at(0)) {
+            QVariant v;
+            auto shown = [&] { QMetaObject::invokeMethod(o, "shown", Q_RETURN_ARG(QVariant, v)); return v.toBool(); };
+            CHECK(until([&] { return shown(); }, 3000));
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("bad")));
+            CHECK(o->property("asked").toString() == "thepond bad" && shown());
+            QMetaObject::invokeMethod(o, "problem", Q_RETURN_ARG(QVariant, v));
+            CHECK(v.toString().contains("check code"));
+            settle();
+            if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty())
+                qobject_cast<QQuickWindow *>(o)->grabWindow().save(shot + "-trust-pond.png");
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("good")));
+            CHECK(until([&] { return !shown(); }, 3000));
+        }
+    }
+
     /* ---- a Pond (docs/ponds.md), only against a real one: PUDDLE_TEST_POND is an invite to it, and PUDDLE_TEST_PONDCTL the
      * command that runs its pondctl (to give the window's owner a role). Its icon and members' pictures; the screens an
      * administrator has. ---- */
@@ -2045,6 +2079,44 @@ int main(int argc, char **argv)
         CHECK(until([&] { return phone.state() == "ready"; }, 8000));
         CHECK(until([&] { return P.friendCount() == A.friendCount() && P.connected() && P.problem().isEmpty(); }, 8000));
         CHECK(until([&] { return find("acceptPhone") == nullptr && button(QObject::tr("Remove")) != nullptr; }, 5000));
+
+        /* unlocking (core/keyring.h, "device"): the owner ticks the box, the phone makes its key; unticked, it is gone. And what the
+         * phone shows when its Puddle is locked, either way */
+        {
+            QQmlApplicationEngine ue;
+            ue.rootContext()->setContextProperty("thePhone", &phone);
+            ue.loadData(QString(R"(
+                import QtQuick
+                import QtQuick.Controls
+                import "file://%1/setup" as S
+                ApplicationWindow { width: 390; height: 780; visible: true
+                    S.PhoneUnlock { anchors.fill: parent; link: thePhone } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///unlock_test.qml"));
+            CHECK(!ue.rootObjects().isEmpty());
+            auto *uw = ue.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(ue.rootObjects().at(0));
+            auto unlockShown = [&] {
+                bool hit = false;
+                if (uw)
+                    walk(uw->contentItem(), [&](QQuickItem *i) { hit = hit || (i->objectName() == "phoneUnlock" && i->isVisible()); return hit; });
+                return hit;
+            };
+            CHECK(until([&] { return find("mayUnlock") != nullptr; }, 5000));
+            CHECK(find("mayUnlock") && !find("mayUnlock")->property("checked").toBool() && !phone.canUnlock() && !unlockShown());
+            settle();
+            if (uw && !shot.isEmpty())
+                uw->grabWindow().save(shot + "-unlock-no.png");
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return phone.canUnlock() && find("mayUnlock") && find("mayUnlock")->property("checked").toBool() &&
+                                     !find("mayUnlock")->property("text").toString().contains("waiting"); }, 8000));
+            CHECK(until([&] { return unlockShown(); }, 3000));
+            settle();
+            if (!shot.isEmpty()) {
+                win->grabWindow().save(shot + "-may-unlock.png");
+                if (uw)
+                    uw->grabWindow().save(shot + "-unlock-yes.png");
+            }
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return !phone.canUnlock() && find("mayUnlock") && !find("mayUnlock")->property("checked").toBool(); }, 8000));
+        }
 
         /* profiles from the phone: the Puddle keeps them, so a picture chosen there goes to the Puddle, and the window sees it */
         {
