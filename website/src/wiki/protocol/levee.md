@@ -1,5 +1,5 @@
 ---
-title: "06. Levee: a front for one Puddle"
+title: "06. Levee: a front for one person"
 nav_order: 7
 ---
 
@@ -25,7 +25,8 @@ needs no open ports:
 sees, and it signs nothing in the Puddle's name. It sees what any carrier sees: who talks to the Puddle, when, how much,
 and which routes.
 
-One Levee serves one Puddle, and a Puddle has one Levee at most: neither side ever holds a second join. It is a
+One Levee serves one identity, and an identity has one Levee at most: neither side ever holds a second join. Several
+devices of that person can be attached at once ("Several devices", below). It is a
 headless daemon with a config file and its own data folder; no database.
 
 ## Identity
@@ -214,6 +215,25 @@ held the content in the clear.
 
 A first contact (`*`) that is given up is not told: the asker has no stream yet, and finds out on `access/status`.
 
+## Several devices
+
+*(2026-12-24.)* A person's devices ([Own devices](/wiki/protocol/own-devices/)) share the join: the same identity and
+the same Levee. On `attach` and `inbox` each says which it is:
+
+    X-Puddle-Device: <16 hex>
+    X-Puddle-History: <days it keeps, 0 = all>
+
+and each holds its own `inbox` poll.
+
+- **What comes in goes to one device**: one that is attached; one keeping full history before one that doesn't; then the
+  quickest to answer; then the one heard from last. The rule is one function (`src/choose.h` in `ezp2p/levee`), so it
+  can be changed.
+- Spooled requests and notices go only to that device. The spool is cleared only by a device keeping full history; a
+  one-way request handed live to a device that doesn't is also kept for one that does.
+- A request from the person to themselves (sender is the joined identity) goes to another device than the one named in
+  `X-Puddle-Device`, and is never spooled: with no other device there, `404`.
+- A device that sends no headers is a single Puddle, as before.
+
 ## Going out
 
     POST /levee/v1/send
@@ -316,5 +336,5 @@ The seven open questions of the first draft (Puddle's [`docs/levee.md`](/wiki/pu
 4. **Who runs it:** the Puddle's owner, one Levee for one Puddle, joined by a one-time link ("Joining").
 5. **How long it holds things:** until the Puddle attaches, up to the operator's limits (1 GiB, 30 days). What it gives
    up on, it tells both the sender and the Puddle ("When the Levee gives up").
-6. **Several Levees:** no. One Puddle, one Levee, both ways; nothing gained by a spare was worth the complexity.
+6. **Several Levees:** no. One identity, one Levee, both ways; nothing gained by a spare was worth the complexity.
 7. **Direct and Levee together:** always the Levee ("The Puddle's address").

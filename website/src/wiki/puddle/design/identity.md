@@ -32,6 +32,9 @@ be passed off as the same identity. With the id covering only the signing key, t
 
 ## Devices (phones)
 
+**Changed 2026-12-24:** every device is to be a whole Puddle ([No master](/wiki/decisions/architecture/#no-master-every-device-is-a-puddle)).
+The pairing below is what the phone client does until then.
+
 **A phone is a thin client of its own Puddle** (decided). It holds none of the identity's keys and stores no chats:
 it asks its Puddle, over the owner API, for what the desktop app shows, and the Puddle does all the signing,
 encrypting and decrypting. Chats are kept on the Puddle, readable by it, as they already are; giving a phone the keys

@@ -12,6 +12,9 @@ Some of this changes earlier decisions on [Levee](/wiki/decisions/levee/) (one L
 as thin clients) and [The apps](/wiki/decisions/clients/) (the phone as a thin client of one Puddle). Those entries are
 kept as they were, so the reasoning can be followed; where they differ, this page is the newer one.
 
+**Changed 2026-12-24:** there is no Puddle Master and no thin client. See [No master](#no-master-every-device-is-a-puddle),
+which is newer than the rest of this page.
+
 ## In short
 
 | Part | Does | Holds keys | Reads history |
@@ -241,3 +244,21 @@ Better search with only a Nimbus is [ezp2p/puddle#134](https://github.com/ezp2p/
 
 **Considered:** *an encrypted search index on the Nimbus* (each word as a keyed token pointing at the chunks it is
 in). Fast, but the Nimbus learns which tokens are searched and how common they are. Kept for #134.
+
+## No master: every device is a Puddle
+
+**Decided** *(2026-12-24)*
+
+- Every device, desktop or phone, is a whole Puddle with full or partial history. No device is the master, and none
+  depends on another to work. At least one keeps full history.
+- A device that can be reached needs no Levee (a desktop, `puddled` on a server or in Kubernetes, some Android setups).
+  One that can't, such as a phone, needs a Levee. Using more than one device needs a Levee too.
+- Devices sync through the Levee, which stays blind: what they copy is sealed to the person's own key.
+- A Puddle states its own public address at setup (or uses a Levee). Nothing relies on host names or public
+  certificate authorities.
+- Nimbus is an optional blind backup, not part of how messaging or sync works.
+
+**Built:** device sync for DMs and account records, and several devices behind one Levee
+([Own devices](/wiki/protocol/own-devices/)). **Not built:** a phone that runs a whole Puddle; the phone client is
+still the thin client of [Devices](/wiki/protocol/devices/) until it does.
+

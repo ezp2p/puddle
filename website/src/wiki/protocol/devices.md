@@ -5,6 +5,9 @@ nav_order: 5
 
 *Moved here from `ezp2p/protocol/spec/04-devices.md` on 2026-11-25.*
 
+**To be replaced** (decided 2026-12-24): a phone is to be a whole Puddle ([Own devices](/wiki/protocol/own-devices/)).
+This part is what the phone client does until then.
+
 A phone client is a **thin client** of its owner's Puddle: no identity keys, no chats. It has a key of its own (part 01,
 device ids), signs every request with it (part 02, with its device id as the sender and the Puddle's user id as the
 recipient), and believes only answers carrying the Puddle's receipt. There is no token to steal.

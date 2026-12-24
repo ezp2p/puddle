@@ -26,6 +26,7 @@ Where a part says MUST, it is a rule an implementation breaks at its peril.
 - [Signatures](/wiki/protocol/signatures/): request signatures and answer receipts, byte for byte
 - [Streams](/wiki/protocol/streams/): Puddle to Puddle
 - [Devices](/wiki/protocol/devices/): a phone and its Puddle
+- [Own devices](/wiki/protocol/own-devices/): one person's several Puddles, and how they copy from each other
 - [Ponds](/wiki/protocol/ponds/): a Puddle and a Pond
 - [Levee](/wiki/protocol/levee/): a Puddle behind a Levee: joining, passing through, spooling, sending, files and calls
 - [Drip](/wiki/protocol/drip/): what Drip can take from all this
