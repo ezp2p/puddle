@@ -69,7 +69,8 @@ jobs:
         if: (runner.os == 'Linux' && matrix.kind == 'desktop') || matrix.name == 'desktop-macos-intel'
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.10.*'
+          # Intel macOS: 6.11, as Homebrew gives Apple silicon; its tests passed there on 6.11 and failed on 6.10
+          version: ${{ runner.os == 'macOS' && '6.11.*' || '6.10.*' }}
           modules: 'qtmultimedia qtshadertools'
           cache: true
 
@@ -126,6 +127,8 @@ jobs:
         run: cmake --build build --parallel 4   # a bare --parallel is unlimited with Makefiles
 
       - name: Test
+        env:
+          QT_LOGGING_RULES: 'qt.network.ssl.warning=true;qt.tlsbackend.*=true'   # a failed test's output says why TLS didn't work
         run: |
           # LD_LIBRARY_PATH: the Linux desktop's libdatachannel
           if ! LD_LIBRARY_PATH="$HOME/deps/lib" ctest --test-dir build --output-on-failure 2>&1 | tee test.log; then
