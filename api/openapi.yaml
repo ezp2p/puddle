@@ -429,6 +429,17 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "objects/pond.yaml#/$defs/Message" } }
                   more: { type: boolean, description: There are older messages }
+  /api/v1/ponds/{pond}/channels/{channel}/typing:
+    parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
+    post:
+      tags: [ponds]
+      summary: The owner is writing there
+      description: |
+        Passed to the Pond (protocol 15, feature `typing`; an older Pond answers as to an unknown path). Send it at most every
+        few seconds while the owner types. Who else is writing is in `GET /api/v1/ponds`: a channel's `typing`,
+        `[{member, ms}]`, each for `ms` more.
+      responses:
+        "204": { description: Told }
   /api/v1/ponds/{pond}/channels/{channel}/messages/send:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
     post:
@@ -439,7 +450,7 @@ paths:
         Pond before the message, a chunk at a time, skipping what the Pond has already (docs/ponds.md, "Files"); the call
         answers once the message is posted. `bad_text`, `bad_file`, `too_many_files` (400); `slow_down` (429); `removed`
         (409: the Pond no longer has us); `no_file` (409: one is not here whole); `files_off` (409: the Pond takes no files);
-        `too_large` (409: one is over the Pond's `files.max_size`); `unreachable` (502). With `reply_to` (protocol 15), a reply:
+        `too_large` (409: one is over the Pond's `files.max_size`); `file_type` (409: the Pond does not take that kind); `unreachable` (502). With `reply_to` (protocol 15), a reply:
         `bad_reply` (400: no such message there), `no_replies` (409: the Pond is too old). Mentions are written in `body` as
         `<@member id>`, `<@&role id>` and `@everyone` (docs/ponds.md, "Replies, reactions and mentions").
       requestBody:

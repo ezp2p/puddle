@@ -481,8 +481,9 @@ Pane {
                                 objectName: "pondMessageText"
                                 visible: (msg.model.text || "") !== "" && !msg.editing
                                 Layout.fillWidth: true
-                                plain: msg.model.html || ""          /* escaped, with mentions as @names (protocol 15) */
-                                plainFormat: TextEdit.RichText
+                                readonly property string plain: msg.model.shown || "" /* what it says, mentions as @names */
+                                fallback: msg.model.html || ""       /* the same, escaped, the mentions marked (protocol 15) */
+                                fallbackFormat: TextEdit.RichText
                                 format: revealed => page.ponds.formatted(msg.model.text || "", Theme.codeBack, Theme.quoteBar, Theme.spoiler, revealed)
                                 Accessible.name: msg.model.name + ": " + page.chats.plainText(msg.model.shown || "")
                             }
@@ -640,6 +641,20 @@ Pane {
             }
         }
 
+        // who is writing here
+        Label {
+            objectName: "pondTyping"
+            visible: page.ponds.typingText !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 16
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            opacity: 0.7
+            textFormat: Text.PlainText
+            text: page.ponds.typingText
+        }
+
         // replying to (protocol 15)
         Rectangle {
             objectName: "pondReplyBar"
@@ -704,7 +719,10 @@ Pane {
                     rightPadding: box.pad * 2 + 2 * box.buttonSize + 10
                     topPadding: Math.max(6, Math.round((box.buttonSize + 2 * box.pad - fontMetrics.height) / 2))
                     bottomPadding: topPadding
-                    onTextChanged: if (length > 4000) remove(4000, length)
+                    onTextChanged: {
+                        if (length > 4000) remove(4000, length)
+                        if (length > 0 && activeFocus) page.ponds.sayTyping()
+                    }
                     background: null
                     FontMetrics { id: fontMetrics; font: input.font }
                     FieldMenu {}

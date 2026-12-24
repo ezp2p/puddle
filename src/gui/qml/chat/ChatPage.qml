@@ -492,9 +492,9 @@ Pane {
                                 Layout.fillWidth: true
                                 opacity: msg.model.deleted ? 0.5 : 1
                                 font.italic: msg.model.deleted === true
-                                plain: msg.model.deleted ? qsTr("Message deleted") : msg.model.body || ""
+                                fallback: msg.model.deleted ? qsTr("Message deleted") : msg.model.body || ""
                                 format: msg.model.deleted ? null : revealed => page.chats.formatted(msg.model.body || "", Theme.codeBack, Theme.quoteBar, Theme.spoiler, revealed)
-                                Accessible.name: msg.model.senderName + ": " + (rich !== "" ? page.chats.plainText(msg.model.body || "") : plain)
+                                Accessible.name: msg.model.senderName + ": " + (rich !== "" ? page.chats.plainText(msg.model.body || "") : fallback)
                             }
                             MessageFiles {
                                 visible: msg.model.deleted !== true && !!msg.model.files && msg.model.files.length > 0

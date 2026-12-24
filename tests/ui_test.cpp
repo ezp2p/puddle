@@ -1392,6 +1392,17 @@ int main(int argc, char **argv)
             return false;
         }, 20000));
 
+        /* who is typing (protocol 15): Bob writes, we are told, and it goes when his message comes */
+        {
+            PB.open(pondId);
+            CHECK(until([&] { return !PB.channel().isEmpty() && PB.channel() == P.channel(); }, 5000));
+            settle(1500);
+            PB.sayTyping();
+            CHECK(until([&] { QQuickItem *t = find("pondTyping"); return t && t->property("text").toString() == "Bob is typing…"; }, 8000));
+            PB.send("done typing");
+            CHECK(until([&] { return find("pondTyping") == nullptr; }, 5000));
+        }
+
         /* editing and deleting our own message (protocol 14, docs/ponds.md, "Editing and deleting"): Up in the empty box edits
          * the last, Enter saves; "(edited)" shows, here and for Bob; Delete… in its menu asks first, and it is gone for both */
         if (P.canEditMessages()) {

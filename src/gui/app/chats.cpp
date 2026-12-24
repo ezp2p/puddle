@@ -1450,6 +1450,7 @@ void Chats::sendWithFiles(std::shared_ptr<FileSend> job)
             emit filesFailed(code == QLatin1String("no_stream")   ? tr("You are not connected to them right now.")
                              : code == QLatin1String("too_large") ? tr("The Pond does not take files that large.")
                              : code == QLatin1String("files_off") ? tr("This Pond does not take files.")
+                             : code == QLatin1String("file_type") ? tr("This Pond does not take that kind of file.")
                                                                   : tr("The message could not be sent."));
             return;
         }

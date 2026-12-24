@@ -20,6 +20,7 @@ class Ponds : public QObject {
     Q_PROPERTY(QObject *members READ members CONSTANT)     // of the open Pond: id, name, color, avatar, isMe, role, muted, mutedUntil, roles (ids), group (the heading they are under: their highest role shown apart, or "Members"; "" when no role is shown apart)
     Q_PROPERTY(QObject *roles READ roles CONSTANT)         // the open Pond's roles, highest first: id, name, count (members holding it), color ("" none), hoist, permissions (names), editable (we may change, give and move it)
     Q_PROPERTY(QObject *pages READ pages CONSTANT)         // the open Pond's pages, in its order: id, title, kind, updated (the Pond's docs/design.md, "Pages")
+    Q_PROPERTY(QString typingText READ typingText NOTIFY typingChanged) // "Ann is typing…" for the open channel, or ""
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)  // the open page's id; "" while a channel is shown
     // the open page as the Pond gives it: id, title, kind, body, markdown (the body with #channel-name as links to "channel:<id>"),
     // files (as a message's), updated, updatedBy (a name); empty until it comes
@@ -311,6 +312,8 @@ public:
     // a message's markdown with its mentions marked (app/markdown.h), or "" when there is none to show
     Q_INVOKABLE QString formatted(const QString &text, const QString &code, const QString &bar, const QString &spoiler,
                                   const QVariantList &revealed) const;
+    QString typingText() const;
+    Q_INVOKABLE void sayTyping(); // the owner is writing in the open channel: told to the Pond now and then
     Q_INVOKABLE QString pageMarkdown(const QString &body) const;
     Q_INVOKABLE void createRole(const QString &name);
     Q_INVOKABLE void renameRole(const QString &roleId, const QString &name);
@@ -353,6 +356,7 @@ public:
     Q_INVOKABLE void refreshVoice();
 
 signals:
+    void typingChanged();
     void currentChanged();
     void currentInfoChanged();
     void channelChanged();
@@ -435,4 +439,9 @@ private:
     QString render(const QString &text, bool html, QStringList *stand = nullptr) const; // <@id>, <@&role>: @names; html escaped and the mentions marked
     bool hasOlder_ = false, joining_ = false, busyList_ = false, busyMessages_ = false, busyOlder_ = false;
     int generation_ = 0;                           // a channel opened since a request went out: drop its answer
+    QHash<QString, QHash<QString, qint64>> typing_; // "<pond>/<channel>": member -> until (ms since the epoch)
+    qint64 saidTyping_ = 0;
+    QString typingIn_;                              // where that was
+    QString typingShown_;
+    void updateTyping();
 };
