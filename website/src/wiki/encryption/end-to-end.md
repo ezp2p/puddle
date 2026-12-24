@@ -72,8 +72,8 @@ piece by piece without being kept.
   and how big. A Pond sees who sends letters to whom. Hiding the sender from the carrier ("sealed sender") would cost
   the carrier its rate limits.
 - **What the ends keep.** Sealing protects the trip. Once a message arrives, the Puddle opens it and keeps it as the
-  signed event, **in the clear, in its data folder**, as does every friend's Puddle that received it. That is what
-  [Encryption at rest](/wiki/encryption/at-rest/) is about.
+  signed event, as does every friend's Puddle that received it. It is encrypted on disk by
+  [Encryption at rest](/wiki/encryption/at-rest/), a separate layer.
 - **A stolen key.** Someone holding a Puddle's `identity/keys` can open what is sealed to it and sign as it, until the
   owner rolls the keys with the recovery phrase.
 

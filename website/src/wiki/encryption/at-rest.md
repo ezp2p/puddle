@@ -45,8 +45,8 @@ No name in the data folder says who or what is there: chats, records, files, pic
 
 What still shows is the folder's **shape**: how many chats, files, Ponds and records there are, on which days each chat had
 messages and the account log had changes, every blob's size and when it changed, and the data folder's format version
-(`schema.json`). Accepted for now as a known limit; whether to hide any of it (padding, batching days) is
-[ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), and a change would come as a new format version.
+(`schema.json`). Accepted as a known limit, not worth the cost of hiding
+([why](/wiki/encryption/considered/#the-shape-of-your-data-folder)).
 
 ## Existing installs
 
@@ -223,7 +223,8 @@ since a Nimbus is run by someone else. *(2026-12-03, [ezp2p/protocol#15](https:/
 1. **The Pond key** ([ezp2p/pond#55](https://github.com/ezp2p/pond/issues/55)): its lock stays optional; replacing a Pond's key or
    address is being worked out there. A Levee's key stays plain by default
    ([ezp2p/levee#22](https://github.com/ezp2p/levee/issues/22)).
-2. **The folder's shape** (counts, days, sizes, times), above ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), later).
+2. **The folder's shape** (counts, days, sizes, times), above: accepted
+   ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154), 2026-12-24).
 3. **Keys in memory**: nothing yet keeps the history key and daily keys out of swap, a hibernation file or a crash dump
    ([ezp2p/puddle#155](https://github.com/ezp2p/puddle/issues/155), later).
 4. **Unlocking behind a Levee**: a phone can only unlock a Puddle it can reach directly
