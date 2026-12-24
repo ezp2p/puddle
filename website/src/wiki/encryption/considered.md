@@ -3,8 +3,12 @@ title: Protections we considered and left out
 nav_order: 50
 ---
 
-Puddle is built to keep ordinary people safe on the internet. It is not built to resist a well-funded agency that
-watches the whole network or holds your devices. If that is who you are worried about, don't rely on it.
+Puddle is meant to replace SMS and phone calls, and our security choices are measured against those. Your carrier can
+read your text messages and listen to your calls; it can't do either with what you send through Puddle.
+
+Puddle is not a **high-assurance** messenger, built to withstand a **nation-state adversary**: a government that
+watches the network, targets your devices or compels people to help. If that is who you are worried about, don't rely
+on it.
 
 Some stronger protections came up along the way. This page records what each one would have hidden and why we didn't
 build it. None of it is ruled out for good.
