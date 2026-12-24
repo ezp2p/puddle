@@ -323,6 +323,11 @@ void Chats::setLeveePondVoiceDirect(bool direct)
 }
 
 void Chats::acceptDevice(const QString &id) { post(path("devices", id, "accept"), QJsonObject{}, tr("Could not let that phone in.")); }
+void Chats::acceptOwnDevice(const QString &id)
+{
+    post(path("devices", id, "accept"), QJsonObject{ { "own", true } },
+         tr("Could not add that device. This Puddle has to be behind a Levee first (Settings, Levee)."));
+}
 void Chats::declineDevice(const QString &id) { post(path("devices", id, "decline"), QJsonObject{}, tr("Could not turn that phone away.")); }
 void Chats::allowUnlock(const QString &id, bool allow)
 {

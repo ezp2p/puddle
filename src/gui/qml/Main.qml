@@ -90,6 +90,7 @@ ApplicationWindow {
         visible: root.backend.mode === ""
         backend: root.backend
         onRecover: setup.recovering = true
+        onJoin: setup.joining = true
     }
 
     Setup {

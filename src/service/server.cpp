@@ -740,7 +740,9 @@ int puddle_server_run(puddle_server *s)
         std::unique_lock<std::mutex> lk(own_mu);
         const char *every = getenv("PUDDLE_OWN_SYNC_MS"); /* for tests, which can't wait a minute */
         long ms = every ? atol(every) : 0;
-        while (!own_cv.wait_for(lk, std::chrono::milliseconds(ms > 0 ? ms : 60000), [&] { return own_stop; })) {
+        /* a device that was just added copies straight away, and tries again soon if the other isn't reached */
+        while (!own_cv.wait_for(lk, std::chrono::milliseconds(ms > 0 ? ms : puddle_own_link_waiting(&s->ctx) ? 3000 : 60000),
+                                [&] { return own_stop; })) {
             lk.unlock();
             puddle_own_tick(&s->ctx);
             lk.lock();

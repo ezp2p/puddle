@@ -199,6 +199,7 @@ add_library(puddle_federation STATIC
   src/federation/keysync.cpp
   src/federation/messages.cpp
   src/federation/own.cpp
+  src/federation/join.cpp
   src/federation/ponds.cpp
   src/federation/pond_dms.cpp
   src/federation/profiles_api.cpp

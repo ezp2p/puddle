@@ -124,6 +124,7 @@ public:
     Q_INVOKABLE void startPairing();
     Q_INVOKABLE void stopPairing();
     Q_INVOKABLE void acceptDevice(const QString &id);
+    Q_INVOKABLE void acceptOwnDevice(const QString &id); // one of the owner's own Puddles: it is given the identity
     Q_INVOKABLE void declineDevice(const QString &id);
     Q_INVOKABLE void revokeDevice(const QString &id);
     Q_INVOKABLE void allowUnlock(const QString &id, bool allow); // may this phone unlock the Puddle when it starts locked?

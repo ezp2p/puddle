@@ -50,6 +50,8 @@ int puddle_needs_levee(const puddle_config *c);
 
 /* Set `advertise:` in the config file (replacing what it said), and in `c`. 0, or -1 with `err`. */
 int puddle_config_set_advertise(puddle_config *c, const char *address, char *err, size_t errlen);
+/* Write `history:` to the config file: how many days this device keeps of what the owner's others hold; 0 = all. 0 or -1. */
+int puddle_config_set_history(puddle_config *c, int days, char *err, size_t errlen);
 
 /* The log level to use: PUDDLE_LOG from the environment if it names one, else `log:`. */
 int puddle_config_log_level(const puddle_config *c);

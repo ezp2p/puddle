@@ -29,6 +29,11 @@ extern const size_t puddle_own_routes_count;
  * Levee. 0, or -1 with a sentence in `err`. Run with the Puddle stopped. */
 int puddle_own_link(puddle_ctx *ctx, const char *address, char *err, size_t errlen);
 
+/* The app, having just been given the identity (federation/join.h): copy from the Puddle at `address` once this one runs,
+ * which puddle_own_tick does. Kept beside the identity until it is done. 0 or -1. */
+int puddle_own_link_later(const puddle_config *cfg, const char *address);
+int puddle_own_link_waiting(const puddle_ctx *ctx);
+
 /* Pull what we lack from the device that answers at `address`. How many events were new, or -1 (nobody answered, or it
  * refused). */
 int puddle_own_pull(puddle_ctx *ctx, const char *address);

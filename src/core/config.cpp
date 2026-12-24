@@ -413,6 +413,46 @@ int puddle_needs_levee(const puddle_config *c)
 #endif
 }
 
+/* `key: value` in the config file, in place of any line that set it before */
+static int set_line(const puddle_config *c, const char *key, const std::string &value, char *err, size_t errlen)
+{
+    FILE *f = fopen(c->file, "rb");
+    if (!f) {
+        seterr(err, errlen, "cannot read the config file");
+        return -1;
+    }
+    std::string text, line, start = std::string(key) + ":";
+    for (int ch; (ch = fgetc(f)) != EOF;) {
+        line += (char)ch;
+        if (ch == '\n') {
+            if (line.compare(0, start.size(), start) != 0)
+                text += line;
+            line.clear();
+        }
+    }
+    fclose(f);
+    if (!line.empty() && line.compare(0, start.size(), start) != 0)
+        text += line + "\n";
+    text += start + " " + value + "\n";
+    if (puddle_write_file_atomic(c->dir, c->file, text.data(), text.size()) != 0) {
+        seterr(err, errlen, "cannot write the config file");
+        return -1;
+    }
+    return 0;
+}
+
+int puddle_config_set_history(puddle_config *c, int days, char *err, size_t errlen)
+{
+    if (days < 0 || days > 36500) {
+        seterr(err, errlen, "history must be \"full\" or a number of days");
+        return -1;
+    }
+    if (set_line(c, "history", days ? std::to_string(days) + " days" : "full", err, errlen) != 0)
+        return -1;
+    c->history_days = days;
+    return 0;
+}
+
 int puddle_config_set_advertise(puddle_config *c, const char *address, char *err, size_t errlen)
 {
     puddle_address a;
@@ -429,28 +469,8 @@ int puddle_config_set_advertise(puddle_config *c, const char *address, char *err
     else
         snprintf(with_port, sizeof with_port, "%s", a.address);
 
-    FILE *f = fopen(c->file, "rb");
-    if (!f) {
-        seterr(err, errlen, "cannot read the config file");
+    if (set_line(c, "advertise", "\"" + std::string(with_port) + "\"", err, errlen) != 0)
         return -1;
-    }
-    std::string text, line;
-    for (int ch; (ch = fgetc(f)) != EOF;) {
-        line += (char)ch;
-        if (ch == '\n') {
-            if (line.compare(0, 10, "advertise:") != 0)
-                text += line;
-            line.clear();
-        }
-    }
-    fclose(f);
-    if (!line.empty() && line.compare(0, 10, "advertise:") != 0)
-        text += line + "\n";
-    text += "advertise: \"" + std::string(with_port) + "\"\n";
-    if (puddle_write_file_atomic(c->dir, c->file, text.data(), text.size()) != 0) {
-        seterr(err, errlen, "cannot write the config file");
-        return -1;
-    }
     snprintf(c->advertise, sizeof c->advertise, "%s", with_port);
     return 0;
 }

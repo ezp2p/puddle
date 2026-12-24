@@ -1307,7 +1307,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/devices/{device}/accept:
     parameters: [{ $ref: "#/components/parameters/Device" }]
-    post: { tags: [devices], summary: "Let a waiting phone in (`409 not_pending` if it is not waiting)", responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } } }
+    post: { tags: [devices], summary: "Let a waiting device in (`409 not_pending` if it is not waiting). `{\"own\": true}`: it is to be one of your own Puddles and is handed your identity (`409 needs_levee` unless behind a Levee)", requestBody: { content: { application/json: { schema: { type: object, properties: { own: { type: boolean } } } } } }, responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } } }
   /api/v1/devices/{device}/decline:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Turn a waiting phone away; it is forgotten (`409 not_pending` for an accepted one: revoke it)", responses: { "204": { description: Gone } } }
@@ -1365,7 +1365,19 @@ paths:
         For any phone on the list, waiting or accepted. A phone's handshake: it carries nothing, and its receipt proves which
         certificate is the Puddle's before anything else is sent. After a key roll the chain is how the phone learns the new key.
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, chain: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, own: { type: boolean }, chain: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /device/v1/identity:
+    post:
+      tags: [devices]
+      security: []
+      summary: A device accepted as one of your own fetches the identity, once
+      description: |
+        Signed by the device's key and sealed. Answers `{"keys", "chain"}` (the daily keys and the chain that vouches for
+        them; never the recovery phrase or the roll key) and takes the device off the list. `404` for anyone else.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { keys: { type: string }, chain: { type: string } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---- updates ----

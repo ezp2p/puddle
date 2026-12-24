@@ -643,8 +643,48 @@ int puddle_own_others(const puddle_ctx *ctx)
     return ctx->storage && !devices(ctx).empty();
 }
 
+/* beside the identity it came with: an address, nothing secret */
+#define LATER "identity/link-from"
+
+int puddle_own_link_later(const puddle_config *cfg, const char *address)
+{
+    char err[300];
+    puddle_storage *st = puddle_storage_open_files(cfg->data_dir, err, sizeof err);
+    int rc = st ? puddle_blob_put(st, LATER, address, strlen(address)) : -1;
+    puddle_storage_close(st);
+    return rc;
+}
+
+static std::string later(const puddle_ctx *ctx)
+{
+    char *text = NULL;
+    size_t n = 0;
+    std::string out;
+    if (ctx->storage && puddle_blob_get(ctx->storage, LATER, PUDDLE_ADDR_MAX - 1, &text, &n) == 0) {
+        out.assign(text, n);
+        free(text);
+    }
+    return out;
+}
+
+int puddle_own_link_waiting(const puddle_ctx *ctx)
+{
+    return !later(ctx).empty();
+}
+
 void puddle_own_tick(puddle_ctx *ctx)
 {
+    std::string from = later(ctx);
+    if (!from.empty()) {
+        char err[300];
+        if (puddle_own_link(ctx, from.c_str(), err, sizeof err) == 0) {
+            puddle_blob_remove(ctx->storage, LATER);
+            puddle_log(PUDDLE_LOG_INFO, "linked: your other Puddle's chats are here, and you share its Levee");
+        } else {
+            puddle_log(PUDDLE_LOG_INFO, "not linked yet: %s", err);
+        }
+        return;
+    }
     puddle_levee_state lv;
     if (!ctx->storage || !puddle_levee_current(&lv) || devices(ctx).empty())
         return;

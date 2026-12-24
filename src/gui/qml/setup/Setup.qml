@@ -13,11 +13,14 @@ Pane {
 
     required property var backend
     property bool recovering: false
+    property bool joining: false // adding this device to a Puddle the owner already has
     property url chainFile: ""
     property string recoverError: ""
 
     function back() {
         recovering = false
+        joining = false
+        backend.cancelJoin()
         recoverError = ""
         chainFile = ""
         backend.unchoose()
@@ -171,9 +174,82 @@ Pane {
                 }
             }
 
+            // ---- another of the owner's devices: ask it, compare the digits, wait to be allowed ----
+            ColumnLayout {
+                visible: setup.joining
+                Layout.fillWidth: true
+                spacing: 16
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Add this to my Puddle")
+                    font.pixelSize: 26
+                    font.bold: true
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("On a device that already runs your Puddle, behind a Levee, open Settings and choose \"Add a "
+                               + "device\". Paste the link it shows here.")
+                }
+                TextField {
+                    id: joinLink
+                    objectName: "joinLink"
+                    Layout.fillWidth: true
+                    enabled: !setup.backend.joining
+                    placeholderText: "puddle-pair://…"
+                    font.family: setup.mono
+                    inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText | Qt.ImhUrlCharactersOnly
+                    Accessible.name: qsTr("Pairing link")
+                }
+                Label { text: qsTr("Chats to keep on this device"); font.bold: true }
+                ColumnLayout {
+                    enabled: !setup.backend.joining
+                    spacing: 0
+                    RadioButton { id: keepAll; objectName: "keepAll"; text: qsTr("Everything"); checked: true }
+                    RadioButton { id: keepWeek; objectName: "keepWeek"; text: qsTr("The last 7 days") }
+                }
+                Label {
+                    visible: setup.backend.joinCheck !== ""
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("On your other device, check it shows these digits, then choose \"Add as mine\":")
+                }
+                Label {
+                    visible: setup.backend.joinCheck !== ""
+                    objectName: "joinCheck"
+                    text: setup.backend.joinCheck.slice(0, 3) + " " + setup.backend.joinCheck.slice(3)
+                    font.family: setup.mono
+                    font.pixelSize: 30
+                    font.bold: true
+                }
+                Label {
+                    visible: setup.backend.joinError !== ""
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Theme.alert
+                    text: setup.backend.joinError
+                }
+                RowLayout {
+                    spacing: 12
+                    Button {
+                        text: qsTr("Back")
+                        onClicked: setup.back()
+                    }
+                    Button {
+                        objectName: "joinButton"
+                        text: setup.backend.joining ? qsTr("Waiting…") : qsTr("Ask to be added")
+                        highlighted: true
+                        enabled: !setup.backend.joining && joinLink.text.trim() !== ""
+                        onClicked: setup.backend.joinPuddle(joinLink.text, keepWeek.checked ? 7 : 0)
+                    }
+                }
+            }
+
             // ---- step 1: before anything exists ----
             ColumnLayout {
-                visible: setup.phrase === "" && !setup.recovering
+                visible: setup.phrase === "" && !setup.recovering && !setup.joining
                 Layout.fillWidth: true
                 spacing: 16
 
