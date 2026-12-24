@@ -49,6 +49,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString migrationBackup READ migrationBackup NOTIFY startingChanged)
     // An earlier setup showed a phrase but was never confirmed; it will be started again.
     Q_PROPERTY(bool setupRedo READ setupRedo NOTIFY needsSetupChanged)
+    Q_PROPERTY(bool needsAddress READ needsAddress NOTIFY needsSetupChanged) // no public address known yet
+    Q_PROPERTY(bool needsLevee READ needsLevee NOTIFY needsSetupChanged)     // this device can't be reached by itself
     // True once the app has been asked to quit (Cmd+Q, session end, ...), so the
     // window knows to really close instead of hiding to the tray.
     Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
@@ -122,6 +124,10 @@ public:
     double startProgress() const { return startProgress_; }
     QString migrationBackup() const { return migrationBackup_; }
     bool setupRedo() const { return setupRedo_; }
+    bool needsAddress() const;
+    bool needsLevee() const;
+    // Save the public address friends reach this Puddle at: "" or what is wrong with it.
+    Q_INVOKABLE QString setPublicAddress(const QString &address);
     bool quitting() const { return quitting_; }
     QVariantMap themeValues() const { return theme_; }
     // Parse the lines of a theme file: `key: value`, `#` starts a comment, quotes around a value are dropped. (A subset of YAML; colours

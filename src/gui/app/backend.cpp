@@ -880,6 +880,28 @@ QString Backend::createIdentity()
     return result;
 }
 
+bool Backend::needsLevee() const
+{
+    return haveConfig_ && puddle_needs_levee(&cfg_);
+}
+
+bool Backend::needsAddress() const
+{
+    char where[256];
+    return haveConfig_ && !needsLevee() && !puddle_my_address(&cfg_, where, sizeof where);
+}
+
+QString Backend::setPublicAddress(const QString &address)
+{
+    char err[256];
+    if (!haveConfig_)
+        return tr("There is no configuration to save it in.");
+    if (puddle_config_set_advertise(&cfg_, address.trimmed().toUtf8().constData(), err, sizeof err) != 0)
+        return QString::fromUtf8(err);
+    emit needsSetupChanged();
+    return QString();
+}
+
 bool Backend::finishSetup()
 {
     if (!haveConfig_ || !needsSetup_)

@@ -1,4 +1,5 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
+#include "core/link.h"
 #include "core/devsync.h"
 #include "federation/own.h"
 #include "core/config.h"
@@ -60,7 +61,7 @@ static void usage(FILE *out)
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
             "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
-            "                --link-device ADDRESS |\n"
+            "                --link-device ADDRESS | --address HOST[:PORT] |\n"
             "                --unlock | --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
@@ -78,6 +79,8 @@ static void usage(FILE *out)
             "           write this whole Puddle (keys, friends, chats, files, phones, profiles) to FILE. Only\n"
             "           your recovery phrase opens it. It can be made while the Puddle runs; stop it first for\n"
             "           one that is exactly one moment.\n"
+            "  --address HOST[:PORT]\n"
+            "           set the public address friends reach this Puddle at (`advertise:` in puddle.yaml)\n"
             "  --link-device ADDRESS\n"
             "           make this computer another of your devices, after --restore: ADDRESS is where your other\n"
             "           Puddle, behind its Levee, is reached. Both then keep your chats. Run with puddled stopped.\n"
@@ -755,6 +758,39 @@ static int levee_leave(const puddle_config *cfg)
     return rc;
 }
 
+/* The public address, asked for at first setup: friends can't be told where to find us without it, and working it out by
+ * ourselves isn't reliable behind a router. 0 set (or a Levee will be joined), -1 given up (no more input). */
+static int ask_address(puddle_config *cfg)
+{
+    char where[PUDDLE_ADDR_MAX], line[256], err[256];
+    if (puddle_needs_levee(cfg)) {
+        printf("\nThis device can't be reached by itself, so it needs a Levee: join one with `puddled --join-levee LINK`\n"
+               "while it runs.\n");
+        return 0;
+    }
+    if (puddle_my_address(cfg, where, sizeof where))
+        return 0;
+    for (;;) {
+        printf("\nWhat is this Puddle's public address? Friends connect to it: your IP address or host name, as they reach it\n"
+               "from outside, with \":port\" if it isn't %u. If you're going to use a Levee instead, type levee.\n> ", cfg->port);
+        fflush(stdout);
+        if (!fgets(line, sizeof line, stdin))
+            return -1;
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strcmp(line, "levee")) {
+            printf("Join it with `puddled --join-levee LINK` once this Puddle runs.\n");
+            return 0;
+        }
+        if (!line[0])
+            continue;
+        if (puddle_config_set_advertise(cfg, line, err, sizeof err) == 0) {
+            printf("Saved: friends reach you at %s.\n", cfg->advertise);
+            return 0;
+        }
+        printf("%s\n", err);
+    }
+}
+
 /* Make this computer another of the owner's devices: `address` is where their other Puddle (or its Levee) is reached. */
 static int link_device(const puddle_config *cfg, const char *address)
 {
@@ -918,7 +954,7 @@ int main(int argc, char **argv)
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
     int pair = 0, levee = 0, leave_levee = 0;
     const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
-    const char *link_address = NULL;
+    const char *link_address = NULL, *new_address = NULL;
     int show_token = 0, unlock = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
@@ -941,6 +977,8 @@ int main(int argc, char **argv)
             levee = 1;
         } else if (!strcmp(argv[i], "--join-levee") && i + 1 < argc) {
             levee_link = argv[++i];
+        } else if (!strcmp(argv[i], "--address") && i + 1 < argc) {
+            new_address = argv[++i];
         } else if (!strcmp(argv[i], "--link-device") && i + 1 < argc) {
             link_address = argv[++i];
         } else if (!strcmp(argv[i], "--leave-levee")) {
@@ -976,7 +1014,7 @@ int main(int argc, char **argv)
     }
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
-    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) + (link_address != NULL) +
+    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) + (link_address != NULL) + (new_address != NULL) +
             (ways != NULL) + show_token + unlock > 1) {
         usage(stderr);
         return 2;
@@ -1010,6 +1048,14 @@ int main(int argc, char **argv)
         return pair_device(&cfg);
     if (accept_digits)
         return accept_by_check(&cfg, accept_digits);
+    if (new_address) {
+        if (puddle_config_set_advertise(&cfg, new_address, err, sizeof err) != 0) {
+            fprintf(stderr, "puddled: %s\n", err);
+            return 1;
+        }
+        printf("Saved: friends reach you at %s. Restart puddled, and they are told.\n", cfg.advertise);
+        return 0;
+    }
     if (link_address)
         return link_device(&cfg, link_address);
     if (levee)
@@ -1054,6 +1100,10 @@ int main(int argc, char **argv)
         puddle_identity_confirm(cfg.data_dir); /* shown, and (in a terminal) acknowledged */
         if (setup_here(&cfg) < 0)
             return 1;
+        if (interactive && ask_address(&cfg) != 0) {
+            fprintf(stderr, "puddled: no address given. Set `advertise:` in puddle.yaml, or run `puddled --address ADDRESS`.\n");
+            return 1;
+        }
     } else if (init) {
         printf("puddled: an identity already exists in %s; nothing to do.\n", cfg.data_dir);
     }
