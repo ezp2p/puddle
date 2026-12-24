@@ -1,5 +1,5 @@
 ---
-title: "14. Pools: a community without a server"
+title: "13. Pools: a community without a server"
 nav_order: 17
 ---
 
