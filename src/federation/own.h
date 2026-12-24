@@ -8,8 +8,13 @@
  *   POST /stream/v1/own/index   {"device","history","since"} -> what this device has: account days, chat days, its Levee
  *   POST /stream/v1/own/events  {"chat","day","offset"}      -> one page of a day's events ("chat": "" for the account log)
  *
- * Copied: the account log (friends, blocks, invites, read markers, ...) and direct chats. Not yet: groups, Ponds, files and
- * pictures. */
+ *   POST /stream/v1/own/group  {"id"}                         -> a group's record
+ *   POST /stream/v1/own/files  {}                             -> the files there that a message carries
+ *   POST /stream/v1/own/file   {"id"}                         -> its size and chunk hashes
+ *   POST /stream/v1/own/chunk  {"id","chunk"}                 -> one chunk's bytes
+ *
+ * Copied: the account log (friends, blocks, invites, read markers, ...), direct chats, groups and the files they carry.
+ * Not yet: Ponds, profiles and pictures. */
 
 #include "http/router.h"
 

@@ -1398,11 +1398,55 @@ int main(void)
         puddle_ctx *ctx = puddle_server_context(two.srv);
         char at[64], url[300];
         snprintf(at, sizeof at, "127.0.0.1:%u", alice.cfg.port);
+        /* a group with Bob, and a file in it, from before the second device existed */
+        char gid[80], fid[80], token[80], gurl[300], msg[400];
+        size_t size = (size_t)(1.5 * (1 << 20)), gl;
+        unsigned char *bytes = malloc(size), *got = NULL;
+        for (size_t i = 0; i < size; i++) bytes[i] = (unsigned char)(i * 13 + (i >> 9));
+        snprintf(msg, sizeof msg, "{\"name\":\"Both\",\"members\":[\"%s\"]}", bob.uid);
+        CHECK(post(&alice, "/api/v1/groups/create", msg) == 201);
+        json_str(resp, "id", gid, sizeof gid);
+        snprintf(gurl, sizeof gurl, "/api/v1/groups/%s", gid);
+        int asked = 0;
+        for (int i = 0; i < 200 && !asked; i++) {
+            asked = get(&bob, gurl) == 200;
+            if (!asked) usleep(50000);
+        }
+        snprintf(gurl, sizeof gurl, "/api/v1/groups/%s/accept", gid);
+        CHECK(asked && post(&bob, gurl, "{}") == 200);
+        CHECK(post(&alice, "/api/v1/files/uploads/create", "{\"size\":1572864}") == 201);
+        json_str(resp, "upload", token, sizeof token);
+        for (int k = 0; k < 2; k++) {
+            snprintf(gurl, sizeof gurl, "/api/v1/files/uploads/%s/chunks/%d", token, k);
+            CHECK(api_bytes(&alice, "POST", gurl, "", bytes + (size_t)k * (1 << 20), k ? size - (1 << 20) : 1 << 20, &got, &gl) == 200);
+            free(got);
+        }
+        snprintf(gurl, sizeof gurl, "/api/v1/files/uploads/%s/finish", token);
+        CHECK(post(&alice, gurl, "{}") == 201);
+        json_str(resp, "id", fid, sizeof fid);
+        snprintf(msg, sizeof msg, "{\"body\":\"for the group\",\"files\":[{\"id\":\"%s\",\"name\":\"g.bin\",\"mime\":\"application/octet-stream\"}]}", fid);
+        snprintf(gurl, sizeof gurl, "/api/v1/conversations/%s/messages/send", gid);
+        CHECK(post(&alice, gurl, msg) == 201);
+
         CHECK(puddle_own_pull(ctx, at) > 0);
         puddle_stream_state st;
         CHECK(stream_state(&two, bob.uid, &st) && st == PUDDLE_STREAM_ACTIVE);          /* her friends came over */
         snprintf(url, sizeof url, "/api/v1/conversations/%s/messages", bob.uid);
         CHECK(get(&two, url) == 200 && json_has("after the change") && json_has("and back")); /* and what was said */
+        snprintf(gurl, sizeof gurl, "/api/v1/groups/%s", gid);
+        CHECK(get(&two, gurl) == 200 && json_has("\"name\":\"Both\"") && json_has(bob.uid));   /* the group came over */
+        snprintf(gurl, sizeof gurl, "/api/v1/conversations/%s/messages", gid);
+        CHECK(get(&two, gurl) == 200 && json_has("for the group"));
+        snprintf(gurl, sizeof gurl, "/api/v1/files/%s/content", fid);
+        CHECK(api_bytes(&two, "GET", gurl, "", NULL, 0, &got, &gl) == 200 && gl == size && memcmp(got, bytes, size) == 0); /* and its file */
+        free(got);
+        free(bytes);
+        /* a change to the group reaches the second device too */
+        snprintf(gurl, sizeof gurl, "/api/v1/groups/%s/rename", gid);
+        CHECK(post(&alice, gurl, "{\"name\":\"Still both\"}") == 200);
+        CHECK(puddle_own_pull(ctx, at) >= 1);
+        snprintf(gurl, sizeof gurl, "/api/v1/groups/%s", gid);
+        CHECK(get(&two, gurl) == 200 && json_has("Still both"));
         CHECK(puddle_own_pull(ctx, at) == 0);                                            /* nothing twice */
         dm_to = alice.uid;
         CHECK(post(&bob, path_of("conversations", dm_to, "messages/send"), "{\"body\":\"for both of you\"}") == 201);

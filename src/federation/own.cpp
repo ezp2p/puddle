@@ -9,6 +9,8 @@
 #include "core/levee.h"
 #include "core/link.h"
 #include "events/message.h"
+#include "federation/files.h"
+#include "storage/files.h"
 #include "http/client.h"
 
 #include <algorithm>
@@ -24,6 +26,8 @@
 #define PAGE_BYTES (96u * 1024)        /* a page of events stops growing past this */
 #define PAGE_EVENTS 200
 #define ANSWER_MAX (8u * 1024 * 1024)  /* the largest index or page taken */
+#define PULL_CHUNKS 64                 /* file chunks (MiB) fetched per pull; the next pull carries on */
+#define FILES_MAX 100000               /* file ids listed to another device */
 
 namespace {
 
@@ -121,6 +125,40 @@ std::vector<std::string> dm_chats(puddle_ctx *ctx)
     return out;
 }
 
+/* the groups we have a record of */
+std::vector<std::string> group_ids(puddle_ctx *ctx)
+{
+    std::vector<std::string> out;
+    puddle_group *list = NULL;
+    size_t n = 0;
+    if (ctx->groups && puddle_groups_list(ctx->groups, &list, &n) == 0) {
+        for (size_t i = 0; i < n; i++)
+            out.push_back(list[i].id);
+        puddle_group_list_free(list, n);
+    }
+    return out;
+}
+
+/* a group's record as we hold it, "" if we have none; its hash in `hash` */
+std::string group_record(puddle_ctx *ctx, const std::string &id, std::string &hash)
+{
+    puddle_group g;
+    std::string out;
+    if (!ctx->groups || puddle_groups_get(ctx->groups, id.c_str(), &g) != 0)
+        return out;
+    size_t len = 0;
+    char *json = puddle_group_encode(&g, &len);
+    if (json) {
+        out.assign(json, len);
+        char hex[65];
+        puddle_sha256_hex(json, len, hex);
+        hash = hex;
+        free(json);
+    }
+    puddle_group_free(&g);
+    return out;
+}
+
 /* what the account log says of the owner's other devices: their history, by device id */
 std::vector<std::pair<std::string, int>> devices(const puddle_ctx *ctx)
 {
@@ -186,7 +224,9 @@ int index_post(const puddle_call *call, puddle_jw *w)
     }
     out += "],\"chats\":[";
     first = true;
-    for (const std::string &chat : dm_chats(ctx)) {
+    std::vector<std::string> chats = dm_chats(ctx), groups = group_ids(ctx);
+    chats.insert(chats.end(), groups.begin(), groups.end());
+    for (const std::string &chat : chats) {
         puddle_chunk_list chunks;
         char err[200];
         if (puddle_store_chunks(ctx->store, chat.c_str(), &chunks, err, sizeof err) != 0)
@@ -200,8 +240,91 @@ int index_post(const puddle_call *call, puddle_jw *w)
         }
         puddle_chunk_list_free(&chunks);
     }
+    out += "],\"groups\":[";
+    first = true;
+    for (const std::string &id : groups) {
+        std::string hash;
+        if (group_record(ctx, id, hash).empty())
+            continue;
+        out += std::string(first ? "" : ",") + "{\"id\":\"" + id + "\",\"hash\":\"" + hash + "\"}";
+        first = false;
+    }
     out += "]}";
     return answer(call, out);
+}
+
+int group_post(const puddle_call *call, puddle_jw *w)
+{
+    const char *body = (const char *)call->body;
+    if (!puddle_json_valid_object(body, call->body_len))
+        return puddle_fail(w, 400, "bad_request");
+    std::string id = str_member(body, call->body_len, "id"), hash;
+    std::string record = puddle_id_valid(id.c_str()) ? group_record(call->ctx, id, hash) : "";
+    if (record.empty())
+        return puddle_fail(w, 404, "not_found");
+    return answer(call, record);
+}
+
+/* every file here whole that a message carries */
+int files_post(const puddle_call *call, puddle_jw *w)
+{
+    (void)w;
+    struct Gather {
+        puddle_files *files;
+        std::string out;
+        size_t n;
+    } g = { call->ctx->files, "", 0 };
+    if (g.files)
+        puddle_files_each(
+            g.files,
+            [](void *u, const char *id, puddle_file_state state) {
+                Gather *g = (Gather *)u;
+                if (state == PUDDLE_FILE_WHOLE && puddle_files_ref_count(g->files, id) > 0)
+                    g->out += std::string(g->n++ ? "," : "") + "\"" + id + "\"";
+                return g->n >= FILES_MAX ? 1 : 0;
+            },
+            &g);
+    return answer(call, "{\"files\":[" + g.out + "]}");
+}
+
+/* a file's size and chunk hashes */
+int file_post(const puddle_call *call, puddle_jw *w)
+{
+    puddle_files *files = call->ctx->files;
+    const char *body = (const char *)call->body;
+    if (!puddle_json_valid_object(body, call->body_len))
+        return puddle_fail(w, 400, "bad_request");
+    std::string id = str_member(body, call->body_len, "id");
+    int64_t size = 0;
+    unsigned char *hashes = NULL;
+    uint32_t count = 0;
+    if (!files || !puddle_file_id_valid(id.c_str()) || puddle_files_chunk_list(files, id.c_str(), &size, &hashes, &count) != 0)
+        return puddle_fail(w, 404, "not_found");
+    std::string hex(count * 64 + 1, '\0');
+    for (uint32_t i = 0; i < count; i++)
+        puddle_hex_encode(hashes + 32 * i, 32, &hex[64 * i]);
+    hex.resize(count * 64);
+    free(hashes);
+    return answer(call, "{\"size\":" + std::to_string(size) + ",\"hashes\":\"" + hex + "\"}");
+}
+
+int chunk_post(const puddle_call *call, puddle_jw *w)
+{
+    puddle_files *files = call->ctx->files;
+    const char *body = (const char *)call->body;
+    if (!puddle_json_valid_object(body, call->body_len))
+        return puddle_fail(w, 400, "bad_request");
+    std::string id = str_member(body, call->body_len, "id");
+    int64_t n = int_member(body, call->body_len, "chunk", -1);
+    unsigned char *data = NULL;
+    size_t len = 0;
+    if (!files || !puddle_file_id_valid(id.c_str()) || n < 0 || n > UINT32_MAX ||
+        puddle_files_read_chunk(files, id.c_str(), (uint32_t)n, &data, &len) != 0)
+        return puddle_fail(w, 404, "not_found");
+    call->blob->data = data;
+    call->blob->len = len;
+    snprintf(call->blob->mime, sizeof call->blob->mime, "application/octet-stream");
+    return 200;
 }
 
 /* one event of a page: its signature, and its exact bytes as they are */
@@ -255,7 +378,8 @@ int events_post(const puddle_call *call, puddle_jw *w)
 }
 
 /* A request to another device of ours, at `addr`: signed by the identity we share, for it, and sealed to it. */
-bool ask(puddle_ctx *ctx, const puddle_address &addr, const char *target, const std::string &body, std::string &out, std::string &err)
+bool ask(puddle_ctx *ctx, const puddle_address &addr, const char *target, const std::string &body, std::string &out, std::string &err,
+         bool binary = false)
 {
     char me[PUDDLE_USER_ID_LEN + 1];
     unsigned char sign[32], enc[32];
@@ -271,7 +395,7 @@ bool ask(puddle_ctx *ctx, const puddle_address &addr, const char *target, const 
     o.max_body = ANSWER_MAX;
     puddle_net_reply r;
     puddle_net_request(&addr, "POST", target, body.data(), body.size(), ctx->identity, me, &o, &r);
-    bool ok = r.result == PUDDLE_NET_OK && r.status == 200 && r.body && puddle_json_valid_object(r.body, r.body_len);
+    bool ok = r.result == PUDDLE_NET_OK && r.status == 200 && r.body && (binary || puddle_json_valid_object(r.body, r.body_len));
     if (ok)
         out.assign(r.body, r.body_len);
     else
@@ -311,6 +435,85 @@ bool fetch_day(puddle_ctx *ctx, const puddle_address &addr, const std::string &c
         offset = next;
     } while (offset);
     return true;
+}
+
+/* the groups we lack, or hold differently from them */
+void pull_groups(puddle_ctx *ctx, const puddle_address &addr, const std::string &index)
+{
+    puddle_span list, item;
+    size_t cur = 0;
+    char me[PUDDLE_USER_ID_LEN + 1];
+    puddle_identity_id(ctx->identity, me);
+    if (!ctx->groups || puddle_json_member(index.data(), index.size(), "groups", &list) != 0)
+        return;
+    while (puddle_json_array_next(list, &cur, &item) == 1) {
+        std::string id = str_member(item.p, item.len, "id"), hash = str_member(item.p, item.len, "hash"), mine, record, err;
+        if (!puddle_id_valid(id.c_str()) || (!group_record(ctx, id, mine).empty() && mine == hash) ||
+            !ask(ctx, addr, "/stream/v1/own/group", "{\"id\":\"" + id + "\"}", record, err))
+            continue;
+        struct Merge {
+            puddle_group theirs;
+            const char *me;
+        } m = {};
+        m.me = me;
+        if (puddle_group_decode(record.data(), record.size(), id.c_str(), &m.theirs) != 0)
+            continue;
+        char why[200];
+        puddle_groups_update(
+            ctx->groups, id.c_str(),
+            [](void *u, puddle_group *g, int exists) {
+                Merge *m = (Merge *)u;
+                if (!exists) {
+                    *g = m->theirs;
+                    memset(&m->theirs, 0, sizeof m->theirs);
+                    return 0;
+                }
+                int r = puddle_group_merge(g, &m->theirs, m->me);
+                return r > 0 ? 0 : r == 0 ? 1 : -1;
+            },
+            &m, why, sizeof why);
+        puddle_group_free(&m.theirs);
+    }
+}
+
+/* the files our messages carry that they have and we don't, a bounded number of chunks at a time */
+void pull_files(puddle_ctx *ctx, const puddle_address &addr)
+{
+    std::string reply, err;
+    puddle_span list, item;
+    size_t cur = 0;
+    if (!ctx->files || !ask(ctx, addr, "/stream/v1/own/files", "{}", reply, err) ||
+        puddle_json_member(reply.data(), reply.size(), "files", &list) != 0)
+        return;
+    int budget = PULL_CHUNKS;
+    while (budget > 0 && puddle_json_array_next(list, &cur, &item) == 1) {
+        char id[PUDDLE_FILE_ID_LEN + 1];
+        int64_t size = 0;
+        if (puddle_json_string(item, id, sizeof id) != 0 || !puddle_file_id_valid(id) || puddle_files_ref_count(ctx->files, id) <= 0 ||
+            puddle_files_state(ctx->files, id, &size, NULL) == PUDDLE_FILE_WHOLE)
+            continue;
+        std::string about, want = "{\"id\":\"" + std::string(id) + "\"";
+        if (!ask(ctx, addr, "/stream/v1/own/file", want + "}", about, err))
+            continue;
+        size = int_member(about.data(), about.size(), "size", -1);
+        if (size < 0 || size > puddle_files_max_size(ctx->config))
+            continue;
+        uint32_t count = puddle_file_chunk_count(size);
+        std::string hex = str_member(about.data(), about.size(), "hashes", (size_t)count * 64 + 1);
+        std::vector<unsigned char> hashes((size_t)count * 32);
+        if (hex.size() != (size_t)count * 64 || puddle_hex_decode(hex.c_str(), hashes.data(), hashes.size()) != 0 ||
+            puddle_files_fetch_begin(ctx->files, id, size, hashes.data(), count) != 0)
+            continue;
+        int64_t n;
+        while (budget > 0 && (n = puddle_files_fetch_next(ctx->files, id)) >= 0) {
+            std::string chunk;
+            budget--;
+            if (!ask(ctx, addr, "/stream/v1/own/chunk", want + ",\"chunk\":" + std::to_string(n) + "}", chunk, err, true) ||
+                puddle_files_fetch_put(ctx->files, id, (uint32_t)n, (const unsigned char *)chunk.data(), chunk.size()) != 0)
+                break;
+        }
+        puddle_files_fetch_finish(ctx->files, id);
+    }
 }
 
 std::mutex pulling; /* one pull at a time */
@@ -354,6 +557,7 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             puddle_streams_reload(ctx->streams);
         }
     }
+    pull_groups(ctx, link.address, index);
     cur = 0;
     if (puddle_json_member(index.data(), index.size(), "chats", &list) == 0) {
         while (puddle_json_array_next(list, &cur, &item) == 1) {
@@ -372,11 +576,14 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             fetch_day(ctx, link.address, chat, day, [&](const std::string &e, const std::string &sig) {
                 char id[65];
                 if (puddle_store_append(ctx->store, chat.c_str(), e.data(), e.size(), sig.empty() ? NULL : sig.c_str(), 0, id, err2,
-                                        sizeof err2) == PUDDLE_APPEND_NEW)
+                                        sizeof err2) == PUDDLE_APPEND_NEW) {
                     added++;
+                    puddle_files_copied(ctx, chat.c_str(), e.data(), e.size(), id);
+                }
             });
         }
     }
+    pull_files(ctx, link.address);
     if (added)
         puddle_log(PUDDLE_LOG_INFO, "own devices: copied %d new event%s", added, added == 1 ? "" : "s");
     return added;
@@ -447,5 +654,9 @@ void puddle_own_tick(puddle_ctx *ctx)
 const puddle_route puddle_own_routes[] = {
     { "POST", "/stream/v1/own/index",  PUDDLE_AUTH_SELF, 4096, index_post, NULL },
     { "POST", "/stream/v1/own/events", PUDDLE_AUTH_SELF, 4096, events_post, NULL },
+    { "POST", "/stream/v1/own/group",  PUDDLE_AUTH_SELF, 4096, group_post, NULL },
+    { "POST", "/stream/v1/own/files",  PUDDLE_AUTH_SELF, 4096, files_post, NULL },
+    { "POST", "/stream/v1/own/file",   PUDDLE_AUTH_SELF, 4096, file_post, NULL },
+    { "POST", "/stream/v1/own/chunk",  PUDDLE_AUTH_SELF, 4096, chunk_post, NULL },
 };
 const size_t puddle_own_routes_count = sizeof puddle_own_routes / sizeof puddle_own_routes[0];
