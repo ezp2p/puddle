@@ -58,7 +58,7 @@ Pane {
         return m.deliveryState === "retrying" || (m.deliveryState === "queued" && page.nowMs - m.ts > 6000)
     }
     function startReply(m) {
-        replyId = m.id; replyName = m.senderName; replyText = m.body ? m.body.replace(/\s+/g, " ").slice(0, 100) : ""
+        replyId = m.id; replyName = m.senderName; replyText = m.body ? page.chats.plainText(m.body).slice(0, 100) : ""
         input.forceActiveFocus()
     }
     function clearReply() { replyId = ""; replyName = ""; replyText = "" }
@@ -416,7 +416,7 @@ Pane {
                             font.pixelSize: 12
                             opacity: 0.7
                             text: msg.model.replyMissing === true ? qsTr("An earlier message")
-                                  : "<b>" + (msg.model.replyName || "") + "</b>  " + (msg.model.replyText === "" ? "<i>" + qsTr("Message deleted") + "</i>" : String(msg.model.replyText).replace(/&/g, "&amp;").replace(/</g, "&lt;"))
+                                  : "<b>" + (msg.model.replyName || "") + "</b>  " + (msg.model.replyText === "" ? "<i>" + qsTr("Message deleted") + "</i>" : page.chats.plainText(String(msg.model.replyText)).replace(/&/g, "&amp;").replace(/</g, "&lt;"))
                             textFormat: Text.StyledText
                         }
                     }
@@ -485,23 +485,16 @@ Pane {
                                 }
                                 Label { text: page.dayLabel(msg.model.ts); font.pixelSize: 11; opacity: 0.55 }
                             }
-                            TextEdit {
+                            MessageText {
                                 id: bodyText
                                 objectName: "messageText"
                                 visible: !msg.editing && (msg.model.deleted === true || (msg.model.body || "") !== "" || !msg.model.files)
                                 Layout.fillWidth: true
-                                readOnly: true
-                                selectByMouse: true
-                                persistentSelection: true // the selection stays while the menu is open
-                                wrapMode: TextEdit.Wrap
-                                color: palette.text
-                                font.pixelSize: 14
                                 opacity: msg.model.deleted ? 0.5 : 1
                                 font.italic: msg.model.deleted === true
-                                text: msg.model.deleted ? qsTr("Message deleted") : (msg.model.body || "") + (msg.model.edited ? "" : "")
-                                textFormat: TextEdit.PlainText
-                                Accessible.role: Accessible.StaticText
-                                Accessible.name: msg.model.senderName + ": " + text
+                                plain: msg.model.deleted ? qsTr("Message deleted") : msg.model.body || ""
+                                format: msg.model.deleted ? null : revealed => page.chats.formatted(msg.model.body || "", Theme.codeBack, Theme.quoteBar, Theme.spoiler, revealed)
+                                Accessible.name: msg.model.senderName + ": " + (rich !== "" ? page.chats.plainText(msg.model.body || "") : plain)
                             }
                             MessageFiles {
                                 visible: msg.model.deleted !== true && !!msg.model.files && msg.model.files.length > 0
@@ -577,7 +570,9 @@ Pane {
                                     text: msg.editing ? (msg.model.body || "") : ""
                                     onVisibleChanged: if (visible) { forceActiveFocus(); cursorPosition = length }
                                     FieldMenu {}
+                                    Keys.onShortcutOverride: event => markdownKeys.override(event)
                                     Keys.onPressed: event => {
+                                        if (markdownKeys.press(editor, event)) return
                                         if (event.key === Qt.Key_Escape) { page.editingId = ""; event.accepted = true }
                                         else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                             if (text.trim() !== "" && text.trim() !== msg.model.body) page.chats.edit(msg.model.id, text)
@@ -653,7 +648,7 @@ Pane {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
-                Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12; textFormat: Text.StyledText; text: qsTr("Replying to <b>%1</b>  %2").arg(page.replyName).arg(page.replyText.replace(/</g, "&lt;")) }
+                Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12; textFormat: Text.StyledText; text: qsTr("Replying to <b>%1</b>  %2").arg(page.replyName).arg(page.replyText.replace(/&/g, "&amp;").replace(/</g, "&lt;")) }
                 ToolButton { icon.source: Theme.icon("x"); icon.width: Theme.iconSize; icon.height: Theme.iconSize; display: AbstractButton.IconOnly; Accessible.name: qsTr("Cancel reply"); onClicked: page.clearReply() }
             }
         }
@@ -703,7 +698,7 @@ Pane {
                     color: Theme.text
                     // the same above and below a single line as beside the button; the text keeps clear of the buttons either side
                     leftPadding: box.pad + box.buttonSize + 8
-                    rightPadding: box.pad * 2 + box.buttonSize + 10
+                    rightPadding: box.pad * 2 + 2 * box.buttonSize + 10
                     topPadding: Math.max(6, Math.round((box.buttonSize + 2 * box.pad - fontMetrics.height) / 2))
                     bottomPadding: topPadding
                     onTextChanged: if (length > 4000) remove(4000, length)
@@ -711,7 +706,9 @@ Pane {
                     FontMetrics { id: fontMetrics; font: input.font }
                     FieldMenu {}
                     Accessible.name: qsTr("Message")
+                    Keys.onShortcutOverride: event => markdownKeys.override(event)
                     Keys.onPressed: event => {
+                        if (markdownKeys.press(input, event)) return
                         if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                             page.send()
                             event.accepted = true
@@ -726,6 +723,28 @@ Pane {
                             event.accepted = true
                         }
                     }
+                }
+            }
+
+            ToolButton {
+                id: emojiButton
+                objectName: "emojiButton"
+                anchors.right: sendButton.left
+                anchors.bottom: parent.bottom
+                anchors.margins: box.pad
+                anchors.rightMargin: 0
+                width: box.buttonSize
+                height: box.buttonSize
+                enabled: page.canSend
+                text: "🙂"
+                font.pixelSize: 18
+                Accessible.name: qsTr("Emoji")
+                ToolTip.text: qsTr("Emoji"); ToolTip.visible: hovered
+                onClicked: {
+                    const p = emojiButton.mapToItem(page, emojiButton.width, 0)
+                    emojiPicker.x = Math.max(8, p.x - emojiPicker.width)
+                    emojiPicker.y = p.y - emojiPicker.height - 8
+                    emojiPicker.open()
                 }
             }
 
@@ -777,6 +796,13 @@ Pane {
                 }
             }
         }
+    }
+
+    MarkdownKeys { id: markdownKeys }
+    EmojiPicker {
+        id: emojiPicker
+        objectName: "composerEmojiPicker"
+        onPicked: emoji => { input.insert(input.cursorPosition, emoji); input.forceActiveFocus() }
     }
 
     // files dropped anywhere on the conversation go with the next message

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../components/Money.js" as Money
 import "../components"
 import "../theme"
 
@@ -16,7 +17,7 @@ ColumnLayout {
     readonly property string currency: ((page.data && page.data.currency) || "usd").toUpperCase()
     spacing: 12
 
-    function money(cents) { return (cents / 100).toFixed(2) + " " + currency }
+    function money(cents) { return Money.amount(cents, currency) + " " + currency }
     function mediaUrl(name) {
         const f = (page.files || []).find(x => x.name === name)
         return f && f.state === "available" ? chats.fileUrl(f.id, f.name) : ""
@@ -68,14 +69,14 @@ ColumnLayout {
         property string editing: ""
         function start(it) {
             iTitle.text = it ? it.title : ""
-            iPrice.text = it ? (it.price / 100).toFixed(2) : ""
+            iPrice.text = it ? Money.amount(it.price, currency) : ""
             iCustom.checked = it ? it.custom : false
             iStock.text = it && it.stock !== null ? String(it.stock) : ""
             iImage.currentIndex = it ? Math.max(0, iImage.names.indexOf(it.image)) : 0
             iDesc.text = it ? it.description : ""
             editing = it ? String(it.id) : "new"
         }
-        readonly property int cents: Math.round(parseFloat(iPrice.text.replace(",", ".")) * 100)
+        readonly property int cents: Money.units(iPrice.text, part.currency)
         visible: editing !== ""
         Layout.fillWidth: true
         implicitHeight: iCol.implicitHeight + 24
@@ -93,7 +94,7 @@ ColumnLayout {
             RowLayout {
                 spacing: 8
                 Label { text: qsTr("Price"); Layout.preferredWidth: 72 }
-                TextField { id: iPrice; objectName: "itemPrice"; Layout.preferredWidth: 100; placeholderText: "5.00" }
+                TextField { id: iPrice; objectName: "itemPrice"; Layout.preferredWidth: 100; placeholderText: Money.amount(part.currency === "JPY" ? 500 : 5 * Money.per(part.currency), part.currency) }
                 Label { text: part.currency; opacity: 0.7 }
             }
             WrapCheck { id: iCustom; objectName: "itemCustom"; text: qsTr("Pay what you like (the price is the least)") }
@@ -202,7 +203,7 @@ ColumnLayout {
                             id: amount
                             visible: card.it.custom
                             Layout.preferredWidth: 90
-                            placeholderText: (card.it.price / 100).toFixed(2)
+                            placeholderText: Money.amount(card.it.price, part.currency)
                         }
                         Item { Layout.fillWidth: true }
                         PrimaryButton {
@@ -210,7 +211,7 @@ ColumnLayout {
                             text: card.it.custom ? qsTr("Give") : qsTr("Buy")
                             enabled: card.it.active && !card.soldOut && part.page.payments
                             onClicked: {
-                                const cents = card.it.custom ? Math.round(parseFloat((amount.text || amount.placeholderText).replace(",", ".")) * 100) : 0
+                                const cents = card.it.custom ? Money.units(amount.text || amount.placeholderText, part.currency) : 0
                                 part.ponds.buy(part.page.id, String(card.it.id), card.it.custom ? 1 : qty.value, cents)
                             }
                         }
@@ -246,7 +247,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             Label { text: model.quantity + " × " + model.title; Layout.fillWidth: true; elide: Text.ElideRight }
-            Label { text: (model.amount / 100).toFixed(2) + " " + model.currency.toUpperCase(); opacity: 0.75 }
+            Label { text: Money.amount(model.amount, model.currency) + " " + model.currency.toUpperCase(); opacity: 0.75 }
             Label {
                 text: model.status === "paid" ? qsTr("paid") : model.status === "open" ? qsTr("waiting for payment") : model.status === "lapsed" ? qsTr("not paid") : qsTr("failed")
                 color: model.status === "paid" ? Theme.primary : palette.text

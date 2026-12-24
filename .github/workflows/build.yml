@@ -130,6 +130,7 @@ jobs:
         env:
           QT_LOGGING_RULES: 'qt.network.ssl.warning=true;qt.tlsbackend.*=true'   # a failed test's output says why TLS didn't work
         run: |
+          set -o pipefail   # or ctest's failure is lost in the pipe to tee, and the job stays green (issue #194)
           # Qt from qt.io (Intel macOS) doesn't look where Homebrew keeps OpenSSL; the packaged app finds its own copy.
           # Exported here, not in `env`: macOS drops DYLD_ variables when it starts /bin/bash.
           if [ "${{ matrix.name }}" = desktop-macos-intel ]; then export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib"; fi

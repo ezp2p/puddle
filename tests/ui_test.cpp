@@ -629,6 +629,29 @@ int main(int argc, char **argv)
         return false;
     }, 10000));
 
+    /* ---- markdown: what is sent is what was typed, shown formatted; the keys wrap a selection; Enter in a ``` block ---- */
+    {
+        CHECK(click(find("composer")));
+        typeText("bold");
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_B, Qt::ControlModifier);
+        if (find("composer")->property("text").toString() != "**bold**")
+            std::fprintf(stderr, "composer: [%s]\n", qPrintable(find("composer")->property("text").toString()));
+        CHECK(find("composer")->property("text").toString() == "**bold**");
+        find("composer")->setProperty("text", "```");
+        find("composer")->setProperty("cursorPosition", 3);
+        key(Qt::Key_Return);
+        CHECK(find("composer")->property("text").toString() == "```\n");
+        const QString sent = QStringLiteral("**bold**, *slanted*, `code` and ||a secret||\n> quoted\n\n- one\n- two\n```\nint x = 1;\n```\n[a link](https://example.com)");
+        find("composer")->setProperty("text", sent);
+        key(Qt::Key_Return);
+        CHECK(until([&] { for (const QString &t : shown()) if (t.contains("slanted")) return true; return false; }, 5000));
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            QTest::qWait(500);
+            win->grabWindow().save(shot + "-markdown.png");
+        }
+    }
+
     /* ---- the window out of sight: what arrives stays unread, and is read when it is back ---- */
     win->hide();
     CHECK(until([&] { return !A.attentive(); }, 3000));

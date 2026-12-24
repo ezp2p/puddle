@@ -1,4 +1,5 @@
 #include "chats.h"
+#include "markdown.h"
 #include <QLocale>
 #include <QDesktopServices>
 
@@ -1654,7 +1655,7 @@ void Chats::rebuildSidebar()
             ts = qint64(last.value("ts").toDouble());
             preview = last.value("deleted").toBool() ? tr("Message deleted")
                       : (isGroup ? c.value("lastBy").toString() + QStringLiteral(": ")
-                                 : last.value("outgoing").toBool() ? tr("You: ") : QString()) + last.value("preview").toString();
+                                 : last.value("outgoing").toBool() ? tr("You: ") : QString()) + markdown::toPlain(last.value("preview").toString());
         } else if (isPondDm && !c.value("friend_offer").isNull()) {
             preview = tr("Offers to be friends");
         } else if (isGroup) {
@@ -2051,4 +2052,18 @@ QString Chats::profileIdFor(const QString &name) const
     for (int n = 2; taken(id); n++)
         id = base + "-" + QString::number(n);
     return id;
+}
+
+QString Chats::formatted(const QString &body, const QString &code, const QString &bar, const QString &spoiler,
+                         const QVariantList &revealed) const
+{
+    QSet<int> open;
+    for (const QVariant &v : revealed)
+        open.insert(v.toInt());
+    return markdown::toHtml(body, { code, bar, spoiler }, open);
+}
+
+QString Chats::plainText(const QString &body) const
+{
+    return markdown::toPlain(body);
 }

@@ -251,6 +251,8 @@ if(PUDDLE_BUILD_GUI)
       src/gui/app/backend.h
       src/gui/app/chats.cpp
       src/gui/app/chats.h
+      src/gui/app/markdown.cpp
+      src/gui/app/markdown.h
       src/gui/app/apiclient.cpp
       src/gui/app/apiclient.h
       src/gui/app/jsonlistmodel.cpp
@@ -346,6 +348,9 @@ if(PUDDLE_BUILD_GUI)
       OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/qml/Puddle
       QML_FILES
         src/gui/qml/Main.qml
+        src/gui/qml/components/Money.js
+        src/gui/qml/components/MessageText.qml
+        src/gui/qml/components/MarkdownKeys.qml
         src/gui/qml/setup/AddressFields.qml
         src/gui/qml/setup/Setup.qml
         src/gui/qml/setup/Pair.qml
@@ -455,7 +460,7 @@ if(PUDDLE_BUILD_GUI)
 
     if(PUDDLE_BUILD_TESTS)
       # The first-run state machine, against the real core, with no window (needs the offscreen platform).
-      add_executable(backend_test tests/backend_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h
+      add_executable(backend_test tests/backend_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h
         src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h
         src/gui/app/phone.cpp src/gui/app/phone.h)
       target_include_directories(backend_test PRIVATE src/gui/app)
@@ -468,19 +473,19 @@ if(PUDDLE_BUILD_GUI)
       add_test(NAME backend COMMAND backend_test)
 
       # The app's view of a Puddle (owner API over pinned TLS), against two real Puddles talking to each other.
-      add_executable(chats_test tests/chats_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
+      add_executable(chats_test tests/chats_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
         src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
       set_target_properties(chats_test PROPERTIES AUTOMOC ON)
       target_link_libraries(chats_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
       add_test(NAME chats COMMAND chats_test)
 
       # The app as a phone: pairing with a real Puddle, then using it as a thin client (docs/identity.md, "Devices").
-      add_executable(phone_test tests/phone_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
+      add_executable(phone_test tests/phone_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
         src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/phone.cpp src/gui/app/phone.h)
       set_target_properties(phone_test PROPERTIES AUTOMOC ON)
       target_link_libraries(phone_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
       add_test(NAME phone COMMAND phone_test)
-      add_executable(pondvoice_test tests/pondvoice_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
+      add_executable(pondvoice_test tests/pondvoice_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
         src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
       set_target_properties(pondvoice_test PROPERTIES AUTOMOC ON)
       target_link_libraries(pondvoice_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
@@ -489,7 +494,7 @@ if(PUDDLE_BUILD_GUI)
       set_tests_properties(pondvoice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 SKIP_RETURN_CODE 77)
 
       # The window, driven with real mouse and key events against two real Puddles.
-      add_executable(ui_test tests/ui_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h
+      add_executable(ui_test tests/ui_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h
         src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/composer.cpp src/gui/app/composer.h
         src/gui/app/phone.cpp src/gui/app/phone.h)
       set_target_properties(ui_test PROPERTIES AUTOMOC ON)
@@ -519,6 +524,12 @@ if(PUDDLE_BUILD_GUI)
         target_sources(ui_test PRIVATE src/gui/app/dock_mac.mm)
         target_link_libraries(ui_test PRIVATE "-framework AppKit" "-framework UserNotifications")
       endif()
+      # A message's markdown: formatted, made harmless, and spoilers kept out of previews (gui/app/markdown.h).
+      add_executable(markdown_test tests/markdown_test.cpp src/gui/app/markdown.cpp src/gui/app/markdown.h)
+      target_include_directories(markdown_test PRIVATE src/gui/app)
+      target_link_libraries(markdown_test PRIVATE Qt6::Gui)
+      add_test(NAME markdown COMMAND markdown_test)
+      set_tests_properties(markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
       add_test(NAME ui COMMAND ui_test)
       set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
       set_tests_properties(chats PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)

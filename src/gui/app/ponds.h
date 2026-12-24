@@ -308,6 +308,9 @@ public:
     Q_INVOKABLE void setUseRoleColor(bool on);             // our own name, in this Pond
     Q_INVOKABLE void setBanner(const QString &hash);        // a picture sent to our Puddle first; "" for none
     // a page's markdown as shown: each #channel-name (a channel we see) a link to "channel:<id>", outside code
+    // a message's markdown with its mentions marked (app/markdown.h), or "" when there is none to show
+    Q_INVOKABLE QString formatted(const QString &text, const QString &code, const QString &bar, const QString &spoiler,
+                                  const QVariantList &revealed) const;
     Q_INVOKABLE QString pageMarkdown(const QString &body) const;
     Q_INVOKABLE void createRole(const QString &name);
     Q_INVOKABLE void renameRole(const QString &roleId, const QString &name);
@@ -429,7 +432,7 @@ private:
     QHash<QString, int> mentions_;                 // "pond/channel" -> messages mentioning us not yet seen, as the list last said
     bool mentionsRead_ = false;                    // the list has been read once (what was there before is not news)
     void markSeen();                               // the open channel's mentions, seen, if it is in front
-    QString render(const QString &text, bool html) const; // <@id>, <@&role>: @names; html escaped and the mentions marked
+    QString render(const QString &text, bool html, QStringList *stand = nullptr) const; // <@id>, <@&role>: @names; html escaped and the mentions marked
     bool hasOlder_ = false, joining_ = false, busyList_ = false, busyMessages_ = false, busyOlder_ = false;
     int generation_ = 0;                           // a channel opened since a request went out: drop its answer
 };
