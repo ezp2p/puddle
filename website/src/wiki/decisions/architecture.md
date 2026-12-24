@@ -262,3 +262,11 @@ in). Fast, but the Nimbus learns which tokens are searched and how common they a
 ([Own devices](/wiki/protocol/own-devices/)). **Not built:** a phone that runs a whole Puddle; the phone client is
 still the thin client of [Devices](/wiki/protocol/devices/) until it does.
 
+**Decided** *(2026-12-24, later the same day)*
+
+- A new device is added by scanning a QR code shown on one you already have, not by typing the recovery phrase.
+  Not built (ezp2p/puddle#188).
+- A call rings every one of your devices for now; ringing only the one in use can come later (ezp2p/puddle#189).
+- Without Apple push, an iPhone gets messages only while Puddle is open. Accepted for the first release
+  (ezp2p/puddle#190).
+
