@@ -49,6 +49,7 @@ typedef struct {
     int direct;
     const char *sig_header;
     const char *extra_headers;
+    int unsigned_request; /* says nothing of who asks: not signed, not sealed (whoever answers must prove itself in what it says) */
     const char *content_type; /* the body's, when it is not JSON (or sealed); NULL = as usual */
 } puddle_net_opts;
 

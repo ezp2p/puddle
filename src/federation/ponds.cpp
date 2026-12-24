@@ -15,6 +15,11 @@
 #include "storage/files.h"
 #include "storage/media.h"
 
+#include <puddle_proto.h>
+
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
+
 #include <openssl/rand.h>
 
 #include <stdlib.h>
@@ -38,6 +43,7 @@
 #define EVENTS_MAX_BODY (16u << 20)  /* 200 events, each up to a message or a member with a profile */
 #define MEMBERS_MAX_BODY (64u << 20)
 #define BACKOFF_MAX_S 60
+#define MOVE_RETRY_MS (10 * 60 * 1000LL)            /* how often an address the Pond puts first is tried again when it didn't answer */
 #define FETCH_REST_S 60                            /* how often the fetcher looks again when nothing wakes it */
 #define ASKED_KEEP_MS (7LL * 24 * 3600 * 1000)     /* a file the owner asked for is kept this long past its message's */
 
@@ -162,6 +168,36 @@ static void member_call(puddle_ctx *ctx, puddle_pond_conn &conn, const char *met
     call.pond_key = conn.key;
     call.seal_key = conn.seal_key;
     pond_call(ctx, &conn.address, conn.id, method, target, body, max_body, total_s, &call, r);
+    /* it has replaced its key and we missed it (pond#58): it couldn't read what we said, so nothing was done, and we say it again */
+    if (r->status == 421 && r->result == PUDDLE_NET_NOT_PROVEN && r->body &&
+        puddle_ponds_key_changed(ctx->ponds, conn.id, r->body, r->body_len) == 0) {
+        puddle_pond_conn now;
+        if (puddle_ponds_conn(ctx->ponds, conn.id, &now) != 0)
+            return;
+        memcpy(conn.key, now.key, sizeof conn.key);
+        memcpy(conn.seal_key, now.seal_key, sizeof conn.seal_key);
+        puddle_net_reply_free(r);
+        memset(r, 0, sizeof *r);
+        pond_call(ctx, &conn.address, conn.id, method, target, body, max_body, total_s, &call, r);
+    }
+}
+
+/* What is at a Pond's address that couldn't answer as it: is it the Pond, locked (pond#60)? Asked without saying who asks. 0 and
+ * the offer, or -1. */
+static int locked_offer(puddle_ctx *ctx, const puddle_pond_conn &conn, Call &call, puddle_pond_offer *offer)
+{
+    puddle_net_opts o;
+    memset(&o, 0, sizeof o);
+    o.total_timeout_s = 15;
+    o.unsigned_request = 1;
+    o.on_socket = on_socket;
+    o.user = &call;
+    puddle_net_reply r;
+    const std::string target = std::string("/unlock/v1?id=") + conn.id;
+    puddle_net_request(&conn.address, "GET", target.c_str(), NULL, 0, ctx->identity, conn.id, &o, &r);
+    int rc = r.result == PUDDLE_NET_OK && r.status == 200 && r.body ? puddle_ponds_locked_offer(ctx->ponds, conn.id, r.body, r.body_len, offer) : -1;
+    puddle_net_reply_free(&r);
+    return rc;
 }
 
 /* ---------------------------------------------------------------- the followers */
@@ -225,6 +261,8 @@ static Outcome follow_call(puddle_ctx *ctx, Follower *f, const char *method, con
     memset(r, 0, sizeof *r);
     if (puddle_ponds_conn(ctx->ponds, f->id.c_str(), &conn) != 0)
         return GONE;
+    if (puddle_ponds_doubted(ctx->ponds, f->id.c_str()) && target != "/pond/v1/info")
+        return AWAY; /* what is there couldn't prove itself: only asked whether it can now (pond#59) */
     Call call;
     call.mu = &f->mu;
     call.sock = fetcher ? &f->fetch_sock : &f->sock;
@@ -269,6 +307,8 @@ static Outcome sync_pond(puddle_ctx *ctx, Follower *f, bool reset)
     puddle_net_reply_free(&r);
     if (o != GOT)
         return o;
+    if (puddle_ponds_doubted(ctx->ponds, f->id.c_str()))
+        puddle_ponds_set_status(ctx->ponds, f->id.c_str(), "connecting"); /* it proved itself */
     o = follow_call(ctx, f, "GET", "/pond/v1/members", "", MEMBERS_MAX_BODY, 30, &r);
     if (o == GOT && r.status == 200)
         puddle_ponds_members(ctx->ponds, f->id.c_str(), r.body, r.body_len);
@@ -341,6 +381,8 @@ static void check_my_pictures(puddle_ctx *ctx, Follower *f)
 static void say_what_waits(puddle_ctx *ctx, Follower *f)
 {
     bool profile, keys;
+    if (puddle_ponds_doubted(ctx->ponds, f->id.c_str()))
+        return;
     {
         std::lock_guard<std::mutex> g(f->mu);
         profile = f->send_profile, keys = f->send_keys;
@@ -659,11 +701,46 @@ static void poke_fetcher(Follower *f)
     f->fetch_cv.notify_all();
 }
 
+/* Try the addresses the Pond has told us of, other than the one in use (`better`: only those it puts before it), and use the
+ * first where it answers, proven by its key. What answers there without that key is not the Pond, and nothing changes: so
+ * neither a wrong address nor someone else's takes us from a Pond that can be reached. true if moved. */
+static bool try_addresses(puddle_ctx *ctx, Follower *f, bool better)
+{
+    puddle_address to[PUDDLE_POND_ADDRESSES_MAX];
+    const size_t n = puddle_ponds_other_addresses(ctx->ponds, f->id.c_str(), better ? 1 : 0, to);
+    for (size_t i = 0; i < n; i++) {
+        puddle_pond_conn conn;
+        if (puddle_ponds_conn(ctx->ponds, f->id.c_str(), &conn) != 0)
+            return false;
+        {
+            std::lock_guard<std::mutex> g(f->mu);
+            if (f->stopping)
+                return false;
+        }
+        conn.address = to[i];
+        Call call;
+        call.mu = &f->mu;
+        call.sock = &f->sock;
+        call.stopping = &f->stopping;
+        puddle_net_reply r;
+        member_call(ctx, conn, "GET", "/pond/v1/info", "", 1u << 20, 20, call, &r);
+        const bool there = r.result == PUDDLE_NET_OK && r.status == 200;
+        puddle_net_reply_free(&r);
+        if (there && puddle_ponds_moved(ctx->ponds, f->id.c_str(), &to[i]) == 0) {
+            puddle_log(PUDDLE_LOG_INFO, "pond %.12s… is at %s now", f->id.c_str(), to[i].address);
+            return true;
+        }
+    }
+    return false;
+}
+
 static void follow(puddle_ctx *ctx, Follower *f)
 {
     const char *id = f->id.c_str();
     bool synced = false, reset = false;
     int backoff = 0;
+    int64_t tried_ms = 0;        /* when the addresses the Pond puts first were last tried */
+    std::string tried;           /* and which they were: new ones are tried at once */
     while (true) {
         {
             std::lock_guard<std::mutex> g(f->mu);
@@ -689,6 +766,17 @@ static void follow(puddle_ctx *ctx, Follower *f)
             if (puddle_ponds_conn(ctx->ponds, id, &conn) != 0)
                 break;
             puddle_ponds_set_status(ctx->ponds, id, "connected");
+            {
+                puddle_address first[PUDDLE_POND_ADDRESSES_MAX];
+                const size_t n = puddle_ponds_other_addresses(ctx->ponds, id, 1, first);
+                std::string now;
+                for (size_t i = 0; i < n; i++)
+                    now += std::string(first[i].address) + " ";
+                if (n && (now != tried || puddle_mono_ms() - tried_ms >= MOVE_RETRY_MS)) {
+                    try_addresses(ctx, f, true);
+                    tried = now, tried_ms = puddle_mono_ms();
+                }
+            }
             o = follow_call(ctx, f, "GET", "/pond/v1/events?after=" + std::to_string(conn.cursor), "", EVENTS_MAX_BODY, 40, &r);
             if (o == GOT) {
                 if (r.status == 200 && r.body)
@@ -719,7 +807,24 @@ static void follow(puddle_ctx *ctx, Follower *f)
             puddle_log(PUDDLE_LOG_INFO, "pond %.12s… no longer knows us; not following it", id);
             break;
         }
-        puddle_ponds_set_status(ctx->ponds, id, o != CERT ? "unreachable" : "not_proven");
+        if (try_addresses(ctx, f, false)) { /* not there (or something else is): somewhere else it told us of */
+            synced = false, backoff = 0;
+            continue;
+        }
+        /* once doubted, doubted until it proves itself: out of reach proves nothing */
+        if (o == CERT) {
+            puddle_pond_conn conn;
+            puddle_pond_offer offer;
+            Call call;
+            call.mu = &f->mu;
+            call.sock = &f->sock;
+            call.stopping = &f->stopping;
+            synced = false;
+            const bool waiting = puddle_ponds_conn(ctx->ponds, id, &conn) == 0 && locked_offer(ctx, conn, call, &offer) == 0;
+            puddle_ponds_set_status(ctx->ponds, id, waiting ? "locked" : "not_proven");
+        }
+        else if (!puddle_ponds_doubted(ctx->ponds, id))
+            puddle_ponds_set_status(ctx->ponds, id, "unreachable");
         backoff = backoff ? std::min(backoff * 2, BACKOFF_MAX_S) : 2;
         if (!rest(f, o == CERT ? BACKOFF_MAX_S * 1000 : backoff * 1000LL))
             break;
@@ -937,6 +1042,25 @@ static bool owner_call(puddle_ctx *ctx, const char *pond, const char *method, co
     if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, &conn) != 0) {
         *code = "no_pond";
         return false;
+    }
+    if (puddle_ponds_doubted(ctx->ponds, pond)) { /* first whether it is the Pond again, with nothing of the owner's (pond#59) */
+        Call ask;
+        member_call(ctx, conn, "GET", "/pond/v1/info", "", 1u << 20, 20, ask, r);
+        if (refused(r))
+            return true;
+        if (r->result != PUDDLE_NET_OK) {
+            *code = r->result == PUDDLE_NET_OFFLINE ? "unreachable"
+                    : r->result != PUDDLE_NET_NOT_PROVEN ? "failed"
+                    : puddle_ponds_locked(ctx->ponds, pond) ? "locked" : "not_proven";
+            return false;
+        }
+        puddle_net_reply_free(r);
+        memset(r, 0, sizeof *r);
+        puddle_ponds_set_status(ctx->ponds, pond, "connecting");
+        if (puddle_ponds_conn(ctx->ponds, pond, &conn) != 0) {
+            *code = "no_pond";
+            return false;
+        }
     }
     Call call;
     member_call(ctx, conn, method, target, body, max_body, total_s, call, r);
@@ -1193,7 +1317,7 @@ int puddle_pond_admin(puddle_ctx *ctx, const char *pond, const char *method, con
                       int *status, char **reply, size_t *reply_len, const char **code)
 {
     if (strncmp(target, "/pond/v1/admin/", 15) != 0 && strcmp(target, "/pond/v1/roles/answer") != 0 && strcmp(target, "/pond/v1/pictures") != 0 &&
-        strncmp(target, "/pond/v1/pages/", 15) != 0 && strcmp(target, "/pond/v1/role_color") != 0 && strcmp(target, "/pond/v1/orders") != 0 &&
+        strncmp(target, "/pond/v1/pages/", 15) != 0 && strcmp(target, "/pond/v1/role_color") != 0 && strcmp(target, "/pond/v1/orders") != 0 && strcmp(target, "/pond/v1/unlock") != 0 &&
         strncmp(target, "/pond/v1/voice/members/", 23) != 0 && strncmp(target, "/pond/v1/channels/", 18) != 0) {
         *code = "failed";
         return -1;
@@ -1251,6 +1375,142 @@ int puddle_pond_voice_call(puddle_ctx *ctx, const char *pond, const char *target
     *reply_len = r.body_len;
     puddle_net_reply_free(&r);
     return 0;
+}
+
+static void poke_one(puddle_ctx *ctx, const char *pond)
+{
+    if (!ctx->pond_followers)
+        return;
+    std::lock_guard<std::mutex> g(ctx->pond_followers->mu);
+    auto it = ctx->pond_followers->all.find(pond);
+    if (it != ctx->pond_followers->all.end())
+        poke(it->second.get());
+}
+
+int puddle_pond_trust(puddle_ctx *ctx, const char *pond, const char *check_code, const char **code)
+{
+    puddle_pond_conn conn;
+    if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, &conn) != 0) {
+        *code = "no_pond";
+        return -1;
+    }
+    if (!puddle_ponds_doubted(ctx->ponds, pond)) {
+        *code = "not_needed"; /* never a way to be talked out of a key that works */
+        return -1;
+    }
+    std::string t;
+    for (const char *s = check_code; *s; s++)
+        if (!isspace((unsigned char)*s))
+            t += (char)tolower((unsigned char)*s);
+    unsigned char seal[32];
+    if (t.size() != 2 * PUDDLE_USER_ID_LEN + 1 || t[PUDDLE_USER_ID_LEN] != '-' || !puddle_id_valid(t.substr(0, PUDDLE_USER_ID_LEN).c_str()) ||
+        puddle_base32_decode(t.c_str() + PUDDLE_USER_ID_LEN + 1, seal, 32) != 0) {
+        *code = "bad_code";
+        return -1;
+    }
+    if (t.compare(0, PUDDLE_USER_ID_LEN, pond) != 0) {
+        *code = "other_pond";
+        return -1;
+    }
+    /* whoever answers this, sealed, has the key the operator named; its signing key comes in the answer, as when joining */
+    Call call;
+    call.seal_key = seal;
+    puddle_net_reply r;
+    pond_call(ctx, &conn.address, conn.id, "GET", "/pond/v1/info", "", 1u << 20, 20, &call, &r);
+    int rc = -1;
+    if (r.result == PUDDLE_NET_OFFLINE)
+        *code = "unreachable";
+    else if (r.result != PUDDLE_NET_OK || !r.opened || r.status != 200 || puddle_ponds_trust(ctx->ponds, pond, seal, r.body, r.body_len) != 0)
+        *code = "code_refused";
+    else
+        rc = 0;
+    puddle_net_reply_free(&r);
+    if (rc == 0)
+        poke_one(ctx, pond);
+    return rc;
+}
+
+int puddle_pond_unlock_setup(puddle_ctx *ctx, const char *pond, const char **code)
+{
+    unsigned char key[32];
+    char hex[65];
+    if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, NULL) != 0) {
+        *code = "no_pond";
+        return -1;
+    }
+    if (!puddle_ponds_has_feature(ctx->ponds, pond, "unlock")) {
+        *code = "not_allowed";
+        return -1;
+    }
+    if (RAND_bytes(key, 32) != 1) {
+        *code = "internal";
+        return -1;
+    }
+    puddle_hex_encode(key, 32, hex);
+    std::string body = std::string("{\"key\":\"") + hex + "\"}";
+    puddle_net_reply r;
+    int rc = -1;
+    if (owner_call(ctx, pond, "POST", "/pond/v1/unlock", body, 4096, &r, code)) {
+        if (refused(&r))
+            *code = "removed";
+        else if (r.status == 409)
+            *code = "not_allowed";
+        else if (r.status != 204)
+            *code = "failed";
+        else if (puddle_ponds_set_unlock_key(ctx->ponds, pond, key) != 0)
+            *code = "internal";
+        else
+            rc = 0;
+    }
+    puddle_net_reply_free(&r);
+    OPENSSL_cleanse(key, sizeof key);
+    OPENSSL_cleanse(hex, sizeof hex);
+    OPENSSL_cleanse(&body[0], body.size());
+    return rc;
+}
+
+int puddle_pond_unlock(puddle_ctx *ctx, const char *pond, const char **code)
+{
+    puddle_pond_conn conn;
+    puddle_pond_offer offer;
+    unsigned char key[32], enc[PP_SEAL_ENC_LEN], ct[32 + PP_SEAL_TAG_LEN];
+    if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, &conn) != 0) {
+        *code = "no_pond";
+        return -1;
+    }
+    Call ask;
+    if (locked_offer(ctx, conn, ask, &offer) != 0) {
+        *code = "not_locked";
+        poke_one(ctx, pond);
+        return -1;
+    }
+    if (puddle_ponds_unlock_key(ctx->ponds, pond, offer.kid, key) != 0) {
+        *code = "no_key";
+        return -1;
+    }
+    int rc = -1;
+    if (pp_unlock_seal(offer.key, offer.kid, "puddle", key, NULL, enc, ct) != 0) {
+        *code = "internal";
+    } else {
+        char eh[2 * PP_SEAL_ENC_LEN + 1], ch[2 * sizeof ct + 1];
+        puddle_hex_encode(enc, sizeof enc, eh);
+        puddle_hex_encode(ct, sizeof ct, ch);
+        const std::string body = std::string("{\"kind\":\"puddle\",\"enc\":\"") + eh + "\",\"sealed\":\"" + ch + "\"}";
+        puddle_net_opts o;
+        memset(&o, 0, sizeof o);
+        o.unsigned_request = 1;
+        puddle_net_reply r;
+        puddle_net_request(&conn.address, "POST", (std::string("/unlock/v1?id=") + pond).c_str(), body.data(), body.size(), ctx->identity, pond, &o, &r);
+        if (r.result == PUDDLE_NET_OK && r.status == 204)
+            rc = 0;
+        else
+            *code = r.result == PUDDLE_NET_OFFLINE ? "unreachable" : "unlock_refused";
+        puddle_net_reply_free(&r);
+    }
+    OPENSSL_cleanse(key, sizeof key);
+    if (rc == 0)
+        poke_one(ctx, pond);
+    return rc;
 }
 
 int puddle_pond_leave(puddle_ctx *ctx, const char *pond, const char **code)

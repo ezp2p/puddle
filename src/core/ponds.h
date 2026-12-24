@@ -55,6 +55,18 @@ typedef struct {
     unsigned char seal_key[32]; /* its sealing key: every request is sealed to it (the protocol's spec/09) */
 } puddle_pond_conn;
 
+/* Where the Pond says it is reached (its /info and `pond` events, feature `addresses`; ezp2p/pond#56), the one to use first.
+ * Only a list with a larger `seq` than the last counts, so an older one never comes back. */
+#define PUDDLE_POND_ADDRESSES_MAX 8
+/* Addresses to try instead of the one in use, in the Pond's order. `better`: only those it puts before the one in use (all of
+ * them, when it doesn't name that one). How many (0 also for a Pond we are not in). */
+size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX]);
+/* The Pond's answer to a request sealed to a key it no longer has (pond#58): {error: "key_changed", keys}. The chain proves
+ * itself, whoever carried it: taken if it only adds to the one held. 0 if the Pond has another key now (ask again), or -1. */
+int puddle_ponds_key_changed(puddle_ponds *p, const char *id, const char *json, size_t len);
+/* It answered there, proven by its key: used from now on. 0 or -1. */
+int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr);
+
 /* 0, or -1 if we have not joined `id`. `out` may be NULL, to ask only that. */
 int puddle_ponds_conn(puddle_ponds *p, const char *id, puddle_pond_conn *out);
 
@@ -96,8 +108,29 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
 int puddle_ponds_unfilled(puddle_ponds *p, const char *id, int64_t **channels, size_t *n);
 
 /* How we are getting on with it: "connecting", "connected", "unreachable", "removed" (it no longer knows us), "not_proven"
- * (what answered couldn't prove it is the Pond). Shown to the owner. */
+ * (what answered couldn't prove it is the Pond), "locked" (it proved it is the Pond, waiting to be unlocked: pond#60). Shown to the
+ * owner. */
 void puddle_ponds_set_status(puddle_ponds *p, const char *id, const char *status);
+
+/* 1 while it is "not_proven" or "locked": nothing is sent to it then but the question that tells whether it is the Pond again (pond#59). */
+int puddle_ponds_doubted(puddle_ponds *p, const char *id);
+int puddle_ponds_locked(puddle_ponds *p, const char *id);
+
+/* A locked Pond's answer to GET /unlock/v1 (the wiki's protocol/unlock), checked: its key, which follows from the ones held,
+ * certifies the unlock key, which signs for the fresh key. 0, or -1. */
+typedef struct {
+    char kid[33];          /* which of the Pond's keys is locked */
+    unsigned char key[32]; /* what to seal to */
+} puddle_pond_offer;
+int puddle_ponds_locked_offer(puddle_ponds *p, const char *id, const char *json, size_t len, puddle_pond_offer *out);
+/* The key this Puddle keeps that unlocks the Pond: made for the Pond's key `kid`. Getting it: 0, or -1 if there is none for that
+ * key (`kid` NULL: for any). Setting it: for the key the Pond has now; NULL forgets it. 0 or -1. */
+int puddle_ponds_unlock_key(puddle_ponds *p, const char *id, const char *kid, unsigned char out[32]);
+int puddle_ponds_set_unlock_key(puddle_ponds *p, const char *id, const unsigned char key[32]);
+
+/* The owner checked with the Pond's operator (pond#59): `info` is what the holder of `seal_key` answered. Its keys replace the ones
+ * held, whatever they were, if it is the same Pond and says that sealing key. 0 or -1. */
+int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal_key[32], const char *info, size_t len);
 
 /* Forget a Pond, and everything kept of it. 0, or -1 if there was none. */
 int puddle_ponds_remove(puddle_ponds *p, const char *id);

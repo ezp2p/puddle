@@ -154,8 +154,10 @@ static int save(puddle_devices *d, char *err, size_t errlen)
 static int load_one(void *user, const char *id, const char *json, size_t len)
 {
     puddle_devices *d = (puddle_devices *)user;
-    if (d->n == PUDDLE_DEVICES_MAX)
+    if (d->n == PUDDLE_DEVICES_MAX) { /* more than are ever kept: not left out, or saving would drop them */
+        d->damaged = true;
         return 1;
+    }
     puddle_device *x = &d->items[d->n];
     memset(x, 0, sizeof *x);
     char hex[80], st[16];
