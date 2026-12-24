@@ -26,7 +26,7 @@ Comparing a code on both devices, so that nobody has to type the phrase again, i
 
 ## Requests
 
-Both are signed by the identity **for itself** (sender and recipient are the person's own id, part 02) and sealed to
+All are signed by the identity **for itself** (sender and recipient are the person's own id, part 02) and sealed to
 its own key (part 09). Anyone else gets `404`. Each carries `X-Puddle-Device: <device id>`, 16 hex digits made once per
 device and never copied.
 
@@ -35,7 +35,8 @@ device and never copied.
     200 {"device": "<id>", "history": 0,
          "levee": {"address", "id", "key", "seal", "turn_port", "turn_user", "turn_pass"},
          "account": [{"day": "YYYY-MM-DD", "hash": "<hex>"}],
-         "chats": [{"chat": "<id>", "day": "YYYY-MM-DD", "hash": "<hex>"}]}
+         "chats": [{"chat": "<id>", "day": "YYYY-MM-DD", "hash": "<hex>"}],
+         "groups": [{"id": "<group id>", "hash": "<hex>"}]}
 
 `levee` is left out without one. `chats` starts at `since`.
 
@@ -44,6 +45,17 @@ device and never copied.
     200 {"events": [{"sig": "<signature>", "event": {...}}], "next": 0}
 
 `next` is the offset of the following page, or 0 at the end.
+
+`chats` holds DMs and groups alike.
+
+    POST /stream/v1/own/group  {"id": "<group id>"}              -> the group's record
+    POST /stream/v1/own/files  {}                                -> {"files": ["<file id>"]}
+    POST /stream/v1/own/file   {"id": "<file id>"}               -> {"size": n, "hashes": "<hex, run together>"}
+    POST /stream/v1/own/chunk  {"id": "<file id>", "chunk": 0}   -> the chunk's bytes
+
+A group record that differs is merged: for each member and vote the newer change wins (at the same moment, leaving
+beats joining, which beats being invited), likewise the name, and where the owner stands comes from the record changed
+last. Files that copied messages carry are fetched a chunk at a time, 64 chunks a pull, and checked against their id.
 
 A device compares each day's hash with its own and fetches only the days that differ. Events are kept once by their
 hash, and the account log replays in one order, so copying twice or from two sides changes nothing. A device pulls
@@ -56,12 +68,12 @@ A device sends these to the person's own Levee, which passes them to **another**
 
 ## What a Levee sees
 
-Both requests and both answers are sealed to the person's own key. The Levee needs to decrypt nothing: the devices
+Every request and answer is sealed to the person's own key. The Levee needs to decrypt nothing: the devices
 compare the hashes themselves.
 
 ## Not yet
 
-- Groups, Ponds, profiles, files and pictures are not copied; DMs and account records are.
+- Ponds, profiles and pictures are not copied; DMs, groups, their files and account records are.
 - Old days are not yet removed from a device that keeps only *n* days; it just copies no older ones.
 - Removing a device means rolling the keys and restoring the devices that stay.
 - Calls ring on one device only.
