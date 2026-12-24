@@ -126,6 +126,7 @@ add_library(puddle_core STATIC
   src/core/streams.cpp
   src/core/backup.cpp
   src/core/devices.cpp
+  src/core/devsync.cpp
   src/core/transfers.cpp
   src/core/yamltree.cpp)
 target_link_libraries(puddle_core PUBLIC puddle_storage)
@@ -197,6 +198,7 @@ add_library(puddle_federation STATIC
   src/federation/inbound.cpp
   src/federation/keysync.cpp
   src/federation/messages.cpp
+  src/federation/own.cpp
   src/federation/ponds.cpp
   src/federation/pond_dms.cpp
   src/federation/profiles_api.cpp

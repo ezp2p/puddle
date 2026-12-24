@@ -599,21 +599,11 @@ puddle_streams *puddle_streams_open(const char *data_dir, char *err, size_t errl
     return s;
 }
 
-puddle_streams *puddle_streams_open_with(puddle_storage *storage, char *err, size_t errlen)
+/* every record the account log holds for us, into the index; the caller holds the lock, or nobody else has `s` yet */
+static int load_all(puddle_streams *s)
 {
-    puddle_streams *s = new (std::nothrow) puddle_streams();
-    if (!s) {
-        seterr(err, errlen, "out of memory");
-        return NULL;
-    }
-    s->storage = storage;
-    s->account = puddle_account_of(storage);
-    if (!s->account || puddle_account_each(s->account, KIND, load_record, s) != 0) {
-        seterr(err, errlen, "cannot read the stream records: %s", strerror(errno));
-        puddle_streams_close(s);
-        return NULL;
-    }
-
+    if (puddle_account_each(s->account, KIND, load_record, s) != 0)
+        return -1;
     load_blocks(s);
     load_reads(s);
     load_invites(s);
@@ -628,6 +618,30 @@ puddle_streams *puddle_streams_open_with(puddle_storage *storage, char *err, siz
     }
     if (puddle_access_parse(word, &s->access) != 0)
         s->access = PUDDLE_ACCESS_MANUAL;
+    return 0;
+}
+
+int puddle_streams_reload(puddle_streams *s)
+{
+    std::lock_guard<std::mutex> hold(s->mu);
+    s->nentries = s->nblocks = s->nreads = s->ninvites = 0;
+    return load_all(s);
+}
+
+puddle_streams *puddle_streams_open_with(puddle_storage *storage, char *err, size_t errlen)
+{
+    puddle_streams *s = new (std::nothrow) puddle_streams();
+    if (!s) {
+        seterr(err, errlen, "out of memory");
+        return NULL;
+    }
+    s->storage = storage;
+    s->account = puddle_account_of(storage);
+    if (!s->account || load_all(s) != 0) {
+        seterr(err, errlen, "cannot read the stream records: %s", strerror(errno));
+        puddle_streams_close(s);
+        return NULL;
+    }
     return s;
 }
 

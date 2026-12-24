@@ -36,6 +36,8 @@ typedef struct {
     /* unlock_secret_file: a file holding the container secret that unlocks this Puddle's history (core/keyring.h), resolved;
      * "" for none. PUDDLE_UNLOCK_SECRET_FILE, if set, wins (puddle_config_secret_file). */
     char unlock_secret_file[PUDDLE_PATH_MAX];
+    /* history: how many days of chats this device copies from the owner's other devices (core/devsync.h); 0 = all of them */
+    int history_days;
 } puddle_config;
 
 /* The log level to use: PUDDLE_LOG from the environment if it names one, else `log:`. */

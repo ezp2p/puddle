@@ -203,6 +203,18 @@ static int no_peer(void *u, const char *a, const char *b, unsigned char c[32])
     return 0;
 }
 
+/* SELF routes: only our own id, with our own key (the signature check fails for any other) */
+static int self_lookup(void *u, const char *sender, const char *kid, unsigned char pub[32])
+{
+    puddle_identity *id = (puddle_identity *)u;
+    char me[PUDDLE_USER_ID_LEN + 1];
+    puddle_identity_id(id, me);
+    if (strcmp(sender, me) != 0 || !kid)
+        return 0;
+    puddle_identity_public(id, pub, NULL, NULL);
+    return 1;
+}
+
 typedef struct {
     puddle_ctx *ctx;
     const puddle_route *route;
@@ -503,10 +515,12 @@ size_t puddle_router_handle_big(const puddle_router *r, const puddle_request *re
         }
 
         chain_look cl = { ctx, rt, call.body, call.body_len };
-        puddle_peer_key_fn lookup = chain ? chain_lookup
+        int self = rt->auth == PUDDLE_AUTH_SELF;
+        puddle_peer_key_fn lookup = self ? self_lookup
+                                    : chain ? chain_lookup
                                     : device ? (rt->auth == PUDDLE_AUTH_OWNER ? puddle_devices_key : puddle_devices_key_any)
                                     : (ctx->peer_key ? ctx->peer_key : no_peer);
-        void *user = chain ? (void *)&cl : device ? (void *)ctx->devices : ctx->peer_key_user;
+        void *user = self ? (void *)ctx->identity : chain ? (void *)&cl : device ? (void *)ctx->devices : ctx->peer_key_user;
         int64_t now = req->received_ms ? req->received_ms : puddle_ctx_now_ms(ctx);
         puddle_reqsig sig;
         /* the signature covers the body as sent: sealed, when it is */

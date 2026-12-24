@@ -1,0 +1,37 @@
+#ifndef PUDDLE_OWN_H
+#define PUDDLE_OWN_H
+
+/* The owner's devices copying from one another (the wiki's protocol/own-devices; core/devsync.h). Requests are signed with the
+ * identity they share and sealed to its own key (PUDDLE_AUTH_SELF), so only a device of the same person can ask, and whatever
+ * carries them reads nothing.
+ *
+ *   POST /stream/v1/own/index   {"device","history","since"} -> what this device has: account days, chat days, its Levee
+ *   POST /stream/v1/own/events  {"chat","day","offset"}      -> one page of a day's events ("chat": "" for the account log)
+ *
+ * Copied: the account log (friends, blocks, invites, read markers, ...) and direct chats. Not yet: groups, Ponds, files and
+ * pictures. */
+
+#include "http/router.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern const puddle_route puddle_own_routes[];
+extern const size_t puddle_own_routes_count;
+
+/* Make this device another of the owner's: ask the Puddle at `address` (which holds the same identity) and take over its
+ * Levee. 0, or -1 with a sentence in `err`. Run with the Puddle stopped. */
+int puddle_own_link(puddle_ctx *ctx, const char *address, char *err, size_t errlen);
+
+/* Pull what we lack from the device that answers at `address`. How many events were new, or -1 (nobody answered, or it
+ * refused). */
+int puddle_own_pull(puddle_ctx *ctx, const char *address);
+
+/* From the Puddle's loop, about once a minute: if we have other devices and a Levee, pull through it. */
+void puddle_own_tick(puddle_ctx *ctx);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,4 +1,6 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
+#include "core/devsync.h"
+#include "federation/own.h"
 #include "core/config.h"
 #include "core/auth.h"
 #include "core/backup.h"
@@ -58,6 +60,7 @@ static void usage(FILE *out)
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
             "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
+            "                --link-device ADDRESS |\n"
             "                --unlock | --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
@@ -75,6 +78,9 @@ static void usage(FILE *out)
             "           write this whole Puddle (keys, friends, chats, files, phones, profiles) to FILE. Only\n"
             "           your recovery phrase opens it. It can be made while the Puddle runs; stop it first for\n"
             "           one that is exactly one moment.\n"
+            "  --link-device ADDRESS\n"
+            "           make this computer another of your devices, after --restore: ADDRESS is where your other\n"
+            "           Puddle, behind its Levee, is reached. Both then keep your chats. Run with puddled stopped.\n"
             "  --restore --from FILE\n"
             "           bring your Puddle back here, asking for your recovery phrase. FILE is a backup (from\n"
             "           --backup, or Puddle's Settings), which brings back everything; or a copy of your chain\n"
@@ -749,6 +755,43 @@ static int levee_leave(const puddle_config *cfg)
     return rc;
 }
 
+/* Make this computer another of the owner's devices: `address` is where their other Puddle (or its Levee) is reached. */
+static int link_device(const puddle_config *cfg, const char *address)
+{
+    char err[512];
+    if (need_unlocked(cfg) != 0)
+        return 1;
+    if (!puddle_identity_exists(cfg->data_dir)) {
+        fprintf(stderr, "puddled: this Puddle has no identity yet. A device of yours has the same one: bring it here first with\n"
+                        "`puddled --restore --from FILE` (your recovery phrase, and your other Puddle's identity/chain.jsonl).\n");
+        return 1;
+    }
+    puddle_store *store = puddle_store_open(cfg->data_dir, err, sizeof err); /* holds the folder: nobody else is running on it */
+    puddle_storage *storage = store ? puddle_storage_open_files(cfg->data_dir, err, sizeof err) : NULL;
+    puddle_identity *id = storage ? puddle_identity_open(cfg->data_dir, err, sizeof err) : NULL;
+    int rc = 1;
+    puddle_ctx ctx = {};
+    ctx.config = cfg;
+    ctx.storage = storage;
+    ctx.identity = id;
+    ctx.store = store;
+    if (!id) {
+        fprintf(stderr, "puddled: %s\n", err);
+    } else if (puddle_own_device_id(storage, ctx.device_id) != 0) {
+        fprintf(stderr, "puddled: cannot keep this device's id\n");
+    } else if (puddle_own_link(&ctx, address, err, sizeof err) != 0) {
+        fprintf(stderr, "puddled: %s\n", err);
+    } else {
+        printf("Linked. This device uses the same Levee, and copies your chats from your other Puddle while both run.\n"
+               "Start it with `puddled`.\n");
+        rc = 0;
+    }
+    puddle_identity_close(id);
+    puddle_storage_close(storage);
+    puddle_store_close(store);
+    return rc;
+}
+
 /* Write the whole Puddle to `path`, sealed to its own key (core/backup.h). */
 static int write_backup(const puddle_config *cfg, const char *path)
 {
@@ -873,6 +916,7 @@ int main(int argc, char **argv)
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
     int pair = 0, levee = 0, leave_levee = 0;
     const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
+    const char *link_address = NULL;
     int show_token = 0, unlock = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
@@ -895,6 +939,8 @@ int main(int argc, char **argv)
             levee = 1;
         } else if (!strcmp(argv[i], "--join-levee") && i + 1 < argc) {
             levee_link = argv[++i];
+        } else if (!strcmp(argv[i], "--link-device") && i + 1 < argc) {
+            link_address = argv[++i];
         } else if (!strcmp(argv[i], "--leave-levee")) {
             leave_levee = 1;
         } else if (!strcmp(argv[i], "--owner-token")) {
@@ -928,7 +974,7 @@ int main(int argc, char **argv)
     }
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
-    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) +
+    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) + (link_address != NULL) +
             (ways != NULL) + show_token + unlock > 1) {
         usage(stderr);
         return 2;
@@ -962,6 +1008,8 @@ int main(int argc, char **argv)
         return pair_device(&cfg);
     if (accept_digits)
         return accept_by_check(&cfg, accept_digits);
+    if (link_address)
+        return link_device(&cfg, link_address);
     if (levee)
         return levee_show(&cfg);
     if (levee_link)

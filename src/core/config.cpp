@@ -40,6 +40,10 @@ static const char DEFAULT_CONFIG[] =
     "# `puddled --add-secret` once; PUDDLE_UNLOCK_SECRET_FILE, if set, is used instead of this.\n"
     "# unlock_secret_file: /run/secrets/puddle-unlock\n"
     "\n"
+    "# With more than one of your own devices (each a whole Puddle), how much of your chats this one copies from the\n"
+    "# others: \"full\", or the last so many days. At least one of your devices has to keep full history.\n"
+    "# history: 7 days\n"
+    "\n"
     "# Files sent in chats (docs/files.md): the largest this Puddle sends or fetches, and the largest it fetches by\n"
     "# itself (bigger ones wait until you ask; \"never\" waits for every one).\n"
     "# files:\n"
@@ -271,6 +275,18 @@ int puddle_config_load(puddle_config *cfg, const char *path, char *err, size_t e
                 continue;
             if (!s || !*s || puddle_resolve_path(cfg->dir, s, cfg->unlock_secret_file, sizeof cfg->unlock_secret_file) != 0) {
                 bad(err, errlen, path, v, "unlock_secret_file must be a file path");
+                goto fail;
+            }
+        } else if (strcmp(key, "history") == 0) {
+            const char *s = ynode_scalar(v);
+            char *end = NULL;
+            long days = s ? strtol(s, &end, 10) : 0;
+            if (s && !strcmp(s, "full")) {
+                cfg->history_days = 0;
+            } else if (s && end != s && days >= 1 && days <= 36500 && (!strcmp(end, "d") || !strcmp(end, " days"))) {
+                cfg->history_days = (int)days;
+            } else {
+                bad(err, errlen, path, v, "history must be \"full\" or a number of days, e.g. \"7 days\"");
                 goto fail;
             }
         } else if (strcmp(key, "log") == 0) {

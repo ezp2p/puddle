@@ -11,6 +11,8 @@
 #include "core/config.h"
 #include "core/outbox.h"
 #include "core/phrase.h"
+#include "core/devsync.h"
+#include "federation/own.h"
 #include "service/server.h"
 #include "core/streams.h"
 #include "events/message.h"
@@ -1374,6 +1376,52 @@ int main(void)
         CHECK(gone && get(&hal, url) == 404);
         free(bytes);
         node_down(&hal); node_down(&ivy);
+    }
+
+    /* ---- a second device of Alice's: the same identity, a whole Puddle of its own, copying from the first ---- */
+    {
+        node two;
+        memset(&two, 0, sizeof two);
+        snprintf(two.name, sizeof two.name, "alice2");
+        two.cfg = alice.cfg;
+        snprintf(two.cfg.dir, sizeof two.cfg.dir, "%s/alice2", root);
+        snprintf(two.cfg.data_dir, sizeof two.cfg.data_dir, "%s/alice2/data", root);
+        two.cfg.port = (uint16_t)free_port();
+        mkdir(two.cfg.dir, 0700);
+        size_t cl = 0;
+        char *chain = puddle_identity_chain(puddle_server_identity(alice.srv), &cl);
+        puddle_identity *id = puddle_identity_restore(two.cfg.data_dir, alice.phrase, chain, cl, err, sizeof err);
+        CHECK(id != NULL);
+        puddle_identity_close(id);
+        free(chain);
+        CHECK(node_up(&two) == 0);
+        puddle_ctx *ctx = puddle_server_context(two.srv);
+        char at[64], url[300];
+        snprintf(at, sizeof at, "127.0.0.1:%u", alice.cfg.port);
+        CHECK(puddle_own_pull(ctx, at) > 0);
+        puddle_stream_state st;
+        CHECK(stream_state(&two, bob.uid, &st) && st == PUDDLE_STREAM_ACTIVE);          /* her friends came over */
+        snprintf(url, sizeof url, "/api/v1/conversations/%s/messages", bob.uid);
+        CHECK(get(&two, url) == 200 && json_has("after the change") && json_has("and back")); /* and what was said */
+        CHECK(puddle_own_pull(ctx, at) == 0);                                            /* nothing twice */
+        dm_to = alice.uid;
+        CHECK(post(&bob, path_of("conversations", dm_to, "messages/send"), "{\"body\":\"for both of you\"}") == 201);
+        int here = 0;
+        for (int i = 0; i < 100 && !here; i++) {
+            here = get(&alice, url) == 200 && json_has("for both of you");
+            if (!here) usleep(50000);
+        }
+        CHECK(here && puddle_own_pull(ctx, at) >= 1);
+        CHECK(get(&two, url) == 200 && json_has("for both of you"));
+        CHECK(!in_the_clear(two.cfg.data_dir, "for both of you"));                      /* kept encrypted under its own key */
+        /* only her own devices are answered */
+        CHECK(puddle_own_pull(puddle_server_context(carol.srv), at) == -1);
+        char since[11];
+        puddle_history_since(1, 1795000000000LL, since);
+        CHECK(strlen(since) == 10);
+        int partial = 7, full = 0;
+        CHECK(puddle_history_covered(0, &partial, 1) && puddle_history_covered(7, &full, 1) && !puddle_history_covered(7, &partial, 1));
+        node_down(&two);
     }
 
     CHECK(!in_the_clear(alice.cfg.data_dir, "hello Alice, it's Bob") && !in_the_clear(bob.cfg.data_dir, "hello Alice, it's Bob"));

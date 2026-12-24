@@ -75,6 +75,25 @@ int puddle_account_uses(puddle_account *a, const char *kind, const char *key);
  * in it, so the same record imported twice is the same event, replayed once. 0 or -1. */
 int puddle_account_import(puddle_account *a, const char *kind, const char *key, const char *json, size_t len, int64_t ts);
 
+/* ---- copying the log to another of the owner's devices (core/devsync.h) ----
+ * The days the log has events for, oldest first: `fn(user, "YYYY-MM-DD", count)`. 0 or -1. */
+typedef int (*puddle_account_day_fn)(void *user, const char *day, size_t count);
+int puddle_account_days(puddle_account *a, puddle_account_day_fn fn, void *user);
+
+/* The lines of one day, from the `offset`th: `fn(user, event, event_len, sig)`, the event's exact bytes; nonzero stops.
+ * 0 or -1. */
+typedef int (*puddle_account_line_fn)(void *user, const char *event, size_t len, const char *sig);
+int puddle_account_day(puddle_account *a, const char *day, size_t offset, puddle_account_line_fn fn, void *user);
+
+/* Keep events made on another device, exactly as they are; those already here are skipped. The state is replayed with them in
+ * their places. How many were new, or -1. */
+typedef struct {
+    const char *event;
+    size_t len;
+    const char *sig;
+} puddle_account_event;
+int puddle_account_merge(puddle_account *a, const puddle_account_event *events, size_t n);
+
 /* For tests: a SHA-256 (hex) of the whole state, and how many events have been applied. */
 void puddle_account_digest(puddle_account *a, char out[65]);
 uint64_t puddle_account_events(puddle_account *a);

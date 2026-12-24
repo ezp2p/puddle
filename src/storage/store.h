@@ -49,6 +49,11 @@ void puddle_chunk_list_free(puddle_chunk_list *l);
 
 typedef struct puddle_store puddle_store;
 
+/* The events of `chat_id` on `day` ("YYYY-MM-DD", UTC, by the event's ts), in chat order, from the `offset`th: at most `max`.
+ * For copying a chat between the owner's own devices (core/devsync.h). `*total` is how many the day has. 0 or -1. */
+int puddle_store_day(puddle_store *s, const char *chat_id, const char *day, size_t offset, size_t max, puddle_event_list *out,
+                     size_t *total, char *err, size_t errlen);
+
 /* Create the data directory if needed and lock it. A second open of the same
  * directory (another Puddle running) fails. NULL + message in `err` on failure. */
 puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen);
