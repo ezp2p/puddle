@@ -703,7 +703,7 @@ int main(int argc, char **argv)
     /* ---- muted: nothing of ours goes, and the Pond is told; deafened: nothing comes ---- */
     ponds->setVoiceMuted(true);
     CHECK(until([&] { return pond.last_state.find("\"muted\":true") != std::string::npos; }));
-    CHECK(ponds->voiceMuted());
+    CHECK(until([&] { return ponds->voiceMuted(); })); /* the window hears after the Pond does */
     CHECK(until([&] { return talk().value("voice").toArray().size() == 2 && talk().value("voice").toArray().at(1).toObject().value("muted").toBool(); }));
     {
         unsigned char f[4] = { 'A', 9 };
