@@ -28,6 +28,9 @@ int puddle_own_link(puddle_ctx *ctx, const char *address, char *err, size_t errl
  * refused). */
 int puddle_own_pull(puddle_ctx *ctx, const char *address);
 
+/* Does the account log know of another device of ours? */
+int puddle_own_others(const puddle_ctx *ctx);
+
 /* From the Puddle's loop, about once a minute: if we have other devices and a Levee, pull through it. */
 void puddle_own_tick(puddle_ctx *ctx);
 

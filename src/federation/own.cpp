@@ -122,7 +122,7 @@ std::vector<std::string> dm_chats(puddle_ctx *ctx)
 }
 
 /* what the account log says of the owner's other devices: their history, by device id */
-std::vector<std::pair<std::string, int>> devices(puddle_ctx *ctx)
+std::vector<std::pair<std::string, int>> devices(const puddle_ctx *ctx)
 {
     struct Gather {
         const char *mine;
@@ -419,12 +419,21 @@ int puddle_own_link(puddle_ctx *ctx, const char *address, char *err, size_t errl
     snprintf(lv.turn_user, sizeof lv.turn_user, "%s", user.c_str());
     snprintf(lv.turn_pass, sizeof lv.turn_pass, "%s", pass.c_str());
     lv.joined_ms = puddle_ctx_now_ms(ctx);
+    /* everything comes over before this device takes anything in: it must know the friends it will hear from */
+    if (puddle_own_pull(ctx, address) < 0) {
+        snprintf(err, errlen, "couldn't copy from that Puddle");
+        return -1;
+    }
     if (puddle_levee_save(ctx->storage, &lv) != 0) {
         snprintf(err, errlen, "cannot save the Levee");
         return -1;
     }
-    remember(ctx, str_member(index.data(), index.size(), "device"), theirs);
     return 0;
+}
+
+int puddle_own_others(const puddle_ctx *ctx)
+{
+    return ctx->storage && !devices(ctx).empty();
 }
 
 void puddle_own_tick(puddle_ctx *ctx)

@@ -775,7 +775,8 @@ static int link_device(const puddle_config *cfg, const char *address)
     ctx.storage = storage;
     ctx.identity = id;
     ctx.store = store;
-    if (!id) {
+    ctx.streams = id ? puddle_streams_open_with(storage, err, sizeof err) : NULL;
+    if (!ctx.streams) {
         fprintf(stderr, "puddled: %s\n", err);
     } else if (puddle_own_device_id(storage, ctx.device_id) != 0) {
         fprintf(stderr, "puddled: cannot keep this device's id\n");
@@ -786,9 +787,10 @@ static int link_device(const puddle_config *cfg, const char *address)
                "Start it with `puddled`.\n");
         rc = 0;
     }
+    puddle_streams_close(ctx.streams);
     puddle_identity_close(id);
-    puddle_storage_close(storage);
     puddle_store_close(store);
+    puddle_storage_close(storage);
     return rc;
 }
 

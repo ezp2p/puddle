@@ -738,7 +738,9 @@ int puddle_server_run(puddle_server *s)
     bool own_stop = false;
     std::thread own([&] {
         std::unique_lock<std::mutex> lk(own_mu);
-        while (!own_cv.wait_for(lk, std::chrono::seconds(60), [&] { return own_stop; })) {
+        const char *every = getenv("PUDDLE_OWN_SYNC_MS"); /* for tests, which can't wait a minute */
+        long ms = every ? atol(every) : 0;
+        while (!own_cv.wait_for(lk, std::chrono::milliseconds(ms > 0 ? ms : 60000), [&] { return own_stop; })) {
             lk.unlock();
             puddle_own_tick(&s->ctx);
             lk.lock();

@@ -1,3 +1,4 @@
+#include "federation/own.h"
 #include "service/levee.h"
 
 #include "base/encoding.h"
@@ -87,7 +88,9 @@ std::string device_headers(const puddle_ctx *ctx)
 {
     if (!ctx || !ctx->device_id[0])
         return "";
-    return std::string("X-Puddle-Device: ") + ctx->device_id + "\r\nX-Puddle-History: " + std::to_string(ctx->config->history_days) + "\r\n";
+    /* the only device a person has keeps everything, whatever `history:` says */
+    int history = puddle_own_others(ctx) ? ctx->config->history_days : 0;
+    return std::string("X-Puddle-Device: ") + ctx->device_id + "\r\nX-Puddle-History: " + std::to_string(history) + "\r\n";
 }
 
 std::string json_str(const char *json, size_t len, const char *key)
