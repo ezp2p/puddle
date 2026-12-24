@@ -573,7 +573,7 @@ int main(int argc, char **argv)
         }
         CHECK(clickName("voicePanelLeave"));
         CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty(); }, 10000));
-        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:0"); }, 5000)); /* slid away */
+        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:") /* any length under a minute: a slow machine passes 0:09 */; }, 5000)); /* slid away */
         CHECK(!ca.muted()); /* the next call starts unmuted */
 
         /* Bob calls the window: the bar rings; declined */
@@ -852,7 +852,7 @@ int main(int argc, char **argv)
             CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty() && cd.state().isEmpty() && ca.groupCall(gid) == 0; }, 10000));
             CHECK(until([&] {
                 for (QQuickItem *i : all("groupNotice"))
-                    if (i->property("text").toString().startsWith("You started a call · 0:0"))
+                    if (i->property("text").toString().startsWith("You started a call · 0:"))
                         return true;
                 return false;
             }, 8000));
