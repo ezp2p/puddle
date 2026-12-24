@@ -1,0 +1,14 @@
+--- design.md
++++ design.md
+@@ -5,8 +5,9 @@ an invite link. It is not a Puddle. Its members are Puddles, and each one connec
+ everywhere else. The routes are in `api/pond.yaml`.
+ 
+ This first cut does text channels, and files in messages (see "Files"). Voice channels have a page of their own,
+-[voice.md](voice.md). Messages can be edited and deleted, with a log for moderators (see "Editing and deleting messages").
+-Replies, reactions and the rest come later (see "Not yet" at the end).
++[voice.md](voice.md). Messages can be edited and deleted, with a log for moderators (see "Editing and deleting messages"),
++replied to, reacted to, and can mention members (see "Replies, reactions and mentions"). The rest comes later (see "Not yet"
++at the end).
+ 
+ ## What runs
+ 

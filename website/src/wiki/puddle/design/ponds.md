@@ -495,6 +495,12 @@ saved. The message box has the paperclip, and takes dropped and pasted files. `F
 viewing) and `AttachmentTray.qml` (the files waiting to go) are shared by both pages; `Composer.target` sends to the
 open channel instead of the open chat.
 
+## Markdown and typing
+
+A message's markdown is shown in conversations and Pond channels (`gui/app/markdown.h`): the text on the wire is as typed,
+raw HTML stays text, pictures are never loaded, only web and mail addresses become links, and a spoiler (`||...||`) never
+shows in a preview. With a Pond that has `typing`, the channel says who is writing.
+
 ## Not yet
 
 - Unread counts and notifications for Pond messages.
