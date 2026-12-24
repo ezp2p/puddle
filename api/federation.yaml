@@ -55,6 +55,8 @@ tags:
     description: Files sent in messages, fetched a checked chunk at a time (docs/files.md)
   - name: calls
     description: Setting up and ending calls (docs/calls.md); the media itself goes over WebRTC
+  - name: own
+    description: Copying between one person's own devices (the wiki's protocol/own-devices)
 
 paths:
   /stream/v1/identity:
@@ -537,6 +539,50 @@ paths:
       responses:
         "204": { description: Connecting }
         "404": { description: No such connection }
+
+  /stream/v1/own/index:
+    post:
+      tags: [own]
+      operationId: ownIndex
+      summary: What another of your devices holds
+      description: |
+        Signed by the identity for itself (sender and recipient are your own id) and sealed to its key; anyone else
+        gets `404`. Sends `X-Puddle-Device`. Answers with `device`, `history`, `levee` (when behind one), and a hash per day of the account log (`account`) and of each DM chat (`chats`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device: { type: string, description: 16 hex digits }
+                history: { type: integer, description: "days kept, 0 = all" }
+                since: { type: string, description: "first day wanted, YYYY-MM-DD, or empty" }
+      responses:
+        "200": { description: See above, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stream/v1/own/events:
+    post:
+      tags: [own]
+      operationId: ownEvents
+      summary: One day of events from another of your devices
+      description: |
+        Signed by the identity for itself (sender and recipient are your own id) and sealed to its key; anyone else
+        gets `404`. Sends `X-Puddle-Device`. Answers `{"events": [{"sig", "event"}], "next"}`; `next` is the following offset, 0 at the end.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chat: { type: string, description: empty for the account log }
+                day: { type: string, description: YYYY-MM-DD }
+                offset: { type: integer }
+      responses:
+        "200": { description: See above, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
 components:
   securitySchemes:
