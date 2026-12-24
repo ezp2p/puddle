@@ -17,12 +17,23 @@ it lacks, and the logs' own rules make them agree. Built in Puddle and Levee, 20
 
 ## Adding a device
 
-1. Bring the identity to the new device: the recovery phrase and a copy of the chain
-   (`puddled --restore --from chain.jsonl`).
-2. Link it to a device that is running behind the Levee: `puddled --link-device ADDRESS`, where ADDRESS is the Levee's.
-   The new device copies everything it is going to keep, and then saves the other's Levee join as its own.
+1. On a device that runs behind a Levee, the owner asks for a pairing link (Settings, "Add a device"; `puddled --pair`):
+   the link of [part 04](/wiki/protocol/devices/), plus `&d=<that device's id>`. It is shown as a QR code too.
+2. The new device sends `POST /device/v1/pair` as a phone client does, with a key made for this. Both show the same
+   six-digit check code.
+3. The owner compares them and allows it **as one of their own**. It is not let into the owner API.
+4. The new device sees `"own": true` in `GET /device/v1/status` and fetches the identity with
+   `POST /device/v1/identity`: `{"keys", "chain"}`, sealed to the request. The keys are the daily signing and encryption
+   keys; the recovery phrase and the roll key are never sent. It is then off the list.
+5. It copies everything it is going to keep from that device, and saves the same Levee join as its own.
 
-Comparing a code on both devices, so that nobody has to type the phrase again, is not built.
+While it pairs, the new device sends `X-Puddle-To-Device: <d>`, and a Levee with several devices attached hands its
+`/device/v1/` requests to that one.
+
+Without any device to hand: restore from the recovery phrase and a copy of the chain, then
+`puddled --link-device ADDRESS`, where ADDRESS is the Levee's.
+
+Not built: scanning the QR code in the app. The link is pasted.
 
 ## Requests
 
@@ -75,5 +86,6 @@ compare the hashes themselves.
 
 - Ponds, profiles and pictures are not copied; DMs, groups, their files and account records are.
 - Old days are not yet removed from a device that keeps only *n* days; it just copies no older ones.
+- Rolling the keys on one device does not reach the others.
 - Removing a device means rolling the keys and restoring the devices that stay.
 - Calls ring on one device only.

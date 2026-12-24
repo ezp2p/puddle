@@ -235,6 +235,10 @@ and each holds its own `inbox` poll.
   `X-Puddle-Device`, and is never spooled: with no other device there, `404`.
 - A device that sends no headers is a single Puddle, as before.
 
+A device asking to become one of the owner's ([Own devices](/wiki/protocol/own-devices/)) sends
+`X-Puddle-To-Device: <16 hex>`, taken from its pairing link. The Levee hands that `/device/v1/` request to that device and
+no other; if it isn't attached, the request is not answered.
+
 ## Going out
 
     POST /levee/v1/send
