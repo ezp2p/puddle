@@ -11,7 +11,8 @@ everywhere else. The routes are in `api/pond.yaml`.
 
 This first cut does text channels, and files in messages (see "Files"). Voice channels have a page of their own,
 [voice.md](/wiki/pond/design/voice/). Messages can be edited and deleted, with a log for moderators (see "Editing and deleting messages").
-Replies, reactions and the rest come later (see "Not yet" at the end).
+Messages can be replied to, reacted to, and can mention members (see "Replies, reactions and mentions"). The rest comes
+later (see "Not yet" at the end).
 
 ## What runs
 
