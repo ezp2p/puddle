@@ -345,6 +345,7 @@ if(PUDDLE_BUILD_GUI)
       OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/qml/Puddle
       QML_FILES
         src/gui/qml/Main.qml
+        src/gui/qml/setup/AddressFields.qml
         src/gui/qml/setup/Setup.qml
         src/gui/qml/setup/Pair.qml
         src/gui/qml/setup/Unlock.qml

@@ -24,6 +24,8 @@ Pane {
     }
 
     function restore() {
+        if (!restoreAddress.save())
+            return
         recoverError = backend.restoreIdentity(recoverPhrase.text, chainFile)
         if (recoverError === "") {
             recoverPhrase.text = ""
@@ -38,14 +40,9 @@ Pane {
     readonly property string mono: Qt.platform.os === "osx" ? "Menlo"
                                    : Qt.platform.os === "windows" ? "Consolas" : "monospace"
 
-    property string addressError: ""
-
     function make() {
-        if (backend.needsAddress && !useLevee.checked) {
-            addressError = backend.setPublicAddress(publicAddress.text)
-            if (addressError !== "")
-                return
-        }
+        if (!makeAddress.save())
+            return
         const made = backend.createIdentity()
         if (made !== "")
             phrase = made
@@ -132,6 +129,11 @@ Pane {
                                                                 : decodeURIComponent(setup.chainFile.toString().replace(/^.*\//, ""))
                     }
                 }
+                AddressFields {
+                    id: restoreAddress
+                    backend: setup.backend
+                    Layout.fillWidth: true
+                }
                 Label {
                     visible: setup.recoverError !== ""
                     Layout.fillWidth: true
@@ -156,7 +158,7 @@ Pane {
                         objectName: "recoverButton"
                         text: qsTr("Recover")
                         highlighted: true
-                        enabled: recoverPhrase.text.trim() !== "" && setup.chainFile.toString() !== ""
+                        enabled: recoverPhrase.text.trim() !== "" && setup.chainFile.toString() !== "" && restoreAddress.ready
                         onClicked: setup.restore()
                     }
                 }
@@ -202,37 +204,10 @@ Pane {
                     text: qsTr("This device can't be reached by itself, so it needs a Levee. Join one from Settings once "
                                + "setup is done.")
                 }
-                ColumnLayout {
-                    visible: setup.backend.needsAddress
+                AddressFields {
+                    id: makeAddress
+                    backend: setup.backend
                     Layout.fillWidth: true
-                    spacing: 8
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Friends connect to your public address. Give your IP address or host name as it is "
-                                   + "reached from outside, with \":port\" if you forward a different one.")
-                    }
-                    TextField {
-                        id: publicAddress
-                        objectName: "publicAddress"
-                        Layout.fillWidth: true
-                        enabled: !useLevee.checked
-                        placeholderText: qsTr("Public address, e.g. 203.0.113.7")
-                        inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
-                        Accessible.name: qsTr("Public address")
-                    }
-                    CheckBox {
-                        id: useLevee
-                        objectName: "useLevee"
-                        text: qsTr("I'll use a Levee instead")
-                    }
-                    Label {
-                        visible: setup.addressError !== "" && !useLevee.checked
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        color: Theme.alert
-                        text: setup.addressError
-                    }
                 }
                 Label {
                     visible: setup.backend.error !== ""
@@ -249,7 +224,7 @@ Pane {
                     }
                     Button {
                         text: "Make my identity"
-                        enabled: !setup.backend.needsAddress || useLevee.checked || publicAddress.text.trim() !== ""
+                        enabled: makeAddress.ready
                         highlighted: true
                         onClicked: setup.make()
                     }
