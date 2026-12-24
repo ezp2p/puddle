@@ -617,7 +617,8 @@ int main(int argc, char **argv)
     };
     CHECK(until([&] { return talk().value("kind").toString() == "voice"; }));
     CHECK(until([&] { return talk().value("voice").toArray().size() == 1; }));
-    CHECK(talk().value("voice").toArray().at(0).toObject().value("name").toString() == "Ben"); /* by name, as the members say */
+    /* by name, as the members say; they may reach us after who is in the channel */
+    CHECK(until([&] { return talk().value("voice").toArray().at(0).toObject().value("name").toString() == "Ben"; }));
 
     /* ---- making a voice channel, as Server Settings does (the Pond decides who may) ---- */
     CHECK(until([&] { return ponds->canVoice(); }));
