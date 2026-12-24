@@ -1,6 +1,7 @@
 #include "http/router.h"
 
 #include "api/api.h"
+#include "platform/fsutil.h"
 
 #include <ftw.h>
 #include "sealing.h"
@@ -44,8 +45,13 @@ static int h_owner(const puddle_call *c, puddle_jw *w)
 }
 static int h_empty(const puddle_call *c, puddle_jw *w) { (void)c; (void)w; return 202; }
 static char file_path[700];
-static int h_file(const puddle_call *c, puddle_jw *w) { (void)w; return puddle_answer_file(c, file_path, "video/mp4", 1) ? 200 : 404; }
-static int h_file_refused(const puddle_call *c, puddle_jw *w) { puddle_answer_file(c, file_path, "video/mp4", 1); return puddle_fail(w, 403, "no"); }
+static puddle_reader *open_file(void)
+{
+    int fd = puddle_fd_open(file_path, PUDDLE_F_READ);
+    return fd < 0 ? NULL : puddle_reader_from_fd(fd);
+}
+static int h_file(const puddle_call *c, puddle_jw *w) { (void)w; return puddle_answer_file(c, open_file(), "video/mp4", 1) ? 200 : 404; }
+static int h_file_refused(const puddle_call *c, puddle_jw *w) { puddle_answer_file(c, open_file(), "video/mp4", 1); return puddle_fail(w, 403, "no"); }
 static int h_params(const puddle_call *c, puddle_jw *w)
 {
     puddle_jw_object(w);

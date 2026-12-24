@@ -95,35 +95,29 @@ typedef struct {
     char levee[53]; /* the Levee the record names (spec/06), "" for none */
 } address_state;
 
-static void state_path(const puddle_ctx *ctx, char *out, size_t cap)
-{
-    snprintf(out, cap, "%s/state/address.json", ctx->config->data_dir);
-}
+#define STATE_FILE "address.json" /* a single document in the "state" collection */
 
 static int load_state(const puddle_ctx *ctx, address_state *st)
 {
-    char path[1200];
-    state_path(ctx, path, sizeof path);
-    FILE *f = fopen(path, "rb");
-    if (!f)
+    char *text;
+    size_t n;
+    if (!ctx->storage || puddle_record_get(ctx->storage, "state", STATE_FILE, &text, &n) != 0)
         return 1;
-    char text[1024];
-    size_t n = fread(text, 1, sizeof text - 1, f);
-    fclose(f);
-    text[n] = '\0';
     puddle_span v;
     memset(st, 0, sizeof *st);
+    int rc = 0;
     if (!puddle_json_valid_object(text, n) || puddle_json_member(text, n, "seq", &v) != 0 || puddle_json_int64(v, &st->seq) != 0 ||
         st->seq < 0 || puddle_json_member(text, n, "address", &v) != 0 || puddle_json_string(v, st->address, sizeof st->address) != 0)
-        return 1; /* damaged: start again from what is true now */
-    if (puddle_json_member(text, n, "levee", &v) == 0)
+        rc = 1; /* damaged: start again from what is true now */
+    else if (puddle_json_member(text, n, "levee", &v) == 0)
         puddle_json_string(v, st->levee, sizeof st->levee);
-    return 0;
+    free(text);
+    return rc;
 }
 
 static int save_state(const puddle_ctx *ctx, const address_state *st, int64_t now)
 {
-    char buf[1024], path[1200], dir[1100];
+    char buf[1024];
     puddle_jw w;
     puddle_jw_init(&w, buf, sizeof buf);
     puddle_jw_object(&w);
@@ -134,9 +128,7 @@ static int save_state(const puddle_ctx *ctx, const address_state *st, int64_t no
     puddle_jw_num(&w, "ts", now);
     puddle_jw_end_object(&w);
     size_t n = puddle_jw_finish(&w);
-    snprintf(dir, sizeof dir, "%s/state", ctx->config->data_dir);
-    state_path(ctx, path, sizeof path);
-    return n && puddle_write_file_atomic(dir, path, buf, n) == 0 ? 0 : -1;
+    return n && ctx->storage && puddle_record_put(ctx->storage, "state", STATE_FILE, buf, n) == 0 ? 0 : -1;
 }
 
 /* the signed record for `st`: {"record":"<text>","sig":"<kid:b64>"}; malloc'd, or NULL */

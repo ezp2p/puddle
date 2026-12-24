@@ -242,6 +242,23 @@ paths:
       tags: [conversations]
       summary: Take back one of the owner's own messages (a request to hide, not a guarantee)
       responses: { "200": { $ref: "#/components/responses/Message" } }
+  /api/v1/conversations/{conversation}/messages/{message}/resend:
+    parameters: [{ $ref: "#/components/parameters/Conversation" }, { $ref: "#/components/parameters/Message" }]
+    post:
+      tags: [conversations]
+      summary: "Send an undelivered message again (their Levee gave up on it): the same event, as a new request, to each friend who is back"
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "404": { description: "`nothing_to_resend`: it isn't undelivered" }
+        "409": { description: "`not_back`: they haven't been heard from since; it can go once they are", content: { application/json: { schema: { $ref: "objects/error.yaml" } } } }
+  /api/v1/conversations/{conversation}/messages/{message}/forget:
+    parameters: [{ $ref: "#/components/parameters/Conversation" }, { $ref: "#/components/parameters/Message" }]
+    post:
+      tags: [conversations]
+      summary: "Delete an undelivered message (their Levee gave up on it): in a DM it goes from the owner's chat too; in a group, where others have it, only the mark goes, for each friend who is back"
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        "404": { description: "`nothing_to_delete`: it isn't undelivered (in a group: to anyone who is back)" }
   /api/v1/conversations/{conversation}/read:
     parameters: [{ $ref: "#/components/parameters/Conversation" }]
     post: { tags: [conversations], summary: Mark everything read, responses: { "200": { $ref: "#/components/responses/Conversation" } } }
@@ -327,6 +344,28 @@ paths:
       summary: Rename
       requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, minLength: 1, maxLength: 100 } } } } } }
       responses: { "200": { $ref: "#/components/responses/Group" } }
+  /api/v1/groups/{group}/remove:
+    parameters: [{ $ref: "#/components/parameters/Group" }]
+    post:
+      tags: [groups]
+      summary: Take someone out, or take back their invitation
+      description: |
+        Only if the owner made the group or invited `user` (their `can_remove`); anyone else in it can only vote. Everyone in the group is told,
+        `user` too, and a connection that was only for this group is closed. `400` for the owner themselves (that is leaving), `403
+        not_allowed`, `404 not_a_member` for someone not in it or invited, `409 not_in_group` if the owner is not in it.
+      requestBody: { content: { application/json: { schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/UserId" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Group" } }
+  /api/v1/groups/{group}/vote:
+    parameters: [{ $ref: "#/components/parameters/Group" }]
+    post:
+      tags: [groups]
+      summary: Vote to take someone out
+      description: |
+        Anyone in the group may, once per person (`409 already_voted`). Once more than half of the members other than `user` have voted
+        (`votes`, `votes_needed`), every Puddle takes them out. Everyone sees the vote, `user` too. `400` for the owner themselves, `404
+        not_a_member`, `409 not_in_group`.
+      requestBody: { content: { application/json: { schema: { type: object, required: [user], properties: { user: { $ref: "#/components/schemas/UserId" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/Group" } }
 
   # ---- identity, profiles, invites, media ----
   /api/v1/ponds:
@@ -400,7 +439,9 @@ paths:
         Pond before the message, a chunk at a time, skipping what the Pond has already (docs/ponds.md, "Files"); the call
         answers once the message is posted. `bad_text`, `bad_file`, `too_many_files` (400); `slow_down` (429); `removed`
         (409: the Pond no longer has us); `no_file` (409: one is not here whole); `files_off` (409: the Pond takes no files);
-        `too_large` (409: one is over the Pond's `files.max_size`); `unreachable` (502).
+        `too_large` (409: one is over the Pond's `files.max_size`); `unreachable` (502). With `reply_to` (protocol 15), a reply:
+        `bad_reply` (400: no such message there), `no_replies` (409: the Pond is too old). Mentions are written in `body` as
+        `<@member id>`, `<@&role id>` and `@everyone` (docs/ponds.md, "Replies, reactions and mentions").
       requestBody:
         content:
           application/json:
@@ -408,6 +449,7 @@ paths:
               type: object
               properties:
                 body: { type: string, minLength: 1, maxLength: 4000, description: Required without files }
+                reply_to: { type: integer, minimum: 1, description: "Protocol 15: the message in this channel it answers" }
                 files:
                   type: array
                   maxItems: 10
@@ -434,10 +476,129 @@ paths:
       tags: [ponds]
       summary: "Fetch a file a Pond message carries that did not come by itself"
       description: |
-        One over files.auto_download, or in a message older than the newest 200 of its channel. It is fetched from the Pond
+        One over files.auto_download, in a message older than the newest 200 of its channel, or in the message log (a deleted
+        message's, or one an edit dropped: for an owner who may read the log there). It is fetched from the Pond
         soon, and kept for a week past its message. Watch the message's file `state` and `received`. `removed` (409).
       responses:
         "204": { description: It will be fetched }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/edit:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [ponds]
+      summary: Edit one of our messages in a Pond (protocol 14; docs/ponds.md, "Editing and deleting")
+      description: |
+        `body` the new words (may be empty while it keeps a file), `files` the ids of the files it keeps (an edit only drops
+        them). Kept here at once, and every other member's Puddle hears of it from the Pond. `no_edits` (409: the Pond is too
+        old); the Pond's `bad_text`, `bad_file` (400), `no_message` (404), `muted` (409) are passed on.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, maxLength: 4000 }
+                files: { type: array, maxItems: 10, items: { type: string, pattern: "^[0-9a-f]{64}$" } }
+      responses:
+        "200": { description: The message as it now reads, content: { application/json: { schema: { $ref: "objects/pond.yaml#/$defs/Message" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/delete:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [ponds]
+      summary: Delete a message in a Pond (protocol 14)
+      description: |
+        Ours, or anyone's where the owner may `manage_messages`. No longer kept here once the Pond has said yes; every other
+        member's Puddle forgets it too. The Pond's `no_permission` (409) and `no_message` (404) are passed on; `no_edits` (409).
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/purge:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [ponds]
+      summary: Erase a deleted message from the Pond for good, with its files (protocol 14; manage_messages and view_message_log)
+      responses:
+        "204": { description: Erased }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/versions:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [ponds]
+      summary: One message with every text it had (protocol 14; view_message_log), its files with what is here of each
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "objects/pond.yaml#/$defs/LoggedMessage" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/react:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [ponds]
+      summary: React to a message in a Pond with an emoji (protocol 15; docs/ponds.md, "Replies, reactions and mentions")
+      description: |
+        `bad_emoji` (400: not one emoji, by the Pond's rule of 1 to 32 bytes with no ASCII); `no_reactions` (409: the Pond is too
+        old); the Pond's `no_permission`, `too_many_reactions`, `muted` (409), `no_message` (404) and `slow_down` (429) are passed on.
+        Answers the message's reactions as they are now, and keeps them so; every other member's Puddle hears of it.
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [emoji], properties: { emoji: { type: string } } } } }
+      responses:
+        "200":
+          description: "{id, channel, reactions}"
+          content: { application/json: { schema: { type: object, properties: { id: { type: integer }, channel: { type: integer }, reactions: { type: array, items: { type: object } } } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/unreact:
+    parameters:
+      - { $ref: "#/components/parameters/Pond" }
+      - { $ref: "#/components/parameters/Channel" }
+      - { name: message, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [ponds]
+      summary: Take back our reaction (protocol 15)
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [emoji], properties: { emoji: { type: string } } } } }
+      responses:
+        "200": { description: "{id, channel, reactions}, as react answers" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/seen:
+    parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
+    post:
+      tags: [ponds]
+      summary: The owner has seen the channel (protocol 15)
+      description: Its messages that mention the owner are no longer counted (the channel's `mentions`, in the Pond's summary).
+      responses:
+        "204": { description: Seen }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/ponds/{pond}/channels/{channel}/log:
+    parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
+    get:
+      tags: [ponds]
+      summary: The channel's message log (protocol 14; view_message_log), newest first
+      description: |
+        Its messages that were edited or deleted, each with every text it had and its files, which can be fetched to save with
+        the message's `/files/{file}/download` like any other.
+      parameters:
+        - { name: before, in: query, schema: { type: integer, minimum: 1 }, description: Only messages with a lower id }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "objects/pond.yaml#/$defs/LoggedMessage" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/ponds/{pond}/profile:
     parameters: [{ $ref: "#/components/parameters/Pond" }]
@@ -453,6 +614,49 @@ paths:
       tags: [ponds]
       summary: Leave. The Pond is told if it can be reached; it is forgotten here either way, with everything kept of it.
       responses: { "204": { description: Left } }
+  /api/v1/ponds/{pond}/trust:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: Trust another key for a Pond that is `not_proven`, after checking with its operator
+      description: |
+        `code` is what `pondctl key code` shows the operator, given to the owner some other way. The Pond keeps its id.
+      requestBody: { content: { application/json: { schema: { type: object, required: [code], properties: { code: { type: string } } } } } }
+      responses:
+        "204": { description: Trusted }
+        "400": { description: "`bad_code`" }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_needed` (nothing is wrong), `other_pond` (the code is for a Pond with another id), `code_refused` (what answers hasn't that key)" }
+        "502": { description: "`unreachable`" }
+  /api/v1/ponds/{pond}/unlock:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    get:
+      tags: [ponds]
+      summary: Whether this Puddle may unlock the Pond when it starts locked
+      description: |
+        `no`; `allowed`: the Pond's admin let the owner (`pondctl key allow`), who hasn't set it up; `set`: the Pond has a key
+        from the owner's Puddle. Whether this Puddle still keeps that key is `can_unlock` in the Pond.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { unlock: { enum: ["no", allowed, set] } } } } } }
+    post:
+      tags: [ponds]
+      summary: Unlock a Pond that is `locked`, with the key this Puddle keeps
+      description: The key is sealed to what the locked Pond offers, once that has proved to be the Pond's. Nothing else is sent.
+      responses:
+        "204": { description: Unlocked }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_locked`, `no_key` (none here for the key the Pond has now), `unlock_refused`" }
+        "502": { description: "`unreachable`" }
+  /api/v1/ponds/{pond}/unlock/setup:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: Make a key that unlocks the Pond, give it to the Pond, and keep it
+      responses:
+        "204": { description: Done }
+        "404": { description: "`no_pond`" }
+        "409": { description: "`not_allowed`" }
+        "502": { description: "`unreachable`, `not_proven`, `failed`" }
   /api/v1/levee/settings:
     post:
       tags: [levee]
@@ -1066,8 +1270,13 @@ paths:
     get:
       tags: [levee]
       summary: Whether this Puddle is behind a Levee
-      description: "`{joined}`; when joined also `address` (where others reach it now), `id` (the Levee's), `since`, `attached` (connected to it now), `calls` (it has a relay) and `pond_voice_direct` (the owner's choice, below)."
-      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, required: [joined], properties: { joined: { type: boolean }, address: { type: string }, id: { type: string }, since: { type: integer }, attached: { type: boolean }, calls: { type: boolean }, pond_voice_direct: { type: boolean } } } } } } }
+      description: "`{joined}`; when joined also `address` (where others reach it now), `id` (the Levee's), `since`, `attached` (connected to it now), `calls` (it has a relay) and `pond_voice_direct` (the owner's choice, below). Always `dropped`: what the Levee gave up on before this Puddle came back (docs/levee.md, \"Given up\"), oldest first, until cleared: who it was `from`, its `target`, when it `received` it and when we were told (`noted`). Never what it said: the Levee held it sealed."
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, required: [joined, dropped], properties: { joined: { type: boolean }, address: { type: string }, id: { type: string }, since: { type: integer }, attached: { type: boolean }, calls: { type: boolean }, pond_voice_direct: { type: boolean }, dropped: { type: array, items: { type: object, properties: { from: { type: string }, target: { type: string }, received: { type: integer }, noted: { type: integer } } } } } } } } } }
+  /api/v1/levee/dropped/clear:
+    post:
+      tags: [levee]
+      summary: The owner has seen what the Levee gave up on; `dropped` is emptied
+      responses: { "200": { description: "As GET /api/v1/levee" } }
   /api/v1/levee/join:
     post:
       tags: [levee]
@@ -1102,6 +1311,13 @@ paths:
   /api/v1/devices/{device}/decline:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Turn a waiting phone away; it is forgotten (`409 not_pending` for an accepted one: revoke it)", responses: { "204": { description: Gone } } }
+  /api/v1/devices/{device}/unlock:
+    parameters: [{ $ref: "#/components/parameters/Device" }]
+    post:
+      tags: [devices]
+      summary: "May this phone unlock the Puddle when it starts locked? (`409 not_accepted`, `409 not_encrypted`)"
+      requestBody: { content: { application/json: { schema: { type: object, required: [allow], properties: { allow: { type: boolean } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } }
   /api/v1/devices/{device}/revoke:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Cut a phone off: its next request is a 404. Nothing about the identity changes", responses: { "204": { description: Gone } } }
@@ -1122,6 +1338,24 @@ paths:
         "202": { description: Waiting for the owner, content: { application/json: { schema: { type: object, properties: { device: { type: string }, check: { type: string }, state: { const: pending }, puddle: { type: object, properties: { id: { $ref: "wire/ids.yaml#/$defs/UserId" }, chain: { type: string } } } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Error" }
+  /device/v1/unlock:
+    post:
+      tags: [devices]
+      security: []
+      summary: A phone the owner lets unlock the Puddle gives the key it will do it with
+      requestBody: { content: { application/json: { schema: { type: object, required: [key], properties: { key: { type: string, pattern: "^[0-9a-f]{64}$" } } } } } }
+      responses: { "204": { description: Kept }, "404": { $ref: "#/components/responses/NotFound" } }
+  /unlock/v1:
+    get:
+      tags: [devices]
+      security: []
+      summary: Only while the Puddle is locked - the key to seal to, proven (the wiki's protocol/unlock). `?id=` its user id; else 404
+      responses: { "200": { description: "kid, key, sig, unlock_key, cert, chain" }, "404": { $ref: "#/components/responses/NotFound" } }
+    post:
+      tags: [devices]
+      security: []
+      summary: Unlock it - {kind, enc, sealed}
+      responses: { "204": { description: Unlocked }, "404": { $ref: "#/components/responses/NotFound" } }
   /device/v1/status:
     get:
       tags: [devices]
@@ -1131,7 +1365,7 @@ paths:
         For any phone on the list, waiting or accepted. A phone's handshake: it carries nothing, and its receipt proves which
         certificate is the Puddle's before anything else is sent. After a key roll the chain is how the phone learns the new key.
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, chain: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, chain: { type: string } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---- updates ----

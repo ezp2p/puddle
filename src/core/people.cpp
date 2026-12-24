@@ -2,6 +2,7 @@
 
 #include "base/json.h"
 #include "base/log.h"
+#include "core/account.h"
 
 #include <stdarg.h>
 #include <mutex>
@@ -11,11 +12,12 @@
 #include <string.h>
 
 #define RECORD_VERSION 2 /* 1 held one profile, which is the "dm" one */
-#define COLLECTION "people"
+#define KIND "person" /* in the account log (core/account.h), keyed by their user id */
 
 struct puddle_people {
     puddle_storage *storage;
     puddle_storage *owned; /* the files driver opened for a data directory; NULL when handed one */
+    puddle_account *account;
     std::mutex mu;         /* setting a profile reads the record and writes it back */
 };
 
@@ -175,7 +177,7 @@ static int read_locked(puddle_people *p, const char *id, puddle_person *out)
     memset(out, 0, sizeof *out);
     char *text;
     size_t len;
-    int rc = puddle_record_get(p->storage, COLLECTION, id, &text, &len);
+    int rc = puddle_account_get(p->account, KIND, id, &text, &len);
     if (rc != 0)
         return rc;
     rc = decode(text, len, id, out);
@@ -194,7 +196,7 @@ static int write_locked(puddle_people *p, const puddle_person *rec)
     char *text = encode(rec, &n);
     if (!text)
         return -1;
-    int rc = puddle_record_put(p->storage, COLLECTION, rec->id, text, n);
+    int rc = puddle_account_put(p->account, KIND, rec->id, text, n);
     free(text);
     return rc == 0 ? 0 : -1;
 }
@@ -221,6 +223,12 @@ puddle_people *puddle_people_open_with(puddle_storage *storage, char *err, size_
         return NULL;
     }
     p->storage = storage;
+    p->account = puddle_account_of(storage);
+    if (!p->account) {
+        seterr(err, errlen, "cannot read the account log");
+        delete p;
+        return NULL;
+    }
     return p;
 }
 

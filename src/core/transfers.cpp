@@ -38,6 +38,7 @@ struct Transfer {
 struct puddle_transfers {
     puddle_files *files;
     puddle_storage *storage;
+    puddle_storage *owned = NULL; /* the files driver opened for a data directory; NULL when handed one */
     puddle_transfer_hooks hooks;
     std::mutex mu;
     std::condition_variable wake;
@@ -314,6 +315,20 @@ static void work(puddle_transfers *t)
 
 puddle_transfers *puddle_transfers_open(const char *data_dir, puddle_files *files, const puddle_transfer_hooks *hooks, char *err, size_t errlen)
 {
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_transfers *t = puddle_transfers_open_with(st, files, hooks, err, errlen);
+    if (!t)
+        puddle_storage_close(st);
+    else
+        t->owned = st;
+    return t;
+}
+
+puddle_transfers *puddle_transfers_open_with(puddle_storage *storage, puddle_files *files, const puddle_transfer_hooks *hooks, char *err,
+                                             size_t errlen)
+{
     puddle_transfers *t = new (std::nothrow) puddle_transfers();
     if (!t) {
         snprintf(err, errlen, "out of memory");
@@ -322,11 +337,7 @@ puddle_transfers *puddle_transfers_open(const char *data_dir, puddle_files *file
     t->files = files;
     if (hooks)
         t->hooks = *hooks;
-    t->storage = puddle_storage_open_files(data_dir, err, errlen);
-    if (!t->storage) {
-        delete t;
-        return NULL;
-    }
+    t->storage = storage;
     puddle_record_each(t->storage, COLLECTION, load_one, t);
     if (t->hooks.get)
         t->worker = std::thread(work, t);
@@ -344,7 +355,7 @@ void puddle_transfers_close(puddle_transfers *t)
     t->wake.notify_all();
     if (t->worker.joinable())
         t->worker.join();
-    puddle_storage_close(t->storage);
+    puddle_storage_close(t->owned);
     delete t;
 }
 

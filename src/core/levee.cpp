@@ -66,25 +66,17 @@ int puddle_levee_link_parse(const char *text, puddle_levee_link *out)
     return 0;
 }
 
-static void path_of(const char *data_dir, char *dir, size_t dcap, char *file, size_t fcap)
-{
-    snprintf(dir, dcap, "%s/state", data_dir);
-    snprintf(file, fcap, "%s/state/levee.json", data_dir);
-}
+#define STATE_FILE "levee.json"           /* single documents in the "state" collection */
+#define DROPPED_FILE "levee-dropped.json"
 
-int puddle_levee_load(const char *data_dir)
+int puddle_levee_load(puddle_storage *storage)
 {
-    char dir[1100], file[1200];
-    path_of(data_dir, dir, sizeof dir, file, sizeof file);
     puddle_levee_state st;
     memset(&st, 0, sizeof st);
-    FILE *f = fopen(file, "rb");
+    char *text = NULL;
+    size_t n = 0;
     int rc = 0;
-    if (f) {
-        char text[4096];
-        size_t n = fread(text, 1, sizeof text - 1, f);
-        fclose(f);
-        text[n] = '\0';
+    if (storage && puddle_record_get(storage, "state", STATE_FILE, &text, &n) == 0) {
         puddle_span v;
         char addr[PUDDLE_ADDR_MAX + 8], key[64], seal[64];
         int64_t after = 0, port = 0, joined = 0;
@@ -118,18 +110,19 @@ int puddle_levee_load(const char *data_dir)
         }
         st.joined = rc == 1;
     }
+    free(text);
     std::lock_guard<std::mutex> g(g_mu);
     g_state = st;
     return rc;
 }
 
 /* Write `st` and make it current. g_mu held, so a save and a change of the owner's choice can't undo each other. */
-static int save_locked(const char *data_dir, const puddle_levee_state *st)
+static int save_locked(puddle_storage *storage, const puddle_levee_state *st)
 {
-    char dir[1100], file[1200];
-    path_of(data_dir, dir, sizeof dir, file, sizeof file);
+    if (!storage)
+        return -1;
     if (!st->joined) {
-        remove(file);
+        puddle_record_remove(storage, "state", STATE_FILE);
         memset(&g_state, 0, sizeof g_state);
         return 0;
     }
@@ -151,28 +144,28 @@ static int save_locked(const char *data_dir, const puddle_levee_state *st)
     puddle_jw_flag(&w, "pond_voice_direct", st->pond_voice_direct);
     puddle_jw_end_object(&w);
     size_t n = puddle_jw_finish(&w);
-    if (!n || puddle_write_file_atomic(dir, file, buf, n) != 0)
+    if (!n || puddle_record_put(storage, "state", STATE_FILE, buf, n) != 0)
         return -1;
     g_state = *st;
     return 0;
 }
 
-int puddle_levee_save(const char *data_dir, const puddle_levee_state *st)
+int puddle_levee_save(puddle_storage *storage, const puddle_levee_state *st)
 {
     std::lock_guard<std::mutex> g(g_mu);
     puddle_levee_state copy = *st;
     copy.pond_voice_direct = g_state.joined ? g_state.pond_voice_direct : 0; /* the owner's, not the worker's to change */
-    return save_locked(data_dir, &copy);
+    return save_locked(storage, &copy);
 }
 
-int puddle_levee_set_pond_voice_direct(const char *data_dir, int direct)
+int puddle_levee_set_pond_voice_direct(puddle_storage *storage, int direct)
 {
     std::lock_guard<std::mutex> g(g_mu);
     if (!g_state.joined)
         return -1;
     puddle_levee_state copy = g_state;
     copy.pond_voice_direct = direct ? 1 : 0;
-    return save_locked(data_dir, &copy);
+    return save_locked(storage, &copy);
 }
 
 int puddle_levee_current(puddle_levee_state *out)
@@ -189,4 +182,99 @@ void puddle_levee_set_local_only(int on)
 {
     std::lock_guard<std::mutex> g(g_mu);
     g_local_only = on;
+}
+
+/* ---- what our Levee gave up on ---- */
+
+static std::mutex g_dropped_mu;
+
+static size_t dropped_read(puddle_storage *storage, puddle_levee_dropped *out, size_t max)
+{
+    char *text;
+    size_t n;
+    if (!storage || puddle_record_get(storage, "state", DROPPED_FILE, &text, &n) != 0)
+        return 0;
+    size_t got = 0, cur = 0;
+    puddle_span items, it, v;
+    if (puddle_json_valid_object(text, n) && puddle_json_member(text, n, "dropped", &items) == 0)
+        while (got < max && puddle_json_array_next(items, &cur, &it) == 1) {
+            puddle_levee_dropped d;
+            memset(&d, 0, sizeof d);
+            if (puddle_json_member(it.p, it.len, "from", &v) != 0 || puddle_json_string(v, d.from, sizeof d.from) != 0)
+                continue;
+            if (puddle_json_member(it.p, it.len, "target", &v) == 0)
+                puddle_json_string(v, d.target, sizeof d.target);
+            if (puddle_json_member(it.p, it.len, "received", &v) == 0)
+                puddle_json_int64(v, &d.received);
+            if (puddle_json_member(it.p, it.len, "noted", &v) == 0)
+                puddle_json_int64(v, &d.noted);
+            out[got++] = d;
+        }
+    free(text);
+    return got;
+}
+
+static int dropped_write(puddle_storage *storage, const puddle_levee_dropped *l, size_t n)
+{
+    if (!storage)
+        return -1;
+    if (n == 0)
+        return puddle_record_remove(storage, "state", DROPPED_FILE);
+    size_t cap = n * 400 + 64;
+    char *buf = (char *)malloc(cap);
+    if (!buf)
+        return -1;
+    puddle_jw w;
+    puddle_jw_init(&w, buf, cap);
+    puddle_jw_object(&w);
+    puddle_jw_key(&w, "dropped");
+    puddle_jw_array(&w);
+    for (size_t i = 0; i < n; i++) {
+        puddle_jw_object(&w);
+        puddle_jw_str(&w, "from", l[i].from);
+        puddle_jw_str(&w, "target", l[i].target);
+        puddle_jw_num(&w, "received", l[i].received);
+        puddle_jw_num(&w, "noted", l[i].noted);
+        puddle_jw_end_object(&w);
+    }
+    puddle_jw_end_array(&w);
+    puddle_jw_end_object(&w);
+    size_t len = puddle_jw_finish(&w);
+    int rc = len ? puddle_record_put(storage, "state", DROPPED_FILE, buf, len) : -1;
+    free(buf);
+    return rc;
+}
+
+int puddle_levee_note_dropped(puddle_storage *storage, const char *from, const char *target, int64_t received, int64_t now_ms)
+{
+    std::lock_guard<std::mutex> g(g_dropped_mu);
+    puddle_levee_dropped *l = (puddle_levee_dropped *)calloc(PUDDLE_LEVEE_DROPPED_MAX + 1, sizeof *l);
+    if (!l)
+        return -1;
+    size_t n = dropped_read(storage, l, PUDDLE_LEVEE_DROPPED_MAX);
+    if (n == PUDDLE_LEVEE_DROPPED_MAX) { /* the oldest goes */
+        memmove(l, l + 1, (n - 1) * sizeof *l);
+        n--;
+    }
+    snprintf(l[n].from, sizeof l[n].from, "%s", from);
+    snprintf(l[n].target, sizeof l[n].target, "%s", target);
+    l[n].received = received;
+    l[n].noted = now_ms;
+    int rc = dropped_write(storage, l, n + 1);
+    free(l);
+    return rc;
+}
+
+size_t puddle_levee_dropped_list(puddle_storage *storage, puddle_levee_dropped *out, size_t max)
+{
+    std::lock_guard<std::mutex> g(g_dropped_mu);
+    return dropped_read(storage, out, max);
+}
+
+int puddle_levee_dropped_clear(puddle_storage *storage)
+{
+    if (!storage)
+        return -1;
+    std::lock_guard<std::mutex> g(g_dropped_mu);
+    return puddle_record_remove(storage, "state", DROPPED_FILE);
 }

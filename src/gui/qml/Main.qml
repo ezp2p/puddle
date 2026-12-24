@@ -21,7 +21,8 @@ ApplicationWindow {
     height: 600
     minimumWidth: 320
     minimumHeight: 400
-    readonly property int alerts: backend.chats.unreadTotal + backend.chats.incomingRequests + backend.chats.incomingGroupInvites
+    readonly property int alerts: backend.chats.unreadTotal + backend.chats.incomingRequests + backend.chats.incomingGroupInvites +
+                                  backend.chats.ponds.mentionsTotal
     title: alerts > 0 ? "(" + alerts + ") Puddle" : "Puddle"
 
     property string notified: "" // who the last notification was about
@@ -98,6 +99,20 @@ ApplicationWindow {
         backend: root.backend
     }
 
+    // the data folder is encrypted, and nothing unlocked it by itself: the passphrase, or choosing one
+    Unlock {
+        anchors.fill: parent
+        visible: root.backend.mode === "here" && !root.backend.needsSetup && root.backend.unlockState !== ""
+        backend: root.backend
+    }
+
+    // the first start after encryption came in, while what was kept before is encrypted
+    Starting {
+        anchors.fill: parent
+        visible: root.backend.starting && root.backend.startStage !== ""
+        backend: root.backend
+    }
+
     // a phone, or this app using a Puddle elsewhere, before that Puddle has let it in (docs/identity.md, "Devices")
     Loader {
         anchors.fill: parent
@@ -110,7 +125,7 @@ ApplicationWindow {
     }
 
     Label {
-        visible: root.backend.error !== "" && !root.backend.needsSetup && root.backend.mode !== ""
+        visible: root.backend.error !== "" && !root.backend.needsSetup && root.backend.unlockState === "" && root.backend.mode !== ""
         anchors.centerIn: parent
         width: parent.width - 2 * root.margin
         horizontalAlignment: Text.AlignHCenter
@@ -123,6 +138,13 @@ ApplicationWindow {
         anchors.fill: parent
         visible: root.backend.running && root.backend.error === "" && !root.backend.needsSetup
         backend: root.backend
+    }
+
+    // a phone whose Puddle started locked
+    Loader {
+        anchors.fill: parent
+        active: root.backend.phone && root.backend.running && root.backend.phoneLink.locked
+        sourceComponent: PhoneUnlock { link: root.backend.phoneLink }
     }
 
     // A notification about `who` (a person, a group, or "" for the window itself): the system's own where there is one (macOS),
@@ -163,6 +185,15 @@ ApplicationWindow {
             if (!root.visible || !root.active)
                 root.notify(qsTr("Group invitation"), qsTr("You were invited to %1.").arg(root.backend.chats.nameOf(groupId)), "")
         }
+    }
+    // A Pond's message that mentions us (protocol 15): said unless that channel is in front of the owner, who then sees it there
+    Binding { target: root.backend.chats.ponds; property: "windowActive"; value: root.visible && root.active && shell.page === "pond" }
+    Connections {
+        target: root.backend.chats.ponds
+        function onMentioned(pondId, channelId, pondName, channelName) {
+            root.notify(pondName, qsTr("You were mentioned in #%1").arg(channelName), "pond:" + pondId + "/" + channelId)
+        }
+        function onListChanged() { root.updateBadge() }
     }
     // A friend calling: always said, even with the window in front (the call bar shows it there too)
     Connections {

@@ -13,7 +13,13 @@
 #include "base/encoding.h"
 #include "../src/gui/app/phone.h"
 #include "federation/calls.h"
+#include "core/keyring.h"
+#include "service/locked.h"
 #include "service/server.h"
+#include "service/unlock.h"
+
+#include <atomic>
+#include <openssl/rand.h>
 
 #include <mutex>
 #include <QSet>
@@ -468,6 +474,85 @@ int main(int argc, char **argv)
         CHECK(A.attach(QUrl(QString("https://127.0.0.1:%1").arg(alice.cfg.port)), alice.dir + "/data/state/owner-token", alice.dir + "/cert.pem"));
     }
 
+    /* ---- unlocking (service/locked.h): the owner lets the phone; Alice's Puddle starts locked; the phone opens it ---- */
+    {
+        char err[300];
+        unsigned char hk[32], got[32];
+        const QString devId = d.value("id").toString();
+        auto unlockOf = [&] { return row(devices, "id", devId).value("unlock").toString(); };
+        auto start = [&](const unsigned char *key) {
+            alice.srv = puddle_server_create_unlocked(&alice.cfg, key, err, sizeof err);
+            if (alice.srv)
+                alice.th = std::thread([s = alice.srv] { puddle_server_run(s); });
+            return alice.srv != nullptr;
+        };
+        auto down = [&] { /* the phone and the window here go on meanwhile, so what they had begun ends */
+            std::atomic<bool> done{ false };
+            std::thread t([&] { alice.stop(); done = true; });
+            until([&] { return done.load(); }, 30000);
+            t.join();
+        };
+        down();
+        CHECK(puddle_unlock_setup(&alice.cfg, "a passphrase to type", 0, hk, err, sizeof err) == 0);
+        CHECK(start(hk));
+        CHECK(until([&] { return unlockOf() == "no"; }) && !phone.canUnlock());
+        {   /* not allowed: a phone can't give itself a way in */
+            int st = -1;
+            P.api()->post("/device/v1/unlock", QJsonObject{ { "key", QString(64, QLatin1Char('a')) } }, [&](int s, const QJsonDocument &) { st = s; });
+            CHECK(until([&] { return st != -1; }) && st == 404);
+        }
+        A.allowUnlock(devId, true);
+        CHECK(until([&] { return unlockOf() == "set" && phone.canUnlock(); }));
+
+        static std::atomic<int> stop;
+        std::atomic<int> rc;
+        std::thread locked;
+        auto lock = [&] {
+            down();
+            stop = 0;
+            rc = 99;
+            locked = std::thread([&] { rc = puddle_locked_serve(&alice.cfg, [] { return stop.load(); }, got, err, sizeof err); });
+        };
+        lock();
+        CHECK(until([&] { return phone.locked(); }));
+        CHECK(phone.state() == "ready" && phone.canUnlock());
+        phone.unlock();
+        CHECK(until([&] { return rc == 0; }));
+        locked.join();
+        CHECK(rc == 0 && !memcmp(got, hk, 32));
+        CHECK(start(got));
+        CHECK(until([&] { return !phone.locked() && P.connected(); }));
+        /* closed and opened again, it still has its key */
+        {
+            Chats P2;
+            Phone again(&P2, phoneDir);
+            CHECK(again.canUnlock());
+        }
+        /* another start: what was recorded from the first one is no use, its key being gone; the phone's own still is */
+        lock();
+        CHECK(until([&] { return phone.locked(); }));
+        CHECK(rc == 99);
+        stop = 1;
+        locked.join();
+        CHECK(rc == 1);
+        CHECK(start(hk));
+        /* taken away: the keyring no longer has it, and the phone forgets its key */
+        A.allowUnlock(devId, false);
+        CHECK(until([&] { return unlockOf() == "no" && !phone.canUnlock(); }));
+        puddle_storage *st = puddle_storage_open_files(alice.cfg.data_dir, err, sizeof err);
+        CHECK(st && !puddle_keyring_has_device(st, devId.toUtf8().constData()));
+        puddle_storage_close(st);
+        lock();
+        CHECK(until([&] { return phone.locked(); }) && !phone.canUnlock());
+        stop = 1;
+        locked.join();
+        CHECK(start(hk));
+        CHECK(until([&] { return !phone.locked(); }));
+        /* removing the phone takes its way in with it */
+        A.allowUnlock(devId, true);
+        CHECK(until([&] { return unlockOf() == "set" && phone.canUnlock(); }));
+    }
+
     /* ---- removed on the computer: the phone is shut out, and says why ---- */
     CHECK(until([&] { return devices->rowCount() == 1; }));
     QSignalSpy failedA(&A, &Chats::failed);
@@ -475,6 +560,12 @@ int main(int argc, char **argv)
     if (!until([&] { return devices->rowCount() == 0; }, 3000))
         fprintf(stderr, "revoke: failed=%d rows=%d\n", int(failedA.count()), devices->rowCount());
     CHECK(until([&] { return devices->rowCount() == 0; }));
+    {
+        char err[300];
+        puddle_storage *st = puddle_storage_open_files(alice.cfg.data_dir, err, sizeof err);
+        CHECK(st && !puddle_keyring_has_device(st, d.value("id").toString().toUtf8().constData()));
+        puddle_storage_close(st);
+    }
     {
         int st = -1;
         P.api()->get("/api/v1/identity", [&](int s, const QJsonDocument &) { st = s; });

@@ -63,17 +63,45 @@ static void *run_thread(void *arg)
     return NULL;
 }
 
+/* Every Puddle here keeps its data encrypted, under a history key of its own (storage/storage.h). */
+static void history_key_of(const char *name, unsigned char hk[32])
+{
+    size_t n = strlen(name);
+    for (int i = 0; i < 32; i++) hk[i] = (unsigned char)(name[(size_t)i % n] * 31 + i);
+}
+
+static const char *g_needle;
+static int g_found;
+static int grep_cb(const char *p, const struct stat *sb, int t, struct FTW *f)
+{
+    (void)f;
+    if (t != FTW_F || sb->st_size <= 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    char *buf = malloc((size_t)sb->st_size);
+    size_t n = fp && buf ? fread(buf, 1, (size_t)sb->st_size, fp) : 0, k = strlen(g_needle);
+    if (fp) fclose(fp);
+    for (size_t i = 0; buf && i + k <= n && !g_found; i++) g_found = !memcmp(buf + i, g_needle, k);
+    free(buf);
+    return 0;
+}
+
+/* is `needle` anywhere in the files under `dir`, in the clear? */
+static int in_the_clear(const char *dir, const char *needle)
+{
+    g_needle = needle;
+    g_found = 0;
+    nftw(dir, grep_cb, 16, FTW_PHYS);
+    return g_found;
+}
+
 static int node_up(node *n)
 {
     char err[300];
-    n->srv = puddle_server_create(&n->cfg, err, sizeof err);
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    n->srv = puddle_server_create_unlocked(&n->cfg, hk, err, sizeof err);
     if (!n->srv) { fprintf(stderr, "%s: %s\n", n->name, err); return -1; }
-    char path[900];
-    snprintf(path, sizeof path, "%s/state/owner-token", n->cfg.data_dir);
-    FILE *f = fopen(path, "r");
-    if (!f || !fgets(n->token, sizeof n->token, f)) return -1;
-    fclose(f);
-    n->token[strcspn(n->token, "\r\n")] = 0;
+    snprintf(n->token, sizeof n->token, "%s", puddle_server_owner_token(n->srv));
     pthread_create(&n->th, NULL, run_thread, n);
     n->running = 1;
     return 0;
@@ -237,6 +265,25 @@ static void befriend(node *from, node *to)
     CHECK(wait_state(from, to->uid, PUDDLE_STREAM_ACTIVE));
 }
 
+/* wait until `n` holds `who` in the group in the state `want` (and, if `my` >= 0, itself in the group as `my`) */
+typedef struct { node *n; const char *gid, *who; puddle_gm_state want; int my; } member_arg;
+static int member_cond(void *p)
+{
+    member_arg *a = p;
+    puddle_group g;
+    if (puddle_groups_get(puddle_server_groups(a->n->srv), a->gid, &g) != 0)
+        return 0;
+    puddle_gmember *m = puddle_group_member(&g, a->who);
+    int ok = m && m->state == a->want && (a->my < 0 || (int)g.my == a->my);
+    puddle_group_free(&g);
+    return ok;
+}
+static int wait_member(node *n, const char *gid, const char *who, puddle_gm_state want, int my)
+{
+    member_arg a = { n, gid, who, want, my };
+    return wait_for(member_cond, &a);
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -353,6 +400,39 @@ int main(void)
     CHECK(post(&c, body, "{\"name\":\"The Trio\"}") == 200);
     CHECK(wait_has(&a, "/api/v1/groups", "\"name\":\"The Trio\"") && wait_has(&b, "/api/v1/groups", "\"name\":\"The Trio\""));
 
+    /* ---- carol is voted out: bob did not invite her, so he can only vote; alice's vote makes two of the two others ---- */
+    {
+        char who[120], msgs[200];
+        snprintf(msgs, sizeof msgs, "/api/v1/conversations/%s/messages", gid);                         /* G() writes into url */
+        snprintf(who, sizeof who, "{\"user\":\"%s\"}", c.uid);
+        CHECK(post(&b, G("remove"), who) == 403);
+        CHECK(post(&b, G("vote"), who) == 200 && json_has("\"voted\":true"));
+        CHECK(wait_has(&c, msgs, "\"type\":\"group_vote\""));                                          /* she sees it coming */
+        CHECK(wait_has(&a, gpath, "\"votes\":1"));
+        CHECK(post(&a, G("vote"), who) == 200);
+        /* every Puddle comes to the same list, carol's own too */
+        CHECK(wait_member(&a, gid, c.uid, PUDDLE_GM_LEFT, -1) && wait_member(&b, gid, c.uid, PUDDLE_GM_LEFT, -1) &&
+              wait_member(&c, gid, c.uid, PUDDLE_GM_LEFT, PUDDLE_GROUP_REMOVED));
+        CHECK(get(&c, "/api/v1/groups") == 200 && !json_has(gid));
+        /* and nothing more reaches her: the connection that was only for this group is gone */
+        CHECK(wait_state(&b, c.uid, PUDDLE_STREAM_CLOSED));
+        CHECK(post(&a, cpath, "{\"body\":\"without carol\"}") == 201);
+        CHECK(wait_has(&b, msgs, "without carol"));
+        usleep(700000);
+        CHECK(get(&c, msgs) == 200 && !json_has("without carol"));
+        CHECK(post(&c, cpath, "{\"body\":\"let me in\"}") == 409);
+        /* alice asks her back, like anyone who left; she reaches bob again */
+        CHECK(post(&a, G("invite"), who) == 200);
+        CHECK(wait_has(&c, "/api/v1/groups", "\"my\":\"invited\""));
+        CHECK(post(&c, G("accept"), "{\"profile\":\"main\"}") == 200);
+        CHECK(wait_member(&a, gid, c.uid, PUDDLE_GM_MEMBER, -1) && wait_member(&b, gid, c.uid, PUDDLE_GM_MEMBER, -1));
+        CHECK(wait_state(&c, b.uid, PUDDLE_STREAM_SCOPED) && wait_state(&b, c.uid, PUDDLE_STREAM_SCOPED));
+        CHECK(post(&c, cpath, "{\"body\":\"back again\"}") == 201);
+        CHECK(wait_has(&a, msgs, "back again") && wait_has(&b, msgs, "back again"));
+        CHECK(get(&a, gpath) == 200 && !json_has("\"votes\":1"));                                       /* the old votes were about before */
+        memcpy(url, msgs, sizeof msgs);                                                                  /* what the steps after this use */
+    }
+
     /* ---- bob asks carol to be friends over the group connection: it waits for her, and the group goes on ---- */
     {
         char req[600];
@@ -433,6 +513,7 @@ int main(void)
         CHECK(stream_state_of(&b, c.uid, &s) && s == PUDDLE_STREAM_ACTIVE);                     /* bob and carol are friends now, and stay so */
     }
 
+    CHECK(!in_the_clear(root, "hello trio") && !in_the_clear(root, "carol is gone") && !in_the_clear(root, gid));
     node_down(&a); node_down(&b); node_down(&c);
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     return failures ? 1 : 0;

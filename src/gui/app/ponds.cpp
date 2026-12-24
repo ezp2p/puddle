@@ -12,16 +12,18 @@
 Ponds::Ponds(ApiClient *api, QObject *parent)
     : QObject(parent),
       api_(api),
-      list_({ "id", "name", "status", "address", "icon" }),
-      channels_({ "id", "name", "topic", "kind", "voice", "restricted", "roles", "overrides" }),
+      list_({ "id", "name", "status", "address", "icon", "mentions" }),
+      channels_({ "id", "name", "topic", "kind", "voice", "restricted", "roles", "overrides", "mentions" }),
       members_({ "id", "name", "color", "nameColor", "avatar", "isMe", "role", "muted", "mutedUntil", "roles", "group" }),
-      messages_({ "id", "author", "name", "tint", "nameColor", "avatar", "text", "files", "ts", "mine", "grouped", "dayStart" }),
+      messages_({ "id", "author", "name", "tint", "nameColor", "avatar", "text", "files", "ts", "edited", "mine", "grouped", "dayStart",
+                  "shown", "html", "mentionsMe", "replyTo", "replyName", "replyText", "replyFiles", "replyDeleted", "reactions" }),
       bans_({ "member", "name", "by", "byName", "reason", "ts" }, nullptr, QStringLiteral("member")),
       invites_({ "token", "link", "uses", "maxUses", "expires", "created" }, nullptr, QStringLiteral("token")),
       roles_({ "id", "name", "count", "color", "hoist", "permissions", "editable" }),
       pages_({ "id", "title", "kind", "updated", "restricted", "roles" }),
       orders_({ "id", "item", "title", "quantity", "amount", "currency", "status", "url", "live", "created", "paid", "member", "memberName" }),
-      applications_({ "member", "name", "answers", "status", "reason", "created" }, nullptr, QStringLiteral("member"))
+      applications_({ "member", "name", "answers", "status", "reason", "created" }, nullptr, QStringLiteral("member")),
+      log_({ "id", "author", "name", "text", "ts", "edited", "deleted", "deletedTs", "deletedBy", "deletedByName", "files", "removed", "versions" })
 {
     timer_.setInterval(1000);
     connect(&timer_, &QTimer::timeout, this, &Ponds::refresh);
@@ -70,6 +72,10 @@ QString Ponds::why(int status, const QJsonDocument &json, const QString &doing) 
         return tr("You're sending messages too quickly. Wait a moment.");
     if (code == QLatin1String("not_proven"))
         return tr("Something answered for the Pond without proving it's the Pond, so nothing was sent.");
+    if (code == QLatin1String("locked"))
+        return tr("The Pond is locked. Its operator needs to unlock it.");
+    if (code == QLatin1String("no_edits"))
+        return tr("This Pond is too old to edit or delete messages.");
     if (code == QLatin1String("busy"))
         return tr("You're already in a call.");
     if (code == QLatin1String("full"))
@@ -107,7 +113,7 @@ QJsonObject Ponds::channelRow(const QJsonObject &c) const
     return { { "id", QString::number(qint64(c.value("id").toDouble())) }, { "name", c.value("name") }, { "topic", c.value("topic") },
              { "kind", c.value("kind").toString(QStringLiteral("text")) }, { "voice", in },
              { "restricted", c.value("roles").isArray() }, { "roles", idStrings(c.value("roles")) },
-             { "overrides", c.value("overrides").toArray() } };
+             { "overrides", c.value("overrides").toArray() }, { "mentions", c.value("mentions").toInt() } };
 }
 
 void Ponds::refresh()
@@ -137,8 +143,23 @@ void Ponds::refresh()
         version_ = v;
         QList<QJsonObject> rows;
         bool stillThere = false;
+        QHash<QString, int> mentions;
+        int total = 0;
         for (const QJsonValue &p : o.value("items").toArray()) {
             const QJsonObject po = p.toObject();
+            int here = 0;
+            for (const QJsonValue &c : po.value("channels").toArray()) { /* messages mentioning us, not yet seen (protocol 15) */
+                const int n = c.toObject().value("mentions").toInt();
+                const QString cid = QString::number(qint64(c.toObject().value("id").toDouble()));
+                const QString key = po.value("id").toString() + "/" + cid;
+                if (n > 0)
+                    mentions.insert(key, n);
+                here += n;
+                const bool inFront = windowActive_ && po.value("id").toString() == current_ && cid == channel_ && page_.isEmpty();
+                if (mentionsRead_ && n > mentions_.value(key) && !inFront)
+                    emit mentioned(po.value("id").toString(), cid, po.value("name").toString(), c.toObject().value("name").toString());
+            }
+            total += here;
             QHash<QString, QString> names;
             for (const QJsonValue &c : po.value("channels").toArray())
                 names.insert(QString::number(qint64(c.toObject().value("id").toDouble())), c.toObject().value("name").toString());
@@ -157,12 +178,16 @@ void Ponds::refresh()
             voiceIn_.insert(po.value("id").toString(), in);
             pondNames_.insert(po.value("id").toString(), po.value("name").toString());
             rows.append({ { "id", po.value("id") }, { "name", po.value("name") }, { "status", po.value("status") }, { "address", po.value("address") },
-                          { "icon", po.value("icon").toObject().value("hash").toString() } });
+                          { "icon", po.value("icon").toObject().value("hash").toString() }, { "mentions", here } });
             if (po.value("id").toString() == current_)
                 stillThere = true;
         }
+        mentions_ = mentions;
+        mentionsRead_ = true;
+        mentionsTotal_ = total;
         list_.setItems(rows);
         emit listChanged();
+        markSeen();
         updateVoicePeople();
         if (!current_.isEmpty() && !stillThere) { // we left it (here or on another device)
             close();
@@ -206,7 +231,8 @@ void Ponds::refreshPond()
             const double until = mu.isObject() ? mu.toObject().value("until").toDouble(0) : -1;
             const bool muted = mu.isObject() && (until == 0 || until > double(QDateTime::currentMSecsSinceEpoch()));
             people_.insert(mid, { { "name", name }, { "color", color }, { "avatar", avatar }, { "profile", prof }, { "role", mo.value("role").toString(QStringLiteral("member")) },
-                                  { "muted", muted }, { "mutedUntil", muted ? until : -1 }, { "dms", mo.value("dms").toBool(true) } });
+                                  { "muted", muted }, { "mutedUntil", muted ? until : -1 }, { "dms", mo.value("dms").toBool(true) },
+                                  { "roles", idStrings(mo.value("roles")) } });
             members.append({ { "id", mid }, { "name", name }, { "color", color }, { "avatar", avatar }, { "isMe", mid == me_ },
                              { "muted", muted }, { "mutedUntil", muted ? until : -1 }, { "useRoleColor", mo.value("role_color").toBool() },
                              { "role", mo.value("role").toString(QStringLiteral("member")) }, { "roles", idStrings(mo.value("roles")) } });
@@ -338,7 +364,13 @@ void Ponds::refreshMessages()
         // the newest page: anything newer than what is loaded is added; if it does not reach back to what is loaded, it replaces it
         const double newest = loaded_.isEmpty() ? 0 : loaded_.last().value("id").toDouble();
         const double oldestOfPage = page.isEmpty() ? 0 : page.first().value("id").toDouble();
-        if (loaded_.isEmpty() || oldestOfPage > newest) {
+        if (page.isEmpty()) { /* nothing in the channel now (the last of it deleted) */
+            loaded_.clear();
+            if (hasOlder_) {
+                hasOlder_ = false;
+                emit hasOlderChanged();
+            }
+        } else if (loaded_.isEmpty() || oldestOfPage > newest) {
             loaded_ = page;
             const bool older = o.value("more").toBool();
             if (older != hasOlder_) {
@@ -355,6 +387,12 @@ void Ponds::refreshMessages()
                 if (it != byId.cend())
                     m = *it;
             }
+            /* one the page should hold and doesn't was deleted (protocol 14) */
+            loaded_.erase(std::remove_if(loaded_.begin(), loaded_.end(), [&](const QJsonObject &m) {
+                              const double id = m.value("id").toDouble();
+                              return id >= oldestOfPage && !byId.contains(id);
+                          }),
+                          loaded_.end());
             for (const QJsonObject &m : page)
                 if (m.value("id").toDouble() > newest)
                     loaded_.append(m);
@@ -376,6 +414,32 @@ void Ponds::rebuildMessages()
         const bool first = prev.isEmpty();
         const bool newDay = first || QDateTime::fromMSecsSinceEpoch(ts).date() != QDateTime::fromMSecsSinceEpoch(qint64(prev.value("ts").toDouble())).date();
         const bool mine = author == me_;
+        /* protocol 15: what it replies to, its reactions, and whether it mentions us (by name, a role we hold, or everyone) */
+        const QJsonObject reply = m.value("reply").toObject();
+        const QString replyAuthor = reply.value("author").toString();
+        QJsonArray reactions;
+        for (const QJsonValue &rv : m.value("reactions").toArray()) {
+            const QJsonObject ro = rv.toObject();
+            QStringList names;
+            bool ours = false;
+            for (const QJsonValue &who : ro.value("members").toArray()) {
+                ours = ours || who.toString() == me_;
+                if (names.size() < 10)
+                    names << (who.toString() == me_ ? tr("You") : nameOf(who.toString()));
+            }
+            const int count = ro.value("count").toInt();
+            if (count > names.size() && names.size() == 10)
+                names << tr("%n more", "", count - 10);
+            reactions.append(QJsonObject{ { "emoji", ro.value("emoji") }, { "count", count }, { "mine", ours }, { "names", names.join(", ") } });
+        }
+        const QJsonObject men = m.value("mentions").toObject();
+        bool mentionsMe = !mine && men.value("everyone").toBool();
+        for (const QJsonValue &v : men.value("members").toArray())
+            mentionsMe = mentionsMe || (!mine && v.toString() == me_);
+        const QJsonArray myRoles = people_.value(me_).value("roles").toArray();
+        for (const QJsonValue &v : men.value("roles").toArray())
+            mentionsMe = mentionsMe || (!mine && myRoles.contains(QString::number(qint64(v.toDouble()))));
+        const QString text = m.value("text").toString();
         QJsonObject r{ { "id", QString::number(qint64(m.value("id").toDouble())) },
                        { "author", author },
                        { "name", !who.value("name").toString().isEmpty() ? who.value("name").toString() : mine ? tr("You") : author.left(8) },
@@ -383,8 +447,18 @@ void Ponds::rebuildMessages()
                        { "nameColor", who.value("nameColor").toString(who.value("color").toString()) },
                        { "avatar", who.value("avatar").toString() },
                        { "text", m.value("text") },
+                       { "shown", render(text, false) },   /* the words, mentions as @names: what is copied */
+                       { "html", render(text, true) },     /* the same, escaped, the mentions marked */
+                       { "mentionsMe", mentionsMe },
+                       { "replyTo", reply.isEmpty() ? QString() : QString::number(qint64(reply.value("id").toDouble())) },
+                       { "replyName", replyAuthor.isEmpty() ? QString() : replyAuthor == me_ ? tr("You") : nameOf(replyAuthor) },
+                       { "replyText", render(reply.value("text").toString(), false) },
+                       { "replyFiles", reply.value("files").toInt() },
+                       { "replyDeleted", reply.value("deleted").toBool() },
+                       { "reactions", reactions },
                        { "files", m.value("files") },
                        { "ts", double(ts) },
+                       { "edited", m.value("edited").toDouble(0) },
                        { "mine", mine },
                        { "dayStart", newDay },
                        { "grouped", !first && !newDay && prev.value("author").toString() == author && ts - qint64(prev.value("ts").toDouble()) < 7 * 60 * 1000 } };
@@ -409,6 +483,157 @@ void Ponds::fetchFile(const QString &messageId, const QString &fileId)
                        emit failed(why(status, json, tr("fetch the file")));
                    else
                        refreshMessages();
+               });
+}
+
+// ---- editing and deleting messages, and the message log (protocol 14) ----
+
+void Ponds::editMessage(const QString &messageId, const QString &text, const QStringList &keepFiles)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || messageId.isEmpty())
+        return;
+    QJsonArray keep;
+    for (const QString &f : keepFiles)
+        keep.append(f);
+    const int gen = generation_;
+    api_->post(pathOfChannel() + QStringLiteral("/%1/edit").arg(messageId), QJsonObject{ { "body", text.trimmed() }, { "files", keep } },
+               [this, gen, messageId](int status, const QJsonDocument &json) {
+                   if (status != 200) {
+                       const QString code = json.object().value("error").toString();
+                       emit failed(code == QLatin1String("bad_text") ? tr("A message needs some words, or a file.")
+                                   : code == QLatin1String("no_message") ? tr("That message isn't there any more.")
+                                                                          : why(status, json, tr("edit that")));
+                       return;
+                   }
+                   emit messageEdited(messageId);
+                   if (gen != generation_)
+                       return;
+                   const QJsonObject now = json.object();
+                   for (QJsonObject &m : loaded_)
+                       if (m.value("id").toDouble() == now.value("id").toDouble())
+                           m = now;
+                   rebuildMessages();
+               });
+}
+
+void Ponds::deleteMessage(const QString &messageId)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || messageId.isEmpty())
+        return;
+    const int gen = generation_;
+    api_->post(pathOfChannel() + QStringLiteral("/%1/delete").arg(messageId), QJsonObject{}, [this, gen, messageId](int status, const QJsonDocument &json) {
+        if (status != 204) {
+            const QString code = json.object().value("error").toString();
+            emit failed(code == QLatin1String("no_permission") ? tr("You may not delete that message.") : why(status, json, tr("delete that")));
+            return;
+        }
+        if (gen != generation_)
+            return;
+        loaded_.erase(std::remove_if(loaded_.begin(), loaded_.end(),
+                                     [&](const QJsonObject &m) { return QString::number(qint64(m.value("id").toDouble())) == messageId; }),
+                      loaded_.end());
+        rebuildMessages();
+        if (!logLoaded_.isEmpty())
+            loadLog();
+    });
+}
+
+void Ponds::loadLog(bool older)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || busyLog_ || (older && (!logHasOlder_ || logLoaded_.isEmpty())))
+        return;
+    busyLog_ = true;
+    const int gen = generation_;
+    QString path = QStringLiteral("/api/v1/ponds/%1/channels/%2/log").arg(current_, channel_);
+    if (older)
+        path += QStringLiteral("?before=") + QString::number(qint64(logLoaded_.last().value("id").toDouble()));
+    api_->get(path, [this, gen, older](int status, const QJsonDocument &json) {
+        busyLog_ = false;
+        if (gen != generation_)
+            return;
+        if (status != 200) {
+            emit failed(why(status, json, tr("read the message log")));
+            return;
+        }
+        QList<QJsonObject> page;
+        for (const QJsonValue &m : json.object().value("items").toArray())
+            page.append(m.toObject());
+        logLoaded_ = older ? logLoaded_ + page : page;
+        logHasOlder_ = page.size() >= 50;
+        rebuildLog();
+        emit logChanged();
+    });
+}
+
+void Ponds::loadVersions(const QString &messageId)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || messageId.isEmpty())
+        return;
+    const int gen = generation_;
+    api_->get(pathOfChannel() + QStringLiteral("/%1/versions").arg(messageId), [this, gen](int status, const QJsonDocument &json) {
+        if (gen != generation_)
+            return;
+        if (status != 200) {
+            emit failed(why(status, json, tr("read the message log")));
+            return;
+        }
+        logLoaded_ = { json.object() };
+        logHasOlder_ = false;
+        rebuildLog();
+        emit logChanged();
+    });
+}
+
+void Ponds::rebuildLog()
+{
+    QList<QJsonObject> rows;
+    for (const QJsonObject &m : logLoaded_) {
+        const QString author = m.value("author").toString(), by = m.value("deleted").toObject().value("by").toString();
+        auto name = [this](const QString &id) {
+            return id == QLatin1String("pondctl") ? tr("The server's admin") : people_.value(id).value("name").toString(id.left(8));
+        };
+        rows.append({ { "id", QString::number(qint64(m.value("id").toDouble())) },
+                      { "author", author },
+                      { "name", name(author) },
+                      { "text", m.value("text") },
+                      { "ts", m.value("ts").toDouble() },
+                      { "edited", m.value("edited").toDouble(0) },
+                      { "deleted", m.contains("deleted") },
+                      { "deletedTs", m.value("deleted").toObject().value("ts").toDouble(0) },
+                      { "deletedBy", by },
+                      { "deletedByName", by.isEmpty() ? QString() : name(by) },
+                      { "files", m.value("files") },
+                      { "removed", m.value("removed") },
+                      { "versions", m.value("versions") } });
+    }
+    log_.setItems(rows);
+}
+
+void Ponds::purgeMessage(const QString &messageId)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || messageId.isEmpty())
+        return;
+    api_->post(pathOfChannel() + QStringLiteral("/%1/purge").arg(messageId), QJsonObject{}, [this](int status, const QJsonDocument &json) {
+        if (status != 204) {
+            const QString code = json.object().value("error").toString();
+            emit failed(code == QLatin1String("not_deleted") ? tr("Delete the message first.") : why(status, json, tr("erase that")));
+            return;
+        }
+        emit adminDone(tr("Erased for good."));
+        loadLog();
+    });
+}
+
+void Ponds::fetchLogFile(const QString &messageId, const QString &fileId)
+{
+    if (channel_.isEmpty() || messageId.isEmpty() || fileId.size() != 64)
+        return;
+    api_->post(pathOfChannel() + QStringLiteral("/%1/files/%2/download").arg(messageId, fileId), QJsonObject{},
+               [this](int status, const QJsonDocument &json) {
+                   if (status != 204)
+                       emit failed(why(status, json, tr("fetch the file")));
+                   else
+                       QTimer::singleShot(1500, this, [this] { loadLog(); }); /* what is here of it, a moment later */
                });
 }
 
@@ -903,6 +1128,9 @@ void Ponds::open(const QString &pondId)
             info_ = p;
     loaded_.clear();
     messages_.clear();
+    logLoaded_.clear();
+    log_.clear();
+    busyLog_ = false;
     channels_.clear();
     bans_.clear();
     invites_.clear();
@@ -923,10 +1151,14 @@ void Ponds::openChannel(const QString &channelId)
     if (channelId == channel_)
         return;
     channel_ = channelId;
+    QTimer::singleShot(0, this, [this] { markSeen(); });
     if (!current_.isEmpty() && !channelId.isEmpty())
         lastChannel_.insert(current_, channelId);
     loaded_.clear();
     messages_.clear();
+    logLoaded_.clear();
+    log_.clear();
+    busyLog_ = false;
     generation_++;
     busyMessages_ = busyOlder_ = false;
     if (hasOlder_) {
@@ -1161,14 +1393,18 @@ void Ponds::setBanner(const QString &hash)
     admin(QStringLiteral("banner"), body, hash.isEmpty() ? tr("Banner removed.") : tr("Banner set."), tr("change the banner"));
 }
 
-void Ponds::send(const QString &text)
+void Ponds::send(const QString &text, const QString &replyTo)
 {
     const QString t = text.trimmed();
     if (t.isEmpty() || current_.isEmpty() || channel_.isEmpty())
         return;
-    api_->post(pathOfChannel() + QStringLiteral("/send"), QJsonObject{ { "body", t } }, [this](int status, const QJsonDocument &json) {
+    QJsonObject body{ { "body", t } };
+    if (!replyTo.isEmpty())
+        body.insert("reply_to", replyTo.toLongLong());
+    api_->post(pathOfChannel() + QStringLiteral("/send"), body, [this](int status, const QJsonDocument &json) {
         if (status != 200) {
-            emit failed(why(status, json, tr("send that")));
+            const QString code = json.object().value("error").toString();
+            emit failed(code == QLatin1String("bad_reply") ? tr("The message you replied to isn't there any more.") : why(status, json, tr("send that")));
             return;
         }
         refreshMessages();
@@ -1214,6 +1450,69 @@ void Ponds::leave(const QString &pondId)
         }
         if (pondId == current_)
             close();
+        version_ = -1;
+        refresh();
+    });
+}
+
+void Ponds::loadUnlock()
+{
+    const QString pond = current_;
+    if (!unlockState_.isEmpty()) {
+        unlockState_.clear();
+        emit unlockStateChanged();
+    }
+    if (currentRole() != QLatin1String("operator"))
+        return;
+    api_->get(QStringLiteral("/api/v1/ponds/%1/unlock").arg(pond), [this, pond](int status, const QJsonDocument &json) {
+        if (pond != current_ || status != 200)
+            return;
+        unlockState_ = json.object().value("unlock").toString();
+        emit unlockStateChanged();
+    });
+}
+
+void Ponds::setUpUnlock()
+{
+    api_->post(QStringLiteral("/api/v1/ponds/%1/unlock/setup").arg(current_), {}, [this](int status, const QJsonDocument &json) {
+        if (status == 204)
+            emit adminDone(tr("This Puddle can now unlock this Pond."));
+        else
+            emit adminFailed(json.object().value("error").toString() == QLatin1String("not_allowed") ? tr("This Pond's admin doesn't let you unlock it.")
+                                                                                               : why(status, json, tr("set that up")));
+        version_ = -1;
+        refresh();
+        loadUnlock();
+    });
+}
+
+void Ponds::unlock()
+{
+    if (unlocking_)
+        return;
+    unlocking_ = true;
+    api_->post(QStringLiteral("/api/v1/ponds/%1/unlock").arg(current_), {}, [this](int status, const QJsonDocument &json) {
+        unlocking_ = false;
+        const QString e = json.object().value("error").toString();
+        if (status != 204 && e != QLatin1String("not_locked"))
+            emit failed(e == QLatin1String("no_key")           ? tr("The Pond's key has changed, so this Puddle can't unlock it. Set it up again in Server Settings once the Pond is open.")
+                        : e == QLatin1String("unlock_refused") ? tr("The Pond refused. Its admin may no longer let you unlock it.")
+                                                               : why(status, json, tr("unlock that Pond")));
+        version_ = -1;
+        refresh();
+    });
+}
+
+void Ponds::trust(const QString &pondId, const QString &code)
+{
+    api_->post(QStringLiteral("/api/v1/ponds/%1/trust").arg(pondId), QJsonObject{ { "code", code.trimmed() } }, [this](int status, const QJsonDocument &json) {
+        const QString e = json.object().value("error").toString();
+        emit trustResult(status == 204 ? QString()
+                         : e == QLatin1String("bad_code") ? tr("That isn't a check code. Paste all of it.")
+                         : e == QLatin1String("other_pond") ? tr("That code is for a different Pond. If this Pond lost its key, ask its operator for a new invite.")
+                         : e == QLatin1String("code_refused") ? tr("What's at this Pond's address doesn't match that code. Don't trust it.")
+                         : e == QLatin1String("not_needed") ? tr("This Pond has proved itself again. There's nothing to do.")
+                                                            : why(status, json, tr("check that code")));
         version_ = -1;
         refresh();
     });
@@ -1516,4 +1815,112 @@ QVariantMap Ponds::inVoice(const QString &memberId) const
             if (v.toObject().value("id").toString() == memberId)
                 return { { "channel", c.value("id").toString() }, { "serverMuted", v.toObject().value("serverMuted").toBool() } };
     return {};
+}
+
+// ---- replies, reactions and mentions (protocol 15; docs/ponds.md, "Replies, reactions and mentions") ----
+
+void Ponds::toggleReaction(const QString &messageId, const QString &emoji)
+{
+    if (current_.isEmpty() || channel_.isEmpty() || messageId.isEmpty() || emoji.isEmpty())
+        return;
+    bool ours = false;
+    for (const QJsonObject &m : loaded_)
+        if (QString::number(qint64(m.value("id").toDouble())) == messageId)
+            for (const QJsonValue &rv : m.value("reactions").toArray())
+                if (rv.toObject().value("emoji").toString() == emoji)
+                    ours = rv.toObject().value("members").toArray().contains(me_);
+    const int gen = generation_;
+    api_->post(pathOfChannel() + QStringLiteral("/%1/%2").arg(messageId, ours ? QStringLiteral("unreact") : QStringLiteral("react")),
+               QJsonObject{ { "emoji", emoji } }, [this, gen, messageId](int status, const QJsonDocument &json) {
+                   if (status != 200) {
+                       const QString code = json.object().value("error").toString();
+                       emit failed(code == QLatin1String("too_many_reactions") ? tr("That message has as many different reactions as it can.")
+                                   : code == QLatin1String("no_permission")   ? tr("You can't react in this channel.")
+                                   : code == QLatin1String("bad_emoji")       ? tr("A reaction is one emoji.")
+                                                                              : why(status, json, tr("react")));
+                       return;
+                   }
+                   if (gen != generation_)
+                       return;
+                   const QJsonArray now = json.object().value("reactions").toArray();
+                   for (QJsonObject &m : loaded_)
+                       if (QString::number(qint64(m.value("id").toDouble())) == messageId) {
+                           if (now.isEmpty())
+                               m.remove("reactions");
+                           else
+                               m.insert("reactions", now);
+                       }
+                   rebuildMessages();
+               });
+}
+
+QVariantList Ponds::mentionables(const QString &prefix, int max) const
+{
+    QVariantList out;
+    const QString p = prefix.toLower();
+    if (canMentionEveryoneHere() && QStringLiteral("everyone").startsWith(p))
+        out << QVariantMap{ { "kind", "everyone" }, { "id", "everyone" }, { "name", "everyone" } };
+    for (const QJsonObject &m : members_.items()) {
+        if (out.size() >= max)
+            break;
+        const QString name = m.value("name").toString();
+        if (m.value("isMe").toBool() || !(name.toLower().startsWith(p) || name.toLower().contains(" " + p)))
+            continue;
+        out << QVariantMap{ { "kind", "member" }, { "id", m.value("id").toString() }, { "name", name },
+                            { "avatar", m.value("avatar").toString() }, { "color", m.value("nameColor").toString() } };
+    }
+    if (canMentionEveryoneHere())
+        for (const QJsonObject &r : roles_.items()) {
+            if (out.size() >= max)
+                break;
+            if (r.value("name").toString().toLower().startsWith(p))
+                out << QVariantMap{ { "kind", "role" }, { "id", r.value("id").toString() }, { "name", r.value("name").toString() },
+                                    { "color", r.value("color").toString() } };
+        }
+    return out;
+}
+
+void Ponds::markSeen()
+{
+    if (!windowActive_ || current_.isEmpty() || channel_.isEmpty() || !page_.isEmpty())
+        return;
+    const QString key = current_ + "/" + channel_;
+    if (mentions_.value(key) <= 0)
+        return;
+    mentions_.remove(key);
+    api_->post(QStringLiteral("/api/v1/ponds/%1/channels/%2/seen").arg(current_, channel_), QJsonObject{}, [this](int, const QJsonDocument &) {
+        refresh();
+    });
+}
+
+QString Ponds::render(const QString &text, bool html) const
+{
+    static const QRegularExpression mention(QStringLiteral("<@(&?)([a-z2-7]{52}|[1-9][0-9]{0,17})>|@everyone\\b"));
+    QString out;
+    qsizetype at = 0;
+    auto plain = [&](const QString &s) { return html ? s.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")) : s; };
+    for (auto it = mention.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        QString name;
+        if (m.captured(0) == QLatin1String("@everyone")) {
+            name = QStringLiteral("@everyone");
+        } else if (m.captured(1) == QLatin1String("&")) {
+            if (m.captured(2).size() == 52)
+                continue;
+            for (const QJsonObject &r : roles_.items())
+                if (r.value("id").toString() == m.captured(2))
+                    name = "@" + r.value("name").toString();
+            if (name.isEmpty())
+                name = tr("@a role");
+        } else {
+            if (m.captured(2).size() != 52)
+                continue;
+            name = "@" + (m.captured(2) == me_ ? people_.value(me_).value("name").toString(tr("you")) : nameOf(m.captured(2)));
+        }
+        out += plain(text.mid(at, m.capturedStart() - at));
+        out += html ? QStringLiteral("<span style=\"color:#5865f2;font-weight:600\">%1</span>").arg(name.toHtmlEscaped()) : name;
+        at = m.capturedEnd();
+    }
+    out += plain(text.mid(at));
+    return out;
 }

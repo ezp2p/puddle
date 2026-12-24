@@ -14,16 +14,17 @@
 
 static int64_t system_now(void) { return (int64_t)time(NULL); }
 
-/* A file answer: `left` bytes from where `fd` stands, a piece at a time. Stops early if the other side goes away or the
- * file ends sooner than it said (the client then sees a short body and knows). */
-static void send_file(puddle_io *io, int fd, int64_t left)
+/* A file answer: `left` bytes of `rd` from `at`, a piece at a time. Stops early if the other side goes away or the file
+ * ends sooner than it said (the client then sees a short body and knows). */
+static void send_file(puddle_io *io, puddle_reader *rd, int64_t at, int64_t left)
 {
     static const size_t PIECE = 64 * 1024;
     unsigned char *piece = (unsigned char *)malloc(PIECE);
     while (piece && left > 0) {
-        int64_t n = puddle_fd_read(fd, piece, left < (int64_t)PIECE ? (size_t)left : PIECE);
+        int64_t n = puddle_reader_read(rd, at, piece, left < (int64_t)PIECE ? (size_t)left : PIECE);
         if (n <= 0 || io->write(io->io, piece, (size_t)n) != 0)
             break;
+        at += n;
         left -= n;
     }
     free(piece);
@@ -34,11 +35,11 @@ static void send_file(puddle_io *io, int fd, int64_t left)
 static void send_sealed_file(puddle_io *io, const puddle_big *big)
 {
     unsigned char *piece = (unsigned char *)malloc(PUDDLE_SEAL_RECORD), *sealed = (unsigned char *)malloc(PUDDLE_SEAL_RECORD + PUDDLE_SEAL_TAG_LEN);
-    int64_t left = big->file_len;
+    int64_t left = big->file_len, at = big->file_off;
     for (uint64_t i = big->first_record; piece && sealed; i++) {
         size_t want = left < (int64_t)PUDDLE_SEAL_RECORD ? (size_t)left : PUDDLE_SEAL_RECORD, got = 0;
         while (got < want) {
-            int64_t n = puddle_fd_read(big->fd, piece + got, want - got);
+            int64_t n = puddle_reader_read(big->reader, at + (int64_t)got, piece + got, want - got);
             if (n <= 0)
                 break;
             got += (size_t)n;
@@ -48,6 +49,7 @@ static void send_sealed_file(puddle_io *io, const puddle_big *big)
             io->write(io->io, sealed, want + PUDDLE_SEAL_TAG_LEN) != 0)
             break;
         left -= (int64_t)want;
+        at += (int64_t)want;
         if (i == big->final_record || left <= 0)
             break;
     }
@@ -182,7 +184,7 @@ int puddle_http_serve(const puddle_http_handler *h, puddle_io *io, puddle_serve_
         free(big.data);
         big.data = NULL;
         if (big.has_file)
-            puddle_fd_close(big.fd);
+            puddle_reader_close(big.reader);
         big.has_file = 0;
         status = 500;
         outlen = puddle_http_error(500, out, sizeof out);
@@ -196,8 +198,8 @@ int puddle_http_serve(const puddle_http_handler *h, puddle_io *io, puddle_serve_
         if (big.sealed)
             send_sealed_file(io, &big);
         else
-            send_file(io, big.fd, big.file_len);
-        puddle_fd_close(big.fd);
+            send_file(io, big.reader, big.file_off, big.file_len);
+        puddle_reader_close(big.reader);
     }
     memset(out, 0, sizeof out); /* an answer can hold a recovery phrase; don't leave it on the stack */
     info->status = status;

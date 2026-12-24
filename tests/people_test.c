@@ -1,4 +1,5 @@
 #include "core/people.h"
+#include "core/account.h"
 
 #include "core/streams.h"
 
@@ -90,7 +91,7 @@ static void put_old_stream(puddle_storage *st, const char *id, const char *profi
                      "{\"v\":1,\"id\":\"%s\",\"state\":\"active\",\"created\":%lld,\"updated\":%lld,\"note\":\"\","
                      "\"addresses\":\"203.0.113.7:8443\",\"addr_seq\":0%s%s}",
                      id, T0, T0 + 7, profile ? ",\"profile\":" : "", profile ? profile : "");
-    CHECK(puddle_record_put(st, "streams", id, rec, (size_t)n) == 0);
+    CHECK(puddle_account_put(puddle_account_of(st), "stream", id, rec, (size_t)n) == 0);
 }
 
 static int keep(void *user, const char *id, const char *json, size_t len, int64_t updated_ms)
@@ -118,7 +119,7 @@ int main(void)
         puddle_storage_close(mem);
     }
 
-    /* files: <data>/state/people/<id>.json */
+    /* files: in the account log, and no file named for them */
     char root[] = "/tmp/puddle-people-XXXXXX";
     CHECK(mkdtemp(root) != NULL);
     {
@@ -128,11 +129,11 @@ int main(void)
         puddle_people_close(p);
         char path[600];
         snprintf(path, sizeof path, "%s/state/people/%s.json", root, ALICE);
-        CHECK(access(path, F_OK) == 0);
+        CHECK(access(path, F_OK) != 0);
         /* a damaged record is reported, and the next profile they send replaces it */
-        FILE *f = fopen(path, "w");
-        fputs("{\"v\":1,", f);
-        fclose(f);
+        puddle_storage *st = puddle_storage_open_files(root, err, sizeof err);
+        CHECK(puddle_account_put(puddle_account_of(st), "person", ALICE, "{\"v\":99}", 8) == 0);
+        puddle_storage_close(st);
         p = puddle_people_open(root, err, sizeof err);
         puddle_person who;
         CHECK(puddle_people_get(p, ALICE, &who) == -1);
@@ -158,7 +159,7 @@ int main(void)
         CHECK(puddle_people_get(p, BOB, &who) == 1);
         char *rec;
         size_t len;
-        CHECK(puddle_record_get(mem, "streams", ALICE, &rec, &len) == 0 && !strstr(rec, "profile")); /* gone from the stream */
+        CHECK(puddle_account_get(puddle_account_of(mem), "stream", ALICE, &rec, &len) == 0 && !strstr(rec, "profile")); /* gone from the stream */
         free(rec);
         puddle_stream st;
         CHECK(puddle_streams_get(ss, ALICE, &st) == 0 && st.state == PUDDLE_STREAM_ACTIVE && st.updated_ms == T0 + 7 && st.naddr == 1);
@@ -173,7 +174,7 @@ int main(void)
     {
         puddle_storage *mem = puddle_storage_open_memory();
         const char *v1 = "{\"v\":1,\"id\":\"" ALICE "\",\"first_seen\":5,\"profile\":{\"display_name\":\"Old\"},\"profile_at\":6}";
-        CHECK(puddle_record_put(mem, "people", ALICE, v1, strlen(v1)) == 0);
+        CHECK(puddle_account_put(puddle_account_of(mem), "person", ALICE, v1, strlen(v1)) == 0);
         puddle_people *p = puddle_people_open_with(mem, err, sizeof err);
         puddle_person who;
         CHECK(puddle_people_get(p, ALICE, &who) == 0 && who.first_seen == 5 && who.nprofiles == 1 && !strcmp(who.profiles[0].place, "dm") &&
@@ -182,7 +183,7 @@ int main(void)
         CHECK(puddle_people_set_profile(p, ALICE, GPLACE, "{}", 2, NULL, 9) == 0); /* written back in today's form, keeping it */
         char *rec;
         size_t len;
-        CHECK(puddle_record_get(mem, "people", ALICE, &rec, &len) == 0 && strstr(rec, "\"v\":2") && strstr(rec, "Old"));
+        CHECK(puddle_account_get(puddle_account_of(mem), "person", ALICE, &rec, &len) == 0 && strstr(rec, "\"v\":2") && strstr(rec, "Old"));
         free(rec);
         puddle_people_close(p);
         puddle_storage_close(mem);

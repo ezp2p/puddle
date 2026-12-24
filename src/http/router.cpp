@@ -253,8 +253,8 @@ static void receipt_line(const puddle_ctx *ctx, const char *nonce, int status, c
     receipt_line_hash(ctx, nonce, status, hash, out, cap);
 }
 
-/* The SHA-256 (hex) of `len` bytes of an open file from where it stands, put back where it was. 0 or -1. */
-static int hash_file_range(int fd, int64_t off, int64_t len, char hash[65])
+/* The SHA-256 (hex) of `len` bytes of a blob from `off`. 0 or -1. */
+static int hash_file_range(puddle_reader *rd, int64_t off, int64_t len, char hash[65])
 {
     EVP_MD_CTX *md = EVP_MD_CTX_new();
     unsigned char buf[65536], out[32];
@@ -262,7 +262,7 @@ static int hash_file_range(int fd, int64_t off, int64_t len, char hash[65])
     int ok = md && EVP_DigestInit_ex(md, EVP_sha256(), NULL) == 1;
     int64_t left = len;
     while (ok && left > 0) {
-        int64_t got = puddle_fd_read(fd, buf, left < (int64_t)sizeof buf ? (size_t)left : sizeof buf);
+        int64_t got = puddle_reader_read(rd, off + (len - left), buf, left < (int64_t)sizeof buf ? (size_t)left : sizeof buf);
         if (got <= 0) {
             ok = 0;
             break;
@@ -270,16 +270,16 @@ static int hash_file_range(int fd, int64_t off, int64_t len, char hash[65])
         ok = EVP_DigestUpdate(md, buf, (size_t)got) == 1;
         left -= got;
     }
-    ok = ok && EVP_DigestFinal_ex(md, out, &ol) == 1 && ol == 32 && puddle_fd_seek(fd, off) == off;
+    ok = ok && EVP_DigestFinal_ex(md, out, &ol) == 1 && ol == 32;
     EVP_MD_CTX_free(md);
     if (ok)
         puddle_hex_encode(out, 32, hash);
     return ok ? 0 : -1;
 }
 
-/* The SHA-256 (hex) of records `first`.. of an open file, sealed as send_sealed_file (http/serve.cpp) will send them, from
- * where it stands, `len` bytes of plaintext; put back where it was. 0 or -1. */
-static int hash_sealed_range(int fd, int64_t off, int64_t len, const unsigned char key[32], int status, uint64_t first, uint64_t final,
+/* The SHA-256 (hex) of records `first`.. of a blob, sealed as send_sealed_file (http/serve.cpp) will send them, from `off`,
+ * `len` bytes of plaintext. 0 or -1. */
+static int hash_sealed_range(puddle_reader *rd, int64_t off, int64_t len, const unsigned char key[32], int status, uint64_t first, uint64_t final,
                              char hash[65])
 {
     EVP_MD_CTX *md = EVP_MD_CTX_new();
@@ -287,21 +287,22 @@ static int hash_sealed_range(int fd, int64_t off, int64_t len, const unsigned ch
     unsigned char out[32];
     unsigned ol = 0;
     int ok = md && buf && sealed && EVP_DigestInit_ex(md, EVP_sha256(), NULL) == 1;
-    int64_t left = len;
+    int64_t left = len, at = off;
     for (uint64_t i = first; ok; i++) {
         size_t want = left < (int64_t)PUDDLE_SEAL_RECORD ? (size_t)left : PUDDLE_SEAL_RECORD, got = 0;
         while (ok && got < want) {
-            int64_t n = puddle_fd_read(fd, buf + got, want - got);
+            int64_t n = puddle_reader_read(rd, at + (int64_t)got, buf + got, want - got);
             ok = n > 0;
             got += ok ? (size_t)n : 0;
         }
         ok = ok && puddle_seal_record(key, i, status, i == final, buf, want, sealed) == 0 &&
              EVP_DigestUpdate(md, sealed, want + PUDDLE_SEAL_TAG_LEN) == 1;
         left -= (int64_t)want;
+        at += (int64_t)want;
         if (i == final || left <= 0)
             break;
     }
-    ok = ok && EVP_DigestFinal_ex(md, out, &ol) == 1 && ol == 32 && puddle_fd_seek(fd, off) == off;
+    ok = ok && EVP_DigestFinal_ex(md, out, &ol) == 1 && ol == 32;
     EVP_MD_CTX_free(md);
     free(buf);
     free(sealed);
@@ -376,8 +377,8 @@ size_t puddle_router_handle(const puddle_router *r, const puddle_request *req, i
     puddle_big big;
     size_t n = puddle_router_handle_big(r, req, owner_ok, body, body_len, out, cap, status, &big);
     if (big.has_file) { /* read into `out` too, if it fits */
-        int64_t got = n && n + (size_t)big.file_len <= cap ? puddle_fd_read(big.fd, out + n, (size_t)big.file_len) : -1;
-        puddle_fd_close(big.fd);
+        int64_t got = n && n + (size_t)big.file_len <= cap ? puddle_reader_read(big.reader, big.file_off, out + n, (size_t)big.file_len) : -1;
+        puddle_reader_close(big.reader);
         if (got == big.file_len) {
             n += (size_t)got;
         } else {
@@ -590,7 +591,7 @@ run:
             snprintf(nonce, sizeof nonce, "%s", again.nonce);
     }
     if (blob.has_file && (st < 200 || st > 299)) { /* opened, then refused (or thrown): not sent */
-        puddle_fd_close(blob.fd);
+        puddle_reader_close(blob.reader);
         blob.has_file = 0;
     }
     if (blob.has_file) { /* a file on disk: headers here, the bytes read and sent after them */
@@ -598,7 +599,7 @@ run:
         int part = st == 200 ? puddle_http_range(req->range, blob.file_size, &off, &len) : 0;
         char hdr[400 + PUDDLE_RECEIPT_MAX + 32];
         if (part < 0) {
-            puddle_fd_close(blob.fd);
+            puddle_reader_close(blob.reader);
             snprintf(hdr, sizeof hdr, "Content-Range: bytes */%lld\r\n", (long long)blob.file_size);
             *status = 416;
             static const char gone[] = "{\"error\":\"range_not_satisfiable\"}";
@@ -617,11 +618,6 @@ run:
             off = (int64_t)first * PUDDLE_SEAL_RECORD;
             len = (end < blob.file_size ? end : blob.file_size) - off;
         }
-        if (puddle_fd_seek(blob.fd, off) != off) {
-            puddle_fd_close(blob.fd);
-            *status = 500;
-            return puddle_http_error(500, out, cap);
-        }
         int n = snprintf(hdr, sizeof hdr, "Accept-Ranges: bytes\r\nX-Content-Type-Options: nosniff\r\nCache-Control: %s\r\n",
                          blob.immutable && !as.on ? "private, max-age=31536000, immutable" : "no-store");
         if (part) /* sealed, the range given is the records' plaintext, which the caller cuts what it asked for out of */
@@ -635,9 +631,9 @@ run:
         }
         if (nonce[0]) { /* signed for exactly the bytes that go: hashed from disk (sealed, as they will be), then sent from where it was */
             char hash[65], receipt[PUDDLE_RECEIPT_MAX + 32];
-            int hr = as.on ? hash_sealed_range(blob.fd, off, len, as.key, *status, first, final, hash) : hash_file_range(blob.fd, off, len, hash);
+            int hr = as.on ? hash_sealed_range(blob.reader, off, len, as.key, *status, first, final, hash) : hash_file_range(blob.reader, off, len, hash);
             if (hr != 0) {
-                puddle_fd_close(blob.fd);
+                puddle_reader_close(blob.reader);
                 *status = 500;
                 return puddle_http_error(500, out, cap);
             }
@@ -647,12 +643,13 @@ run:
         const char *mime = as.on ? PUDDLE_SEALED_TYPE : blob.mime[0] ? blob.mime : "application/octet-stream";
         size_t hl = puddle_http_head(*status, mime, hdr, sent_len, out, cap);
         if (!hl) {
-            puddle_fd_close(blob.fd);
+            puddle_reader_close(blob.reader);
             *status = 500;
             return puddle_http_error(500, out, cap);
         }
         big->has_file = 1;
-        big->fd = blob.fd;
+        big->reader = blob.reader;
+        big->file_off = off;
         big->file_len = len;
         if (as.on) {
             big->sealed = 1;
@@ -714,7 +711,7 @@ int puddle_answer_media(const puddle_call *c, const char *hash)
     unsigned char *data;
     size_t len;
     char mime[40];
-    if (!c->ctx->config || puddle_media_read(c->ctx->config->data_dir, hash, PUDDLE_IMAGE_MAX_BYTES, &data, &len, mime) != 0)
+    if (!c->ctx->storage || puddle_media_read(c->ctx->storage, hash, PUDDLE_IMAGE_MAX_BYTES, &data, &len, mime) != 0)
         return 0;
     c->blob->data = data;
     c->blob->len = len;
@@ -722,18 +719,13 @@ int puddle_answer_media(const puddle_call *c, const char *hash)
     return 1;
 }
 
-int puddle_answer_file(const puddle_call *c, const char *path, const char *mime, int immutable)
+int puddle_answer_file(const puddle_call *c, puddle_reader *reader, const char *mime, int immutable)
 {
-    int fd = puddle_fd_open(path, PUDDLE_F_READ);
-    if (fd < 0)
+    if (!reader)
         return 0;
-    int64_t size = puddle_fd_size(fd);
-    if (size < 0) {
-        puddle_fd_close(fd);
-        return 0;
-    }
+    int64_t size = puddle_reader_size(reader);
     c->blob->has_file = 1;
-    c->blob->fd = fd;
+    c->blob->reader = reader;
     c->blob->file_size = size;
     c->blob->immutable = immutable;
     snprintf(c->blob->mime, sizeof c->blob->mime, "%s", mime && *mime ? mime : "application/octet-stream");

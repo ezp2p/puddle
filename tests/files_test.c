@@ -1,5 +1,6 @@
 #include "storage/files.h"
 #include "base/hash.h"
+#include "base/history.h"
 
 #include <fcntl.h>
 #include <ftw.h>
@@ -43,7 +44,46 @@ static int upload(puddle_files *f, const unsigned char *b, char id[65])
     return puddle_files_upload_finish(f, tok, id);
 }
 
-int main(void)
+/* Where a whole file is on disk, for checking it there: the file store hands out readers (puddle_files_reader), not paths. */
+/* The second time through, the files are kept encrypted (storage/storage.h): the history key remembered for each data folder
+ * just before it is opened. */
+static int g_keyed;
+static unsigned char g_hk[32];
+
+/* where a whole file is on disk: files/<id>, or with the key files/<the tag of its id> (storage/files.h) */
+static int file_path(const char *dir, puddle_files *f, const char *id, char *out, size_t cap)
+{
+    puddle_reader *rd = puddle_files_reader(f, id);
+    if (!rd)
+        return 1;
+    puddle_reader_close(rd);
+    char tag[PUDDLE_TAG_LEN + 1];
+    if (g_keyed && puddle_history_tag(g_hk, "file", id, tag) != 0)
+        return 1;
+    snprintf(out, cap, "%s/files/%s", dir, g_keyed ? tag : id);
+    return 0;
+}
+
+static puddle_files *open_files(const char *dir, char *err, size_t errlen)
+{
+    if (g_keyed)
+        puddle_storage_remember_history_key(dir, g_hk);
+    return puddle_files_open(dir, err, errlen);
+}
+
+/* the whole file, read through its reader */
+static unsigned char *read_whole(puddle_files *f, const char *id, size_t *n)
+{
+    puddle_reader *rd = puddle_files_reader(f, id);
+    if (!rd) return NULL;
+    *n = (size_t)puddle_reader_size(rd);
+    unsigned char *out = malloc(*n + 1);
+    if (out && puddle_reader_read(rd, 0, out, *n) != (int64_t)*n) { free(out); out = NULL; }
+    puddle_reader_close(rd);
+    return out;
+}
+
+static int run(void)
 {
     const char *base = getenv("TMPDIR");
     snprintf(root, sizeof root, "%s/puddle-files-XXXXXX", base ? base : "/tmp");
@@ -57,7 +97,7 @@ int main(void)
     char sender_dir[600], receiver_dir[600];
     snprintf(sender_dir, sizeof sender_dir, "%s/sender", root);
     snprintf(receiver_dir, sizeof receiver_dir, "%s/receiver", root);
-    puddle_files *s = puddle_files_open(sender_dir, err, sizeof err), *r = puddle_files_open(receiver_dir, err, sizeof err);
+    puddle_files *s = open_files(sender_dir, err, sizeof err), *r = open_files(receiver_dir, err, sizeof err);
     CHECK(s && r);
     if (!s || !r) return 1;
 
@@ -85,7 +125,7 @@ int main(void)
     }
     int64_t size, have;
     CHECK(puddle_files_state(s, id, &size, &have) == PUDDLE_FILE_WHOLE && size == (int64_t)SIZE && have == size);
-    CHECK(puddle_files_path(s, id, path, sizeof path) == 0 && strstr(path, id));
+    CHECK(file_path(sender_dir, s, id, path, sizeof path) == 0 && (g_keyed ? !strstr(path, id) : strstr(path, id) != NULL)); /* with the key, the id isn't in the name */
     CHECK(upload(s, b, again) == 0 && !strcmp(again, id));                                          /* the same bytes: the same file, kept once */
 
     /* ---- notes: lines kept with a file, and thrown away with it ---- */
@@ -116,15 +156,16 @@ int main(void)
         CHECK(puddle_files_upload_adopt(s, fd, SIZE - 1, tok, NULL) == -2);                        /* over the owner's limit */
         CHECK(puddle_files_upload_adopt(s, fd, 0, tok, &cloned) == 0 && (cloned == 0 || cloned == 1));
 #ifdef __APPLE__
-        CHECK(cloned == 1); /* APFS: a clone, taking no space */
+        CHECK(g_keyed || cloned == 1); /* APFS: a clone, taking no space (encrypted, it can only be a copy) */
 #endif
+        CHECK(!g_keyed || cloned == 0);
         close(fd);
         CHECK(puddle_files_upload_finish(s, tok, picked) == 0 && !strcmp(picked, id));            /* the same bytes, the same id */
         o = fopen(orig, "r+b");                                                                     /* edited afterwards */
         fputs("changed", o);
         fclose(o);
         remove(orig);                                                                               /* then thrown away */
-        CHECK(puddle_files_path(s, id, kept, sizeof kept) == 0);
+        CHECK(file_path(sender_dir, s, id, kept, sizeof kept) == 0);
         unsigned char *c0 = NULL;
         size_t l0 = 0;
         CHECK(puddle_files_read_chunk(s, id, 0, &c0, &l0) == 0 && l0 == PUDDLE_FILE_CHUNK && !memcmp(c0, b, l0)); /* unchanged */
@@ -141,7 +182,7 @@ int main(void)
         close(fd);
         CHECK(puddle_files_state(s, id2, NULL, NULL) == PUDDLE_FILE_WHOLE);
         struct stat st;
-        CHECK(puddle_files_path(s, id2, kept, sizeof kept) == 0 && stat(kept, &st) == 0 && (st.st_mode & 077) == 0); /* the owner's only */
+        CHECK(file_path(sender_dir, s, id2, kept, sizeof kept) == 0 && stat(kept, &st) == 0 && (st.st_mode & 077) == 0); /* the owner's only */
         CHECK(puddle_files_remove(s, id2) == 0);
         remove(orig);
         free(b2);
@@ -182,7 +223,7 @@ int main(void)
 
     /* stopped here: a restart picks up where it was */
     puddle_files_close(r);
-    r = puddle_files_open(receiver_dir, err, sizeof err);
+    r = open_files(receiver_dir, err, sizeof err);
     for (int64_t n; (n = puddle_files_fetch_next(r, id)) >= 0;) {
         CHECK(n == 0 || n == 2);
         CHECK(puddle_files_read_chunk(s, id, (uint32_t)n, &c, &clen) == 0 && puddle_files_fetch_put(r, id, (uint32_t)n, c, clen) == 0);
@@ -190,14 +231,32 @@ int main(void)
     }
     CHECK(puddle_files_fetch_finish(r, id) == 0);
     CHECK(puddle_files_state(r, id, &size, &have) == PUDDLE_FILE_WHOLE && have == (int64_t)SIZE);
-    CHECK(puddle_files_path(r, id, path, sizeof path) == 0);
+    CHECK(file_path(receiver_dir, r, id, path, sizeof path) == 0);
     {
-        FILE *fp = fopen(path, "rb");
-        unsigned char *got = malloc(SIZE + 1);
-        size_t n = fp ? fread(got, 1, SIZE + 1, fp) : 0;
-        if (fp) fclose(fp);
-        CHECK(n == SIZE && memcmp(got, b, SIZE) == 0);                                              /* exactly what was sent */
+        size_t n = 0;
+        unsigned char *got = read_whole(r, id, &n);
+        CHECK(got && n == SIZE && memcmp(got, b, SIZE) == 0);                                       /* exactly what was sent */
         free(got);
+        puddle_reader *rd = puddle_files_reader(r, id);                                             /* and any part of it */
+        unsigned char part[100];
+        CHECK(rd && puddle_reader_read(rd, PUDDLE_FILE_CHUNK + 65530, part, sizeof part) == (int64_t)sizeof part &&
+              !memcmp(part, b + PUDDLE_FILE_CHUNK + 65530, sizeof part));
+        CHECK(rd && puddle_reader_read(rd, SIZE - 10, part, sizeof part) == 10 && !memcmp(part, b + SIZE - 10, 10));
+        if (rd) puddle_reader_close(rd);
+        FILE *fp = fopen(path, "rb");                                                               /* on disk */
+        unsigned char *raw = malloc(SIZE + 4096);
+        n = fp ? fread(raw, 1, SIZE + 4096, fp) : 0;
+        if (fp) fclose(fp);
+        if (g_keyed) {
+            CHECK(n == 40 + SIZE + 40 * 32 && !memcmp(raw, "PDLB", 4)); /* a header, then 40 frames: as if written whole */
+            int seen = 0;
+            for (size_t i = 0; i + 64 <= n && !seen; i += 64)
+                seen = memcmp(raw + i, b + i, 64) == 0;
+            CHECK(!seen);
+        } else {
+            CHECK(n == SIZE && !memcmp(raw, b, SIZE));
+        }
+        free(raw);
     }
     unsigned char *list2;
     uint32_t count2;
@@ -213,7 +272,7 @@ int main(void)
     }
     CHECK(puddle_files_remove(r, id) == 0 && puddle_files_state(r, id, NULL, NULL) == PUDDLE_FILE_ABSENT);
     CHECK(puddle_files_remove(r, id) == 0);
-    CHECK(puddle_files_state(r, "nothex", NULL, NULL) == PUDDLE_FILE_ABSENT && puddle_files_path(r, "../etc", path, sizeof path) == 1);
+    CHECK(puddle_files_state(r, "nothex", NULL, NULL) == PUDDLE_FILE_ABSENT && puddle_files_reader(r, "../etc") == NULL);
 
     /* ---- a file stays while a message carries it ---- */
     {
@@ -255,5 +314,15 @@ int main(void)
     puddle_files_close(r);
     free(b);
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
+    return 0;
+}
+
+int main(void)
+{
+    if (run() != 0) return 2;
+    g_keyed = 1;
+    for (int i = 0; i < 32; i++) g_hk[i] = (unsigned char)(200 - i);
+    if (run() != 0) return 2;
+    puddle_storage_remember_history_key(NULL, NULL);
     return failures ? 1 : 0;
 }

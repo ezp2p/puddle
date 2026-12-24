@@ -9,6 +9,7 @@
 #include "storage/files.h"
 #include "storage/media.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -32,7 +33,7 @@ static Error failure(const char *code)
 {
     if (!strcmp(code, "no_pond") || !strcmp(code, "no_channel") || !strcmp(code, "no_profile"))
         return Error(404, code);
-    if (!strcmp(code, "bad_text") || !strcmp(code, "bad_query"))
+    if (!strcmp(code, "bad_text") || !strcmp(code, "bad_query") || !strcmp(code, "bad_reply"))
         return Error(400, code);
     if (!strcmp(code, "files_off") || !strcmp(code, "too_large") || !strcmp(code, "no_file"))
         return Error(409, code); /* the Pond takes no files, or not one this large; or it is not here whole */
@@ -210,10 +211,19 @@ static int send_message(const puddle_call *c, puddle_jw *w)
         list = buf.substr(0, puddle_jw_finish(&fw));
     }
     int64_t ch = channelOf(c);
+    /* protocol 15: the message in the channel it answers */
+    int64_t reply_to = 0;
+    if (b.has("reply_to")) {
+        reply_to = b.optInt("reply_to").value_or(0);
+        if (reply_to < 1)
+            throw Error::badRequest("bad_reply");
+        if (!puddle_ponds_has_feature(pondsOf(c), puddle_param(c, "pond"), "replies"))
+            throw Error(409, "no_replies");
+    }
     const char *code = "internal";
     if (!c->ctx->courier || !c->ctx->courier->pond_send ||
         c->ctx->courier->pond_send(c->ctx, puddle_param(c, "pond"), ch, text.c_str(), list.empty() ? nullptr : list.c_str(), list.size(),
-                                   &code) != 0)
+                                   reply_to, &code) != 0)
         throw failure(code);
     puddle_jw_object(w);
     puddle_jw_flag(w, "sent", 1);
@@ -254,12 +264,9 @@ static int ask(const puddle_call *c, const char *method, const std::string &targ
     return status;
 }
 
-static int relay(const puddle_call *c, const char *method, const std::string &target, const std::string &body, std::string *answer = nullptr)
+/* Answer the owner with what the Pond said */
+static int relay_text(const puddle_call *c, int status, const std::string &text)
 {
-    std::string text;
-    int status = ask(c, method, target, body, text);
-    if (answer)
-        *answer = text;
     if (status == 204 || text.empty())
         return 204;
     c->blob->data = (unsigned char *)malloc(text.size());
@@ -269,6 +276,15 @@ static int relay(const puddle_call *c, const char *method, const std::string &ta
     c->blob->len = text.size();
     snprintf(c->blob->mime, sizeof c->blob->mime, "application/json");
     return status;
+}
+
+static int relay(const puddle_call *c, const char *method, const std::string &target, const std::string &body, std::string *answer = nullptr)
+{
+    std::string text;
+    int status = ask(c, method, target, body, text);
+    if (answer)
+        *answer = text;
+    return relay_text(c, status, text);
 }
 
 /* The body as sent, if it is a JSON object (the Pond checks what is in it); "{}" for none. */
@@ -320,7 +336,7 @@ static int set_picture(const puddle_call *c, const std::string &target)
     unsigned char *bytes = nullptr;
     size_t len = 0;
     char mime[40];
-    int r = puddle_media_read(c->ctx->config->data_dir, hash.c_str(), PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime);
+    int r = !c->ctx->storage ? 1 : puddle_media_read(c->ctx->storage, hash.c_str(), PUDDLE_POND_PICTURE_MAX, &bytes, &len, mime);
     if (r == 1)
         throw Error::notFound("no_picture");
     if (r != 0)
@@ -524,6 +540,153 @@ static std::string same_route(const puddle_call *c)
     return "/pond/v1/" + path.substr(prefix.size());
 }
 static int pass_get(const puddle_call *c, puddle_jw *) { return relay(c, "GET", same_route(c), ""); }
+
+/* ---- editing and deleting messages, and the message log (protocol 14; docs/ponds.md, "Editing and deleting") ---- */
+
+static std::string message_route(const puddle_call *c, const char *verb)
+{
+    return "/pond/v1/channels/" + std::to_string(channelOf(c)) + "/messages/" + puddle_param(c, "message") + "/" + verb;
+}
+
+static void need_edits(const puddle_call *c)
+{
+    if (!puddle_ponds_has_feature(pondsOf(c), puddle_param(c, "pond"), "message_edits"))
+        throw Error(409, "no_edits"); /* an older Pond: messages can't be edited or deleted there */
+}
+
+/* {body?, files?}: the new text, and the ids of the files it keeps (an edit only drops files). Answers the message as it now
+ * reads, and keeps it so. */
+static int edit_message(const puddle_call *c, puddle_jw *)
+{
+    need_edits(c);
+    Body b(c);
+    std::string out = "{";
+    if (b.has("body")) {
+        /* empty only for a message that keeps a file: the Pond says if it does */
+        std::string text = b.string("body", 64 * 1024);
+        if (!text.empty() && !puddle_message_body_ok(text.data(), text.size()))
+            throw Error::badRequest("bad_body", "a message is 1 to 4000 characters of text, with no control characters");
+        std::string buf(text.size() * 6 + 32, '\0');
+        puddle_jw jw;
+        puddle_jw_init(&jw, buf.data(), buf.size());
+        puddle_jw_object(&jw);
+        puddle_jw_str(&jw, "text", text.c_str());
+        puddle_jw_end_object(&jw);
+        std::string one = buf.substr(0, puddle_jw_finish(&jw));
+        out += one.substr(1, one.size() - 2);
+    }
+    if (b.has("files")) {
+        puddle_span arr = b.raw("files"), item;
+        size_t cur = 0;
+        std::string ids;
+        char fid[PUDDLE_FILE_ID_LEN + 1];
+        int r, n = 0;
+        while ((r = puddle_json_array_next(arr, &cur, &item)) == 1) {
+            if (puddle_json_string(item, fid, sizeof fid) != 0 || !puddle_file_id_valid(fid) || ++n > 10)
+                throw Error::badRequest("bad_file");
+            ids += (ids.empty() ? "\"" : ",\"") + std::string(fid) + "\"";
+        }
+        if (r != 0)
+            throw Error::badRequest("bad_file");
+        out += (out.size() > 1 ? ",\"files\":[" : "\"files\":[") + ids + "]";
+    }
+    out += "}";
+    std::string said;
+    int status = ask(c, "POST", message_route(c, "edit"), out, said);
+    if (status != 200)
+        return relay_text(c, status, said);
+    const char *pond = puddle_param(c, "pond");
+    puddle_ponds_edited(pondsOf(c), pond, said.data(), said.size());
+    puddle_pond_file_writer files = {write_file, (void *)c};
+    return big_json(c, 200, [&](puddle_jw *jw) { return puddle_ponds_write_message(said.data(), said.size(), jw, &files); });
+}
+
+/* Deleting: our own, or anyone's where we may manage messages. Kept no more here once the Pond has said yes. */
+static int delete_message(const puddle_call *c, puddle_jw *)
+{
+    need_edits(c);
+    std::string said;
+    int status = ask(c, "POST", message_route(c, "delete"), "", said); /* the Pond takes no body here */
+    if (status != 204)
+        return relay_text(c, status, said);
+    puddle_ponds_deleted(pondsOf(c), puddle_param(c, "pond"), channelOf(c), strtoll(puddle_param(c, "message"), nullptr, 10));
+    return 204;
+}
+
+static int purge_message(const puddle_call *c, puddle_jw *)
+{
+    need_edits(c);
+    return relay(c, "POST", message_route(c, "purge"), "");
+}
+
+/* One message with every text it had (for whoever may view the log there), its files as a message's */
+static int message_versions(const puddle_call *c, puddle_jw *)
+{
+    need_edits(c);
+    std::string said;
+    int status = ask(c, "GET", message_route(c, "versions"), "", said);
+    if (status != 200)
+        return relay_text(c, status, said);
+    puddle_pond_file_writer files = {write_file, (void *)c};
+    return big_json(c, 200, [&](puddle_jw *jw) { return puddle_ponds_write_log(said.data(), said.size(), 1, jw, &files); });
+}
+
+/* ?before=&limit=: the channel's edited and deleted messages, newest first */
+static int message_log(const puddle_call *c, puddle_jw *)
+{
+    need_edits(c);
+    static const char *const KEYS[] = {"before", "limit"};
+    char q[2][PUDDLE_QUERY_VALUE_MAX];
+    if (puddle_query_parse(c->req->target, KEYS, 2, q) != 0)
+        throw Error::badRequest("bad_query");
+    char *end;
+    int64_t before = *q[0] ? strtoll(q[0], &end, 10) : 0, limit = *q[1] ? strtoll(q[1], &end, 10) : 50;
+    if (before < 0 || limit < 1 || limit > 100)
+        throw Error::badRequest("bad_query");
+    std::string target = "/pond/v1/channels/" + std::to_string(channelOf(c)) + "/log?limit=" + std::to_string(limit);
+    if (before)
+        target += "&before=" + std::to_string(before);
+    std::string said;
+    int status = ask(c, "GET", target, "", said);
+    if (status != 200)
+        return relay_text(c, status, said);
+    puddle_pond_file_writer files = {write_file, (void *)c};
+    return big_json(c, 200, [&](puddle_jw *jw) { return puddle_ponds_write_log(said.data(), said.size(), 0, jw, &files); });
+}
+/* ---- reactions and mentions (protocol 15; docs/ponds.md, "Replies, reactions and mentions") ---- */
+
+/* {emoji}: add or take back our reaction. Answers the message's reactions as they are now, and keeps them so. */
+static int react(const puddle_call *c, bool add)
+{
+    if (!puddle_ponds_has_feature(pondsOf(c), puddle_param(c, "pond"), "reactions"))
+        throw Error(409, "no_reactions");
+    Body b(c);
+    std::string emoji = b.string("emoji", 64);
+    if (emoji.empty() || emoji.size() > 32 || std::any_of(emoji.begin(), emoji.end(), [](char ch) { return (unsigned char)ch < 0x80; }))
+        throw Error::badRequest("bad_emoji", "a reaction is one emoji");
+    std::string buf(emoji.size() * 6 + 32, '\0');
+    puddle_jw jw;
+    puddle_jw_init(&jw, buf.data(), buf.size());
+    puddle_jw_object(&jw);
+    puddle_jw_str(&jw, "emoji", emoji.c_str());
+    puddle_jw_end_object(&jw);
+    std::string said;
+    int status = ask(c, "POST", message_route(c, add ? "react" : "unreact"), buf.substr(0, puddle_jw_finish(&jw)), said);
+    if (status == 200)
+        puddle_ponds_reacted(pondsOf(c), puddle_param(c, "pond"), said.data(), said.size());
+    return relay_text(c, status, said);
+}
+static int react_message(const puddle_call *c, puddle_jw *) { return react(c, true); }
+static int unreact_message(const puddle_call *c, puddle_jw *) { return react(c, false); }
+
+/* The owner has seen the channel: its messages that mention us are no longer counted */
+static int channel_seen(const puddle_call *c, puddle_jw *)
+{
+    if (puddle_ponds_seen(pondsOf(c), puddle_param(c, "pond"), channelOf(c)) != 0)
+        throw Error::notFound("no_channel");
+    return 204;
+}
+
 static int pass_post(const puddle_call *c, puddle_jw *) { return relay(c, "POST", same_route(c), objectBody(c)); }
 static int admin_invites(const puddle_call *c, puddle_jw *) { return relay(c, "GET", "/pond/v1/admin/invites", ""); }
 static int admin_invite_create(const puddle_call *c, puddle_jw *) { return relay(c, "POST", "/pond/v1/admin/invites/create", objectBody(c)); }
@@ -543,6 +706,49 @@ static int leave_pond(const puddle_call *c, puddle_jw *)
         throw failure(code);
     return 204;
 }
+
+/* {"code": ...}: what the Pond's operator gave the owner to check a Pond that couldn't prove itself (pond#59) */
+static int trust_pond(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    std::string text = b.string("code", 256);
+    const char *code = "internal";
+    if (!c->ctx->courier || !c->ctx->courier->pond_trust || c->ctx->courier->pond_trust(c->ctx, puddle_param(c, "pond"), text.c_str(), &code) != 0) {
+        if (!strcmp(code, "bad_code"))
+            throw Error::badRequest(code);
+        if (!strcmp(code, "not_needed") || !strcmp(code, "other_pond") || !strcmp(code, "code_refused"))
+            throw Error(409, code);
+        throw failure(code);
+    }
+    return 204;
+}
+
+/* Unlocking a locked Pond (pond#60). May this Puddle, and does the Pond have its key: "no", "allowed", "set". */
+static int unlock_state(const puddle_call *c, puddle_jw *w)
+{
+    const char *pond = puddle_param(c, "pond");
+    if (puddle_ponds_conn(pondsOf(c), pond, nullptr) != 0)
+        throw Error::notFound("no_pond");
+    if (puddle_ponds_has_feature(pondsOf(c), pond, "unlock"))
+        return relay(c, "GET", "/pond/v1/unlock", "");
+    puddle_jw_object(w); /* an older Pond */
+    puddle_jw_str(w, "unlock", "no");
+    puddle_jw_end_object(w);
+    return 200;
+}
+
+static int unlock_call(const puddle_call *c, int (*fn)(puddle_ctx *, const char *, const char **))
+{
+    const char *code = "internal";
+    if (!fn || fn(c->ctx, puddle_param(c, "pond"), &code) != 0) {
+        if (!strcmp(code, "not_allowed") || !strcmp(code, "not_locked") || !strcmp(code, "no_key") || !strcmp(code, "unlock_refused"))
+            throw Error(409, code);
+        throw failure(code);
+    }
+    return 204;
+}
+static int unlock_setup(const puddle_call *c, puddle_jw *) { return unlock_call(c, c->ctx->courier ? c->ctx->courier->pond_unlock_setup : nullptr); }
+static int unlock_pond(const puddle_call *c, puddle_jw *) { return unlock_call(c, c->ctx->courier ? c->ctx->courier->pond_unlock : nullptr); }
 
 /* Choose which of the owner's profiles the Pond's members see. `profile: null`: none (they see only the id). */
 static int pond_profile(const puddle_call *c, puddle_jw *w)
@@ -681,8 +887,22 @@ const puddle_route puddle_pond_api_routes[] = {
     { "GET",  POND "/channels/{channel:num}/messages",            PUDDLE_AUTH_OWNER, 0,     channel_messages, NULL },
     { "POST", POND "/channels/{channel:num}/messages/send",       PUDDLE_AUTH_OWNER, 40000, send_message,     NULL },
     { "POST", POND "/channels/{channel:num}/messages/{message:num}/files/{file:event}/download", PUDDLE_AUTH_OWNER, 64, fetch_file, NULL },
+    /* protocol 14: editing and deleting messages, and the message log */
+    { "POST", POND "/channels/{channel:num}/messages/{message:num}/edit", PUDDLE_AUTH_OWNER, 40000, edit_message,  NULL },
+    { "POST", POND "/channels/{channel:num}/messages/{message:num}/delete", PUDDLE_AUTH_OWNER, 64,  delete_message, NULL },
+    { "POST", POND "/channels/{channel:num}/messages/{message:num}/purge", PUDDLE_AUTH_OWNER, 64,   purge_message,  NULL },
+    { "GET",  POND "/channels/{channel:num}/messages/{message:num}/versions", PUDDLE_AUTH_OWNER, 0, message_versions, NULL },
+    { "GET",  POND "/channels/{channel:num}/log",                 PUDDLE_AUTH_OWNER, 0,     message_log,      NULL },
+    /* protocol 15: reactions, and the mentions seen */
+    { "POST", POND "/channels/{channel:num}/messages/{message:num}/react", PUDDLE_AUTH_OWNER, 256, react_message, NULL },
+    { "POST", POND "/channels/{channel:num}/messages/{message:num}/unreact", PUDDLE_AUTH_OWNER, 256, unreact_message, NULL },
+    { "POST", POND "/channels/{channel:num}/seen",                PUDDLE_AUTH_OWNER, 0,     channel_seen,     NULL },
     { "POST", POND "/profile",                                    PUDDLE_AUTH_OWNER, 128,   pond_profile,     NULL },
     { "POST", POND "/leave",                                      PUDDLE_AUTH_OWNER, 64,    leave_pond,       NULL },
+    { "POST", POND "/trust",                                      PUDDLE_AUTH_OWNER, 512,   trust_pond,       NULL },
+    { "GET",  POND "/unlock",                                     PUDDLE_AUTH_OWNER, 0,     unlock_state,     NULL },
+    { "POST", POND "/unlock/setup",                               PUDDLE_AUTH_OWNER, 64,    unlock_setup,     NULL },
+    { "POST", POND "/unlock",                                     PUDDLE_AUTH_OWNER, 64,    unlock_pond,      NULL },
     { "POST", POND "/offer/accept",                               PUDDLE_AUTH_OWNER, 64,    accept_offer,     NULL },
     { "POST", POND "/offer/decline",                              PUDDLE_AUTH_OWNER, 64,    decline_offer,    NULL },
     { "POST", POND "/admin/pond",                                 PUDDLE_AUTH_OWNER, 8192,  admin_pond,       NULL },

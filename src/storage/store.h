@@ -1,12 +1,15 @@
 #ifndef PUDDLE_STORE_H
 #define PUDDLE_STORE_H
 
-/* Chat storage: one append-only log per chat, split into one file per UTC day.
- * See docs/storage.md. Thread-safe (one lock per store). Nothing here is
- * signed or encrypted yet: `sig` is stored as given and not verified. */
+/* Chat storage: one append-only log per chat, split into one file per UTC day: chats/<chat>/<YYYY-MM-DD>.jsonl, kept
+ * through storage (storage/storage.h). Once it has the history key, those are encrypted, and <chat> is the tag of the chat's
+ * id rather than the id; a chat kept before then is still read from the folder named by its id. See docs/storage.md.
+ * Thread-safe (one lock per store). `sig` is stored as given and not verified here. */
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "storage/storage.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,6 +52,8 @@ typedef struct puddle_store puddle_store;
 /* Create the data directory if needed and lock it. A second open of the same
  * directory (another Puddle running) fails. NULL + message in `err` on failure. */
 puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen);
+/* The same, keeping the chats in `st` (the caller's, open for as long as the store is); `data_dir` is the folder it locks. */
+puddle_store *puddle_store_open_with(puddle_storage *st, const char *data_dir, char *err, size_t errlen);
 void puddle_store_close(puddle_store *s);
 
 enum { PUDDLE_APPEND_NEW = 0, PUDDLE_APPEND_DUPLICATE = 1 };
@@ -83,6 +88,14 @@ int puddle_store_chunks(puddle_store *s, const char *chat_id, puddle_chunk_list 
 
 /* How many chats are currently held in memory (for tests and diagnostics). */
 size_t puddle_store_loaded_chats(puddle_store *s);
+
+/* Chats kept before the history key was given, in folders named by their ids ("chats/<id>"): how many there are (0 without the
+ * key). Moving them puts each in its tag's folder (storage/migrate.h): a whole folder in one step, or, when the tag's folder
+ * has some of it already, a file at a time, a day in both merged with each record once. A step a crash cuts off is taken again
+ * on the next run, without losing or doubling a record. `step(user)` (may be NULL) is called after each step; nonzero stops.
+ * 0 all moved, 1 stopped, -1 error. (What is loaded stays right: the records are the same, wherever they are kept.) */
+size_t puddle_store_legacy_chats(puddle_store *s);
+int puddle_store_move_legacy_chats(puddle_store *s, int (*step)(void *user), void *user);
 
 #ifdef __cplusplus
 }

@@ -61,11 +61,28 @@ add_library(puddle_platform STATIC
 # The one place the OS is chosen: each file in src/platform/ ends in _posix or _windows.
 if(WIN32)
   target_sources(puddle_platform PRIVATE src/platform/fs_windows.cpp src/platform/net_windows.cpp
-                 src/platform/paths_windows.cpp src/platform/process_windows.cpp)
-  target_link_libraries(puddle_platform PUBLIC ws2_32)
+                 src/platform/paths_windows.cpp src/platform/process_windows.cpp src/platform/keychain_windows.cpp)
+  target_link_libraries(puddle_platform PUBLIC ws2_32 crypt32)
 else()
   target_sources(puddle_platform PRIVATE src/platform/fs_posix.cpp src/platform/net_posix.cpp
-                 src/platform/paths_posix.cpp src/platform/process_posix.cpp)
+                 src/platform/paths_posix.cpp src/platform/process_posix.cpp src/platform/keychain_posix.cpp)
+endif()
+# The OS's keychain (platform/keychain.h): the macOS Keychain; on Linux the Secret Service through libsecret, when it is there
+# (without it a Puddle unlocks with a passphrase or a container secret instead).
+if(APPLE)
+  target_link_libraries(puddle_platform PUBLIC "-framework Security" "-framework CoreFoundation")
+elseif(NOT WIN32 AND NOT ANDROID)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
+  endif()
+  if(LIBSECRET_FOUND)
+    target_link_libraries(puddle_platform PRIVATE PkgConfig::LIBSECRET)
+    target_compile_definitions(puddle_platform PRIVATE PUDDLE_HAVE_LIBSECRET)
+    message(STATUS "keychain: the Secret Service, through libsecret")
+  else()
+    message(STATUS "keychain: none (no libsecret-1); unlocking by passphrase or container secret")
+  endif()
 endif()
 target_include_directories(puddle_platform PUBLIC src)
 
@@ -76,10 +93,11 @@ add_library(puddle_base STATIC
   src/base/text.cpp)
 target_link_libraries(puddle_base PUBLIC puddle_platform puddle_proto OpenSSL::Crypto Threads::Threads)
 
-# storage: the chat logs and media on disk
+# storage: everything kept in the data folder (storage.h), the chat logs, chat files and media
 add_library(puddle_storage STATIC
   src/storage/storage.cpp
   src/storage/files.cpp
+  src/storage/migrate.cpp
   src/storage/media.cpp
   src/storage/store.cpp)
 target_link_libraries(puddle_storage PUBLIC puddle_base)
@@ -89,10 +107,13 @@ add_library(puddle_core STATIC
   src/core/auth.cpp
   src/core/config.cpp
   src/core/context.cpp
+  src/core/account.cpp
+  src/core/account_import.cpp
   src/core/conversations.cpp
   src/core/delivery.cpp
   src/core/group.cpp
   src/core/identity.cpp
+  src/core/keyring.cpp
   src/core/levee.cpp
   src/core/link.cpp
   src/core/outbox.cpp
@@ -199,7 +220,9 @@ add_library(puddle_service STATIC
   src/service/levee.cpp
   src/service/main.cpp
   src/service/routes.cpp
-  src/service/server.cpp)
+  src/service/server.cpp
+  src/service/unlock.cpp
+  src/service/locked.cpp)
 target_link_libraries(puddle_service PUBLIC puddle_api puddle_federation)
 
 # --- puddled: headless service (systemd --user, launchd, ...) -----------------
@@ -322,6 +345,9 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/Main.qml
         src/gui/qml/setup/Setup.qml
         src/gui/qml/setup/Pair.qml
+        src/gui/qml/setup/Unlock.qml
+        src/gui/qml/setup/PhoneUnlock.qml
+        src/gui/qml/setup/Starting.qml
         src/gui/qml/setup/Welcome.qml
         src/gui/qml/shell/CallBar.qml
         src/gui/qml/shell/VoicePanel.qml
@@ -340,10 +366,13 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/shell/PondShopPane.qml
         src/gui/qml/dialogs/NewConversationDialog.qml
         src/gui/qml/dialogs/JoinPondDialog.qml
+        src/gui/qml/dialogs/TrustPondDialog.qml
         src/gui/qml/dialogs/HandOverDialog.qml
         src/gui/qml/dialogs/ProfileDialog.qml
         src/gui/qml/chat/ChatPage.qml
         src/gui/qml/chat/PondPage.qml
+        src/gui/qml/chat/MessageLog.qml
+        src/gui/qml/chat/EmojiPicker.qml
         src/gui/qml/chat/PageView.qml
         src/gui/qml/chat/MediaTile.qml
         src/gui/qml/components/WrapRadio.qml
@@ -497,18 +526,30 @@ if(PUDDLE_BUILD_TESTS)
 enable_testing()
 # Each layer of src/ includes only the layers it may (tests/layers.cmake).
 add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/layers.cmake)
+# Nothing outside storage/ builds a path into the data folder (tests/data_paths.cmake).
+add_test(NAME data_paths COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/data_paths.cmake)
 
-foreach(t http json seal backup levee store storage files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall)
+foreach(t http json seal backup levee store storage migrate account keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
   add_executable(${t}_test tests/${t}_test.c)
   target_link_libraries(${t}_test PRIVATE puddle_service)
   add_test(NAME ${t} COMMAND ${t}_test)
   # fill new and freed heap memory with garbage, so reading memory nobody wrote shows up as a failure
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165")
 endforeach()
+add_executable(locked_test tests/locked_test.cpp)
+target_link_libraries(locked_test PRIVATE puddle_service)
+add_test(NAME locked COMMAND locked_test)
 # call and groupcall skip (77) when built without libdatachannel
 set_tests_properties(call groupcall PROPERTIES SKIP_RETURN_CODE 77)
 # The Puddle Protocol's vectors, from the submodule third_party/protocol (or PUDDLE_PROTOCOL_DIR)
 target_compile_definitions(protocol_vectors_test PRIVATE PUDDLE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
+# No test touches the system keychain of whoever runs it (platform/keychain.h): keyring_test tries it only when asked
+# (PUDDLE_TEST_KEYCHAIN=1).
+get_property(puddle_all_tests DIRECTORY PROPERTY TESTS)
+if(puddle_all_tests)
+  set_property(TEST ${puddle_all_tests} APPEND PROPERTY ENVIRONMENT "PUDDLE_NO_KEYCHAIN=1")
 endif()
 
 install(FILES dist/puddled.service DESTINATION share/puddle)

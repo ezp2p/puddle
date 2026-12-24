@@ -80,6 +80,7 @@ Popup {
     function confirmAsk(title, text, action, then) { confirm.ask(title, text, action, then) }
     onOpened: {
         overview.reset()
+        ponds.loadUnlock()
         madeLink = ""
         if (section === "bans") ponds.loadBans()
         if (section === "invites") ponds.loadInvites()
@@ -409,6 +410,27 @@ Popup {
                                     onClicked: settings.ponds.saveOverview(nameField.text, descField.text)
                                 }
                                 Button { text: qsTr("Reset"); enabled: overview.changed; onClicked: overview.reset() }
+                            }
+                        }
+                        // the Pond's admin lets us unlock it when it starts locked (pond#60)
+                        SettingsGroup {
+                            id: unlockGroup
+                            objectName: "pondUnlock"
+                            title: qsTr("Unlocking")
+                            Layout.fillWidth: true
+                            visible: settings.ponds.unlockState === "allowed" || settings.ponds.unlockState === "set"
+                            readonly property bool ready: settings.ponds.unlockState === "set" && settings.ponds.canUnlock
+                            Label {
+                                text: unlockGroup.ready ? qsTr("This Puddle can unlock this Pond after it restarts.")
+                                                   : qsTr("This Pond is locked each time it restarts. Its admin lets you unlock it from this Puddle.")
+                                wrapMode: Text.Wrap; opacity: 0.7; font.pixelSize: 12
+                                Layout.fillWidth: true; Layout.maximumWidth: 520
+                            }
+                            PrimaryButton {
+                                objectName: "setUpUnlock"
+                                visible: !unlockGroup.ready
+                                text: qsTr("Let this Puddle unlock it")
+                                onClicked: settings.ponds.setUpUnlock()
                             }
                         }
                     }

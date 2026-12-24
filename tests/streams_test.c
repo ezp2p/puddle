@@ -1,4 +1,5 @@
 #include "core/streams.h"
+#include "core/account.h"
 
 #include "core/phrase.h"
 
@@ -74,11 +75,28 @@ static puddle_streams *open_streams(void)
     return s;
 }
 
-static void write_file(const char *path, const char *text)
+/* A record as kept in the account log (core/account.h), read or changed behind the Puddle's back, as a damaged or tampered
+ * one would be: NULL if there is none. */
+static char *rec_get(const char *kind, const char *key)
 {
-    FILE *f = fopen(path, "wb");
-    fputs(text, f);
-    fclose(f);
+    char err[300], *text = NULL;
+    size_t n;
+    puddle_storage *st = puddle_storage_open_files(data_dir(), err, sizeof err);
+    if (puddle_account_get(puddle_account_of(st), kind, key, &text, &n) != 0)
+        text = NULL;
+    puddle_storage_close(st);
+    return text;
+}
+
+static void rec_put(const char *kind, const char *key, const char *json)
+{
+    char err[300];
+    puddle_storage *st = puddle_storage_open_files(data_dir(), err, sizeof err);
+    if (json)
+        CHECK(puddle_account_put(puddle_account_of(st), kind, key, json, strlen(json)) == 0);
+    else
+        CHECK(puddle_account_remove(puddle_account_of(st), kind, key) == 0);
+    puddle_storage_close(st);
 }
 
 /* ---- update ---- */
@@ -313,10 +331,8 @@ int main(void)
     s = open_streams();
     CHECK(puddle_streams_access(s) == PUDDLE_ACCESS_CLOSED);
     {
-        char path[900];
-        snprintf(path, sizeof path, "%s/state/access-policy", data_dir());
-        write_file(path, "banana\n");
         puddle_streams_close(s);
+        rec_put("setting", "access-policy", "{\"value\":\"banana\"}");
         s = open_streams();
         CHECK(puddle_streams_access(s) == PUDDLE_ACCESS_MANUAL); /* garbage means the default */
         puddle_access a;
@@ -365,32 +381,16 @@ int main(void)
     /* ---- damaged files cost one peer, not the Puddle ---- */
     puddle_streams_close(s);
     {
-        char path[900], other[900];
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", data_dir(), carol.uid);
-        write_file(path, "{this is not json");
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", data_dir(), bob.uid);
-        size_t n = 0;
-        FILE *f = fopen(path, "rb");
-        static char text[200000];
-        n = fread(text, 1, sizeof text - 1, f);
-        fclose(f);
-        text[n] = 0;
-        snprintf(other, sizeof other, "%s/state/streams/%s.json", data_dir(), alice.uid);
-        /* Alice's file with her id swapped for Bob's: the file name no longer matches what is inside */
-        FILE *g = fopen(other, "rb");
-        static char atext[300000];
-        size_t an = fread(atext, 1, sizeof atext - 1, g);
-        fclose(g);
-        atext[an] = 0;
-        char *p = strstr(atext, alice.uid);
+        rec_put("stream", carol.uid, "{\"v\":99}"); /* not a record this knows */
+        /* Alice's record with her id swapped for Bob's: its key no longer matches what is inside */
+        char *atext = rec_get("stream", alice.uid);
+        CHECK(atext != NULL);
+        char *p = atext ? strstr(atext, alice.uid) : NULL;
         CHECK(p != NULL);
         if (p) memcpy(p, bob.uid, PUDDLE_USER_ID_LEN);
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", data_dir(), alice.uid);
-        write_file(path, atext);
-        snprintf(path, sizeof path, "%s/state/streams/notanid.json", data_dir());
-        write_file(path, "{}");
-        snprintf(path, sizeof path, "%s/state/streams/.tmp-123", data_dir());
-        write_file(path, "garbage");
+        if (atext) rec_put("stream", alice.uid, atext);
+        free(atext);
+        rec_put("stream", "notanid", "{}");
     }
     s = open_streams();
     CHECK(s != NULL);
@@ -403,30 +403,20 @@ int main(void)
     /* a record whose chain was swapped for another person's chain is not trusted on load either */
     puddle_streams_close(s);
     {
-        char path[900];
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", data_dir(), bob.uid);
         puddle_stream rec;
         CHECK(puddle_stream_init(&rec, bob.uid, PUDDLE_STREAM_ACTIVE, T0) == 0);
         give_chain(&rec, &bob);
         s = open_streams();
         CHECK(puddle_streams_put(s, &rec, err, sizeof err) == 0);
         puddle_streams_close(s);
-        size_t n;
-        FILE *f = fopen(path, "rb");
-        static char text[300000];
-        n = fread(text, 1, sizeof text - 1, f);
-        fclose(f);
-        text[n] = 0;
-        puddle_identity_chain(carol.id, &n);
-        size_t cl;
-        char *cc = puddle_identity_chain(carol.id, &cl);
-        /* replace the first record's id inside the chain text: the chain no longer proves Bob's id */
-        char *q = strstr(text, "\"chain\"");
+        char *text = rec_get("stream", bob.uid);
+        /* change the first record's kind inside the chain text: the chain no longer proves Bob's id */
+        char *q = text ? strstr(text, "\"chain\"") : NULL;
         CHECK(q != NULL);
         char *r = q ? strstr(q, "inception") : NULL;
         if (r) r[0] = 'I';
-        write_file(path, text);
-        free(cc);
+        if (text) rec_put("stream", bob.uid, text);
+        free(text);
         puddle_stream_free(&rec);
         s = open_streams();
         CHECK(puddle_streams_get(s, bob.uid, &got) == 1);
@@ -470,11 +460,13 @@ int main(void)
     /* ---- several threads at once ---- */
     puddle_streams_close(s);
     {
-        char path[900];
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", data_dir(), bob.uid);
-        remove(path);
-        snprintf(path, sizeof path, "%s/state/blocks.tsv", data_dir());
-        remove(path);
+        rec_put("stream", bob.uid, NULL);
+        puddle_streams *b = open_streams();
+        puddle_block bl[8];
+        size_t nb = puddle_streams_blocked(b, bl, 8);
+        for (size_t i = 0; i < nb && i < 8; i++)
+            puddle_streams_unblock(b, bl[i].id, err, sizeof err);
+        puddle_streams_close(b);
         shared = open_streams();
         puddle_stream rec;
         CHECK(puddle_stream_init(&rec, alice.uid, PUDDLE_STREAM_ACTIVE, T0) == 0);

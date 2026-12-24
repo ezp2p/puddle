@@ -1,5 +1,6 @@
 #include "http/client.h"
 
+#include "core/auth.h"
 #include "core/levee.h"
 #include "base/log.h"
 
@@ -163,7 +164,12 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
     memset(&sealed, 0, sizeof sealed);
     char sig[800];
     puddle_reqsig mine;
-    if (o.seal_pub) {
+    memset(&mine, 0, sizeof mine);
+    sig[0] = '\0';
+    if (o.unsigned_request) {
+        o.seal_pub = NULL;
+        o.peer_pub = NULL;
+    } else if (o.seal_pub) {
         if (puddle_seal_request(me, method, target, body, body_len, peer_id, o.seal_pub, 0, &sealed) != 0) {
             why(out, PUDDLE_NET_FAILED, "cannot seal the request");
             return;
@@ -175,7 +181,7 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
         why(out, PUDDLE_NET_FAILED, "cannot sign the request");
         return;
     }
-    if (puddle_reqsig_parse(sig, &mine) != 0) {
+    if (!o.unsigned_request && puddle_reqsig_parse(sig, &mine) != 0) {
         puddle_sealed_request_free(&sealed);
         why(out, PUDDLE_NET_FAILED, "cannot sign the request");
         return;
@@ -234,7 +240,9 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
     /* whatever certificate it showed: TLS only carries this, and nothing here depends on which one (spec/09) */
 
     {
-        char head[4000], seal_line[200] = "", levee_lines[1600] = "";
+        char head[4000], sig_line[900] = "", seal_line[200] = "", levee_lines[1600] = "";
+        if (!o.unsigned_request)
+            snprintf(sig_line, sizeof sig_line, "%s: %s\r\n", o.sig_header ? o.sig_header : "X-Puddle-Signature", sig);
         if (o.seal_pub)
             snprintf(seal_line, sizeof seal_line, "X-Puddle-Seal: %s\r\n", sealed.seal);
         if (via)
@@ -242,10 +250,10 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
                      "X-Levee-Signature: %s\r\nX-Levee-To: %s\r\nX-Levee-Method: %s\r\nX-Levee-Target: %s\r\nX-Levee-Timeout: %d\r\n", outer,
                      addr->address, method, target, total_s > 60 ? 60 : total_s);
         int hn = snprintf(head, sizeof head,
-                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddle\r\n%s%s: %s\r\n%s%s"
+                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddle\r\n%s%s%s%s"
                           "Content-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
                           via ? "POST" : method, via ? "/levee/v1/send" : target, to->address, levee_lines,
-                          o.sig_header ? o.sig_header : "X-Puddle-Signature", sig, seal_line, o.extra_headers ? o.extra_headers : "",
+                          sig_line, seal_line, o.extra_headers ? o.extra_headers : "",
                           o.content_type ? o.content_type : o.seal_pub ? PUDDLE_SEALED_TYPE : "application/json", body ? body_len : 0);
         if (hn <= 0 || (size_t)hn >= sizeof head || ssl_send_all(ssl, head, (size_t)hn) != 0 ||
             (body && body_len && ssl_send_all(ssl, (const char *)body, body_len) != 0)) {
@@ -375,6 +383,10 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
             if (cc == PP_RECEIPT_OK) {
                 out->proof = PUDDLE_RECEIPT_OK;
                 out->custody = 1;
+                snprintf(out->custody_levee, sizeof out->custody_levee, "%s", o.peer_levee_id);
+                memcpy(out->custody_key, o.peer_levee_key, 32);
+                snprintf(out->custody_nonce, sizeof out->custody_nonce, "%s", mine.nonce);
+                memcpy(out->custody_hash, bh, sizeof out->custody_hash);
             } else {
                 puddle_log(PUDDLE_LOG_WARN, "a custody receipt from %s didn't check out (%d), so it isn't the Levee %.12s… names", addr->address, (int)cc,
                            peer_id);
@@ -446,22 +458,31 @@ done:
 
 /* ---- the owner, at a terminal on this computer ---- */
 
+static void local_request(const puddle_config *cfg, const char *token, const char *method, const char *target, const char *body,
+                          puddle_net_reply *out);
+
 void puddle_owner_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out)
 {
     memset(out, 0, sizeof *out);
-    char token[256] = "", path[PUDDLE_PATH_MAX + 32];
-    snprintf(path, sizeof path, "%s/state/owner-token", cfg->data_dir);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        why(out, PUDDLE_NET_FAILED, "cannot read %s: is this Puddle set up and running, and are you its user?", path);
+    char token[65];
+    if (puddle_auth_read_token(cfg->data_dir, token) != 0) {
+        why(out, PUDDLE_NET_FAILED, "cannot read the owner token in %s: is this Puddle set up and running, and are you its user?",
+            cfg->data_dir);
         return;
     }
-    size_t tn = fread(token, 1, sizeof token - 1, f);
-    fclose(f);
-    while (tn && (token[tn - 1] == '\n' || token[tn - 1] == '\r' || token[tn - 1] == ' '))
-        tn--;
-    token[tn] = '\0';
+    local_request(cfg, token, method, target, body, out);
+    OPENSSL_cleanse(token, sizeof token);
+}
 
+void puddle_open_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out)
+{
+    memset(out, 0, sizeof *out);
+    local_request(cfg, "", method, target, body, out);
+}
+
+static void local_request(const puddle_config *cfg, const char *token, const char *method, const char *target, const char *body,
+                          puddle_net_reply *out)
+{
     /* "every interface" is reached on loopback */
     const char *host = !strcmp(cfg->address, "0.0.0.0") || !cfg->address[0] ? "127.0.0.1" : !strcmp(cfg->address, "::") ? "::1" : cfg->address;
     puddle_address addr;
@@ -489,9 +510,9 @@ void puddle_owner_request(const puddle_config *cfg, const char *method, const ch
         char head[1024];
         size_t bl = body ? strlen(body) : 0;
         int hn = snprintf(head, sizeof head,
-                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddled\r\nAuthorization: Bearer %s\r\n"
+                          "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: puddled\r\n%s%s%s"
                           "Content-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-                          method, target, addr.address, token, bl);
+                          method, target, addr.address, *token ? "Authorization: Bearer " : "", token, *token ? "\r\n" : "", bl);
         if (hn <= 0 || (size_t)hn >= sizeof head || ssl_send_all(ssl, head, (size_t)hn) != 0 || (bl && ssl_send_all(ssl, body, bl) != 0)) {
             why(out, PUDDLE_NET_FAILED, "could not send the request to %s", addr.address);
             goto done;

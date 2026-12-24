@@ -30,6 +30,10 @@ int puddle_json_member(const char *json, size_t len, const char *key, puddle_spa
  * (objects) or puddle_json_string and puddle_json_int64. */
 int puddle_json_array_next(puddle_span array, size_t *cursor, puddle_span *item);
 
+/* Walk the members of a JSON object the same way: each call gives the next member's name (its exact text, quotes and all)
+ * and value. 1 a member, 0 the end, -1 malformed (or not an object). Duplicate names are not looked for. */
+int puddle_json_object_next(puddle_span object, size_t *cursor, puddle_span *key, puddle_span *val);
+
 /* Value helpers. 0 on success, -1 if the value is the wrong kind, out of range, or too long. */
 int puddle_json_int64(puddle_span v, int64_t *out);
 int puddle_json_string(puddle_span v, char *out, size_t cap); /* unescaped UTF-8, NUL-terminated */

@@ -7,6 +7,7 @@
 #include "base/json.h"
 #include "http/client.h"
 #include "storage/media.h"
+#include "base/history.h"
 #include "core/config.h"
 #include "core/outbox.h"
 #include "core/phrase.h"
@@ -66,17 +67,45 @@ static void *run_thread(void *arg)
     return NULL;
 }
 
+/* Every Puddle here keeps its data encrypted, under a history key of its own (storage/storage.h). */
+static void history_key_of(const char *name, unsigned char hk[32])
+{
+    size_t n = strlen(name);
+    for (int i = 0; i < 32; i++) hk[i] = (unsigned char)(name[(size_t)i % n] * 31 + i);
+}
+
+static const char *g_needle;
+static int g_found;
+static int grep_cb(const char *p, const struct stat *sb, int t, struct FTW *f)
+{
+    (void)f;
+    if (t != FTW_F || sb->st_size <= 0) return 0;
+    FILE *fp = fopen(p, "rb");
+    char *buf = malloc((size_t)sb->st_size);
+    size_t n = fp && buf ? fread(buf, 1, (size_t)sb->st_size, fp) : 0, k = strlen(g_needle);
+    if (fp) fclose(fp);
+    for (size_t i = 0; buf && i + k <= n && !g_found; i++) g_found = !memcmp(buf + i, g_needle, k);
+    free(buf);
+    return 0;
+}
+
+/* is `needle` anywhere in the files under `dir`, in the clear? */
+static int in_the_clear(const char *dir, const char *needle)
+{
+    g_needle = needle;
+    g_found = 0;
+    nftw(dir, grep_cb, 16, FTW_PHYS);
+    return g_found;
+}
+
 static int node_up(node *n)
 {
     char err[300];
-    n->srv = puddle_server_create(&n->cfg, err, sizeof err);
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    n->srv = puddle_server_create_unlocked(&n->cfg, hk, err, sizeof err);
     if (!n->srv) { fprintf(stderr, "%s: %s\n", n->name, err); return -1; }
-    char path[900];
-    snprintf(path, sizeof path, "%s/state/owner-token", n->cfg.data_dir);
-    FILE *f = fopen(path, "r");
-    if (!f || !fgets(n->token, sizeof n->token, f)) return -1;
-    fclose(f);
-    n->token[strcspn(n->token, "\r\n")] = 0;
+    snprintf(n->token, sizeof n->token, "%s", puddle_server_owner_token(n->srv));
     pthread_create(&n->th, NULL, run_thread, n);
     n->running = 1;
     return 0;
@@ -488,6 +517,28 @@ static int replace_in_file(const char *path, const char *from, const char *to)
     return 1;
 }
 
+/* Is that picture kept in a Puddle's data folder (storage/media.h)? */
+static int have_media(node *n, const char *hash)
+{
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    puddle_storage *st = puddle_storage_open_files(n->cfg.data_dir, NULL, 0);
+    if (st)
+        puddle_storage_set_history_key(st, hk);
+    int have = st && puddle_media_have(st, hash);
+    puddle_storage_close(st);
+    return have;
+}
+
+/* what a file's blobs are named on `n`'s disk: the tag of its id (storage/files.h) */
+static const char *file_name(node *n, const char *id)
+{
+    static char tag[PUDDLE_TAG_LEN + 1];
+    unsigned char hk[32];
+    history_key_of(n->name, hk);
+    return puddle_history_tag(hk, "file", id, tag) == 0 ? tag : id;
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -595,8 +646,8 @@ int main(void)
         puddle_profile_free(&am); puddle_profile_free(&aw); puddle_profile_free(&bm);
         int have_a = 0, have_b = 0;
         for (int i = 0; i < 200 && !(have_a && have_b); i++) {
-            have_a = puddle_media_have(bob.cfg.data_dir, ah_main);                                 /* Alice's picture is on Bob's machine */
-            have_b = puddle_media_have(alice.cfg.data_dir, bh_main);                               /* and Bob's on Alice's */
+            have_a = have_media(&bob, ah_main);                                 /* Alice's picture is on Bob's machine */
+            have_b = have_media(&alice, bh_main);                               /* and Bob's on Alice's */
             if (!(have_a && have_b)) usleep(50000);
         }
         CHECK(have_a && have_b);
@@ -608,12 +659,12 @@ int main(void)
         CHECK(get(&alice, "/api/v1/profiles") == 200 && json_has("Alice (work)") && json_has("\"color\":{\"colors\":[\"#336699\"]}") && json_has(ah_work));
 
         /* Alice shows Bob her work profile: he is told, learns of the new picture, and fetches it */
-        CHECK(!puddle_media_have(bob.cfg.data_dir, ah_work));
+        CHECK(!have_media(&bob, ah_work));
         snprintf(body2, sizeof body2, "{\"profile\":\"work\"}");
         CHECK(post(&alice, path_of("streams", bob.uid, "profile"), body2) == 200 && json_has("\"profile\":\"work\""));
         int seen = 0;
         for (int i = 0; i < 200 && !seen; i++) {
-            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && puddle_media_have(bob.cfg.data_dir, ah_work);
+            seen = get(&bob, "/api/v1/streams?state=active") == 200 && json_has("Alice (work)") && have_media(&bob, ah_work);
             if (!seen) usleep(50000);
         }
         CHECK(seen && json_has("#336699"));
@@ -1202,12 +1253,12 @@ int main(void)
         {
             char path[1200], reqs[400];
             node_down(&ivy);                                                                         /* Ivy loses it */
-            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, fid2);
+            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, file_name(&ivy, fid2));
             remove(path);
             strcat(path, ".chunks");
             remove(path);
             CHECK(node_up(&ivy) == 0);
-            snprintf(path, sizeof path, "%s/files/notes/%s", hal.cfg.data_dir, fid2);              /* and Hal sent it long ago */
+            snprintf(path, sizeof path, "%s/files/notes/%s", hal.cfg.data_dir, file_name(&hal, fid2)); /* and Hal sent it long ago */
             FILE *nf = fopen(path, "w");
             if (nf) { fprintf(nf, "served %s 1\n", ivy.uid); fclose(nf); }
             snprintf(url, sizeof url, "/api/v1/conversations/%s/messages/%s/files/%s/download", hal.uid, mid2, fid2);
@@ -1251,7 +1302,7 @@ int main(void)
             node_down(&ivy);
             ivy.cfg.files_max_size = 1 << 20;
             char path[1200];
-            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, fid2);                     /* not here, so it would be fetched */
+            snprintf(path, sizeof path, "%s/files/%s", ivy.cfg.data_dir, file_name(&ivy, fid2));                     /* not here, so it would be fetched */
             remove(path);
             strcat(path, ".chunks");
             remove(path);
@@ -1325,6 +1376,9 @@ int main(void)
         node_down(&hal); node_down(&ivy);
     }
 
+    CHECK(!in_the_clear(alice.cfg.data_dir, "hello Alice, it's Bob") && !in_the_clear(bob.cfg.data_dir, "hello Alice, it's Bob"));
+    CHECK(!in_the_clear(alice.cfg.data_dir, "hi Bob"));
+    CHECK(in_the_clear(alice.cfg.data_dir, "identity.inception")); /* (the check sees what is in the clear: her public chain) */
     node_down(&alice); node_down(&bob); node_down(&carol); node_down(&dave); node_down(&eve);
     rmtree(root);
     return failures ? 1 : 0;

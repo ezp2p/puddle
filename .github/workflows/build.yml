@@ -60,22 +60,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libssl-dev libyaml-dev \
-            libopus-dev libspeexdsp-dev libopenh264-dev \
+            libopus-dev libspeexdsp-dev libopenh264-dev libsecret-1-dev \
             libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libpulse0 file
 
-      - name: Qt (Linux desktop)
-        if: runner.os == 'Linux' && matrix.kind == 'desktop'
+      # Intel macOS too: Homebrew has no Intel packages of Qt any more, and building it and LLVM from source outlasts the job
+      - name: Qt (Linux and Intel macOS desktop)
+        if: (runner.os == 'Linux' && matrix.kind == 'desktop') || matrix.name == 'desktop-macos-intel'
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.10.*'
+          # Intel macOS: 6.11, as Homebrew gives Apple silicon; its tests passed there on 6.11 and failed on 6.10
+          version: ${{ runner.os == 'macOS' && '6.11.*' || '6.10.*' }}
           modules: 'qtmultimedia qtshadertools'
           cache: true
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install ninja openssl@3 libyaml qt opus speexdsp openh264  # opus: calls' sound in the window; speexdsp: its echo canceller; openh264: their video
+        # opus: calls' sound in the window; speexdsp: its echo canceller; openh264: their video
+        # Intel builds these from source (and takes Qt from the step above)
+        run: |
+          pkgs="ninja openssl@3 libyaml opus speexdsp openh264"
+          if [ "${{ matrix.name }}" != desktop-macos-intel ]; then pkgs="$pkgs qt"; fi
+          brew install $pkgs
 
       - name: libdatachannel (desktop)
         if: matrix.kind == 'desktop'
@@ -121,7 +128,12 @@ jobs:
         run: cmake --build build --parallel 4   # a bare --parallel is unlimited with Makefiles
 
       - name: Test
+        env:
+          QT_LOGGING_RULES: 'qt.network.ssl.warning=true;qt.tlsbackend.*=true'   # a failed test's output says why TLS didn't work
         run: |
+          # Qt from qt.io (Intel macOS) doesn't look where Homebrew keeps OpenSSL; the packaged app finds its own copy.
+          # Exported here, not in `env`: macOS drops DYLD_ variables when it starts /bin/bash.
+          if [ "${{ matrix.name }}" = desktop-macos-intel ]; then export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib"; fi
           # LD_LIBRARY_PATH: the Linux desktop's libdatachannel
           if ! LD_LIBRARY_PATH="$HOME/deps/lib" ctest --test-dir build --output-on-failure 2>&1 | tee test.log; then
             # which tests failed, and the end of what they said, as an annotation: readable without signing in for the log
@@ -145,7 +157,7 @@ jobs:
             desktop-macos-*)
               NAME="Puddle-$VERSION-${{ matrix.name }}"; NAME="${NAME/-desktop-/-}"
               mkdir -p "stage/$NAME"
-              "$(brew --prefix qt)/bin/macdeployqt" build/Puddle.app -qmldir=src/gui/qml || true  # noisy with Homebrew's split Qt
+              "${QT_ROOT_DIR:-$(brew --prefix qt)}/bin/macdeployqt" build/Puddle.app -qmldir=src/gui/qml || true  # noisy with Homebrew's split Qt
               # macdeployqt's own signature is invalid afterwards (macOS kills the app); re-sign ad hoc
               codesign --force --deep -s - build/Puddle.app
               codesign --verify --deep --strict build/Puddle.app

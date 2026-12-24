@@ -16,6 +16,11 @@ static int failures;
 
 static char root[512];
 
+/* The second time through, every store keeps its chats encrypted (storage/storage.h): the history key is remembered for each
+ * data folder as dir_for names it, just before it is opened. */
+static int g_keyed;
+static unsigned char g_hk[32];
+
 static int rm_cb(const char *p, const struct stat *sb, int t, struct FTW *f)
 {
     (void)sb; (void)t; (void)f;
@@ -29,6 +34,8 @@ static char *dir_for(const char *name)
 {
     static char path[600];
     snprintf(path, sizeof path, "%s/%s", root, name);
+    if (g_keyed)
+        puddle_storage_remember_history_key(path, g_hk);
     return path;
 }
 
@@ -55,6 +62,23 @@ static void sha256_hex(const char *data, size_t len, char out[65])
     EVP_Digest(data, len, md, &mdlen, EVP_sha256(), NULL);
     for (unsigned i = 0; i < mdlen; i++)
         sprintf(out + 2 * i, "%02x", md[i]);
+}
+
+/* where a chat's day file is on disk: under its id, or (keyed) the tag of its id */
+static void day_path(const char *name, const char *chat, const char *day, char *out, size_t cap)
+{
+    char folder[128];
+    snprintf(folder, sizeof folder, "%s", chat);
+    if (g_keyed) {
+        puddle_storage *st = puddle_storage_open_memory();
+        puddle_storage_set_history_key(st, g_hk);
+        puddle_storage_tag(st, "chat", chat, folder);
+        puddle_storage_close(st);
+    }
+    if (day)
+        snprintf(out, cap, "%s/chats/%s/%s.jsonl", dir_for(name), folder, day);
+    else
+        snprintf(out, cap, "%s/chats/%s", dir_for(name), folder);
 }
 
 static off_t file_size(const char *path)
@@ -86,9 +110,9 @@ static void test_basics_and_persistence(void)
 
     /* each UTC day is its own file, placed by the sender's ts */
     char path[700];
-    snprintf(path, sizeof path, "%s/chats/c1/2026-10-14.jsonl", dir_for("basic"));
+    day_path("basic", "c1", "2026-10-14", path, sizeof path);
     CHECK(file_size(path) > 0);
-    snprintf(path, sizeof path, "%s/chats/c1/2026-10-13.jsonl", dir_for("basic"));
+    day_path("basic", "c1", "2026-10-13", path, sizeof path);
     CHECK(file_size(path) > 0);
 
     /* chat order is (ts, id), not arrival order */
@@ -129,7 +153,7 @@ static void test_basics_and_persistence(void)
     CHECK(puddle_store_tail(s, "nochat", 5, &l, err, sizeof err) == 0 && l.count == 0);
     puddle_chunk_list cl;
     CHECK(puddle_store_chunks(s, "nochat", &cl, err, sizeof err) == 0 && cl.count == 0);
-    snprintf(path, sizeof path, "%s/chats/nochat", dir_for("basic"));
+    day_path("basic", "nochat", NULL, path, sizeof path);
     CHECK(access(path, F_OK) != 0);
     puddle_store_close(s);
 }
@@ -156,10 +180,13 @@ static void test_torn_tail(void)
     puddle_store_close(s);
 
     char path[700];
-    snprintf(path, sizeof path, "%s/chats/t1/2026-10-14.jsonl", dir_for("torn"));
+    day_path("torn", "t1", "2026-10-14", path, sizeof path);
     off_t good = file_size(path);
     FILE *f = fopen(path, "a");
-    fputs("{\"id\":\"deadbeef\",\"rts\":1,\"event\":{\"cha", f); /* a write cut short by a crash */
+    if (g_keyed) /* a frame cut short: its length says more than is there */
+        fwrite("\0\0\0\x50" "0123456789abcdef", 1, 20, f);
+    else
+        fputs("{\"id\":\"deadbeef\",\"rts\":1,\"event\":{\"cha", f); /* a write cut short by a crash */
     fclose(f);
     CHECK(file_size(path) > good);
 
@@ -192,14 +219,20 @@ static void test_corrupt_middle(void)
     puddle_store_close(s);
 
     char path[700];
-    snprintf(path, sizeof path, "%s/chats/k1/2026-10-14.jsonl", dir_for("corrupt"));
+    day_path("corrupt", "k1", "2026-10-14", path, sizeof path);
     FILE *f = fopen(path, "r+");
     char buf[4096];
     size_t n = fread(buf, 1, sizeof buf - 1, f);
     buf[n] = '\0';
-    char *p = strstr(buf, "second");
-    CHECK(p != NULL);
-    memcpy(p, "seXond", 6); /* same length, so only the hash notices */
+    if (g_keyed) { /* one byte of the second frame's ciphertext: that frame no longer opens */
+        CHECK(n > 100 && !memcmp(buf, "PDLB", 4));
+        size_t first = 4 + ((size_t)(unsigned char)buf[42] << 8 | (unsigned char)buf[43]);
+        buf[40 + first + 4 + 12 + 3] ^= 1;
+    } else {
+        char *p = strstr(buf, "second");
+        CHECK(p != NULL);
+        memcpy(p, "seXond", 6); /* same length, so only the hash notices */
+    }
     rewind(f);
     fwrite(buf, 1, n, f);
     fclose(f);
@@ -346,13 +379,87 @@ static void test_concurrent(void)
     puddle_store_close(g_shared);
 }
 
-int main(void)
+/* Keyed: nothing said in a chat, and not its id, is on disk in the clear. */
+static int contains(const char *dir, const char *needle);
+static void test_nothing_in_the_clear(void)
 {
-    const char *base = getenv("TMPDIR");
-    snprintf(root, sizeof root, "%s/puddle-store-XXXXXX", base ? base : "/tmp");
-    if (!mkdtemp(root))
-        return 2;
+    char err[256], id[65];
+    const char *chat = "SECRETCHATIDLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL";
+    puddle_store *s = puddle_store_open(dir_for("clear"), err, sizeof err);
+    CHECK(append(s, chat, ts_of(14, 1), "the quick brown fox", id) == PUDDLE_APPEND_NEW);
+    CHECK(append(s, chat, ts_of(15, 1), "jumps over the lazy dog", id) == PUDDLE_APPEND_NEW);
+    puddle_store_close(s);
+    CHECK(!contains(dir_for("clear"), "quick brown"));
+    CHECK(!contains(dir_for("clear"), "lazy dog"));
+    CHECK(!contains(dir_for("clear"), "SECRETCHATID"));
+    CHECK(!contains(dir_for("clear"), id));
+    s = puddle_store_open(dir_for("clear"), err, sizeof err);
+    puddle_event_list l;
+    CHECK(puddle_store_tail(s, chat, 10, &l, err, sizeof err) == 0 && l.count == 2 && strstr(l.items[0].event, "quick brown"));
+    puddle_event_list_free(&l);
+    puddle_store_close(s);
+}
 
+/* Keyed: a chat kept in the clear before there was a key is still read, beside what is written encrypted after. */
+static void test_from_before(void)
+{
+    char err[256], id[65], path[700];
+    g_keyed = 0;
+    puddle_storage_remember_history_key(NULL, NULL);
+    puddle_store *s = puddle_store_open(dir_for("before"), err, sizeof err);
+    CHECK(append(s, "old", ts_of(14, 1), "said before", id) == PUDDLE_APPEND_NEW);
+    CHECK(append(s, "old", ts_of(15, 1), "said the day after", id) == PUDDLE_APPEND_NEW);
+    puddle_store_close(s);
+    g_keyed = 1;
+    s = puddle_store_open(dir_for("before"), err, sizeof err);
+    CHECK(append(s, "old", ts_of(15, 2), "said once encrypted", id) == PUDDLE_APPEND_NEW);
+    CHECK(append(s, "old", ts_of(14, 1), "said before", id) == PUDDLE_APPEND_DUPLICATE); /* the old ones are known */
+    puddle_event_list l;
+    CHECK(puddle_store_tail(s, "old", 10, &l, err, sizeof err) == 0 && l.count == 3 && strstr(l.items[2].event, "once encrypted"));
+    puddle_event_list_free(&l);
+    puddle_store_close(s);
+    s = puddle_store_open(dir_for("before"), err, sizeof err); /* and from disk, the day that is in both folders too */
+    CHECK(puddle_store_tail(s, "old", 10, &l, err, sizeof err) == 0 && l.count == 3);
+    puddle_event_list_free(&l);
+    puddle_store_close(s);
+    snprintf(path, sizeof path, "%s/chats/old/2026-10-15.jsonl", dir_for("before"));
+    CHECK(file_size(path) > 0);                                                   /* the old file, as it was */
+    day_path("before", "old", "2026-10-15", path, sizeof path);
+    CHECK(file_size(path) > 0);                                                   /* the new one, under the tag */
+}
+
+static const char *g_needle;
+static int g_found;
+static int grep_cb(const char *p, const struct stat *sb, int t, struct FTW *f)
+{
+    (void)f;
+    if (strstr(p, g_needle))
+        g_found = 1;
+    if (t != FTW_F || sb->st_size <= 0)
+        return 0;
+    FILE *fp = fopen(p, "rb");
+    char *buf = (char *)malloc((size_t)sb->st_size + 1);
+    size_t n = fp && buf ? fread(buf, 1, (size_t)sb->st_size, fp) : 0;
+    if (fp)
+        fclose(fp);
+    for (size_t i = 0; buf && i + strlen(g_needle) <= n; i++)
+        if (!memcmp(buf + i, g_needle, strlen(g_needle)))
+            g_found = 1;
+    free(buf);
+    return 0;
+}
+
+/* is `needle` in a file name or a file's bytes anywhere under `dir`? */
+static int contains(const char *dir, const char *needle)
+{
+    g_needle = needle;
+    g_found = 0;
+    nftw(dir, grep_cb, 16, FTW_PHYS);
+    return g_found;
+}
+
+static void all(void)
+{
     test_basics_and_persistence();
     test_lock();
     test_torn_tail();
@@ -361,7 +468,29 @@ int main(void)
     test_validation();
     test_many_chats();
     test_concurrent();
+}
 
+int main(void)
+{
+    const char *base = getenv("TMPDIR");
+    snprintf(root, sizeof root, "%s/puddle-store-XXXXXX", base ? base : "/tmp");
+    if (!mkdtemp(root))
+        return 2;
+
+    all();
+    cleanup();
+
+    /* again, encrypted */
+    snprintf(root, sizeof root, "%s/puddle-store-XXXXXX", base ? base : "/tmp");
+    if (!mkdtemp(root))
+        return 2;
+    g_keyed = 1;
+    for (int i = 0; i < 32; i++)
+        g_hk[i] = (unsigned char)(i * 7 + 1);
+    all();
+    test_nothing_in_the_clear();
+    test_from_before();
+    puddle_storage_remember_history_key(NULL, NULL);
     cleanup();
     return failures ? 1 : 0;
 }

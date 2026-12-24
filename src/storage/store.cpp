@@ -5,11 +5,18 @@
 #include "base/hash.h"
 #include "base/json.h"
 #include "base/log.h"
+#include "storage/storage.h"
+
+#include <openssl/crypto.h>
 
 #include <errno.h>
 #include <stdarg.h>
 #include <mutex>
 #include <new>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -318,6 +325,8 @@ static int parse_record(const char *line, size_t len, record *r)
 
 struct puddle_store {
     char dir[PUDDLE_PATH_MAX];
+    puddle_storage *st;
+    int own_st;
     int lock_fd;
     std::mutex mu;
     chat *chats[MAX_LOADED_CHATS];
@@ -327,8 +336,10 @@ struct puddle_store {
     void *appended_user;
 };
 
+/* One day file of a chat: its day, and the folder it is in. */
 typedef struct {
     char day[11];
+    char folder[16 + PUDDLE_TAG_LEN + MAX_CHAT_ID];
 } dayname;
 
 static int is_day_file(const char *nm)
@@ -351,98 +362,96 @@ static int day_cmp(const void *a, const void *b)
     return strcmp(((const dayname *)a)->day, ((const dayname *)b)->day);
 }
 
-/* sorted ascending; -1 with errno set if the directory can't be opened */
-static int list_days(const char *dir, dayname **out, size_t *count)
+/* A chat's folders: "chats/<tag of its id>" once the history key is given, so its id isn't shown on disk (the wiki's
+ * protocol/storage, "Tags"), and "chats/<id>", where it was kept before. The first is where it is written. */
+static int chat_folders(const puddle_store *s, const char *chat_id, char out[2][sizeof(((dayname *)0)->folder)])
 {
-    puddle_dir *d = puddle_dir_open(dir);
-    if (!d)
-        return -1;
-    dayname *arr = NULL;
-    size_t n = 0, cap = 0;
-    const char *entry;
-    while ((entry = puddle_dir_next(d))) {
-        if (!is_day_file(entry))
-            continue;
-        if (n == cap) {
-            size_t ncap = cap ? cap * 2 : 16;
-            dayname *na = (dayname *)realloc(arr, ncap * sizeof *na);
-            if (!na) {
-                free(arr);
-                puddle_dir_close(d);
-                errno = ENOMEM;
-                return -1;
-            }
-            arr = na;
-            cap = ncap;
+    char tag[PUDDLE_TAG_LEN + 1];
+    int n = 0;
+    if (puddle_storage_tag(s->st, "chat", chat_id, tag) == 0)
+        snprintf(out[n++], sizeof out[0], "chats/%s", tag);
+    snprintf(out[n++], sizeof out[0], "chats/%s", chat_id);
+    return n;
+}
+
+struct day_collect {
+    dayname *arr;
+    size_t n, cap;
+    const char *folder;
+    int oom;
+};
+
+static int collect_day(void *user, const char *name, int is_folder)
+{
+    struct day_collect *c = (struct day_collect *)user;
+    if (is_folder || !is_day_file(name))
+        return 0;
+    if (c->n == c->cap) {
+        size_t ncap = c->cap ? c->cap * 2 : 16;
+        dayname *na = (dayname *)realloc(c->arr, ncap * sizeof *na);
+        if (!na) {
+            c->oom = 1;
+            return 1;
         }
-        memcpy(arr[n].day, entry, 10);
-        arr[n].day[10] = '\0';
-        n++;
+        c->arr = na;
+        c->cap = ncap;
     }
-    puddle_dir_close(d);
-    if (n)
-        qsort(arr, n, sizeof *arr, day_cmp);
-    *out = arr;
-    *count = n;
+    memcpy(c->arr[c->n].day, name, 10);
+    c->arr[c->n].day[10] = '\0';
+    snprintf(c->arr[c->n].folder, sizeof c->arr[c->n].folder, "%s", c->folder);
+    c->n++;
     return 0;
 }
 
-static int day_path(const puddle_store *s, const char *chat_id, const char *day, char *out, size_t n)
+/* Every day file of a chat, in all its folders, sorted by day. 0, also with none; *exists says whether it has a folder at
+ * all. -1 with errno set if one can't be read. */
+static int list_days(const puddle_store *s, const char *chat_id, dayname **out, size_t *count, int *exists)
 {
-    int w = snprintf(out, n, "%s/chats/%s/%s.jsonl", s->dir, chat_id, day);
-    return (w < 0 || (size_t)w >= n) ? -1 : 0;
+    char folders[2][sizeof(((dayname *)0)->folder)];
+    int nf = chat_folders(s, chat_id, folders);
+    struct day_collect c = { NULL, 0, 0, NULL, 0 };
+    *exists = 0;
+    for (int i = 0; i < nf; i++) {
+        if (puddle_blob_exists(s->st, folders[i]) != 2)
+            continue;
+        *exists = 1;
+        c.folder = folders[i];
+        if (puddle_blob_list(s->st, folders[i], collect_day, &c) != 0 || c.oom) {
+            free(c.arr);
+            if (c.oom)
+                errno = ENOMEM;
+            return -1;
+        }
+    }
+    if (c.n)
+        qsort(c.arr, c.n, sizeof *c.arr, day_cmp); /* a day in both folders (one written before, one after): each is read */
+    *out = c.arr;
+    *count = c.n;
+    return 0;
 }
 
-static int chat_dir(const puddle_store *s, const char *chat_id, char *out, size_t n)
+/* Read one day file into `c`. With `repair`, an append cut short by a crash is cut off (storage/storage.h,
+ * puddle_blob_get_log). Bad records elsewhere are skipped and logged, never deleted. */
+static int read_day_file(puddle_store *s, chat *c, const dayname *d, int repair)
 {
-    int w = snprintf(out, n, "%s/chats/%s", s->dir, chat_id);
-    return (w < 0 || (size_t)w >= n) ? -1 : 0;
-}
-
-/* Read one day file into `c`. With `repair`, an unterminated last line (a write cut short by a crash)
- * is truncated away. Bad records elsewhere are skipped and logged, never deleted. */
-static int read_day_file(chat *c, const char *path, const char *day, int repair)
-{
-    int fd = puddle_fd_open(path, PUDDLE_F_READ);
-    if (fd < 0)
-        return errno == ENOENT ? 0 : -1;
-    int64_t fsize = puddle_fd_size(fd);
-    if (fsize < 0 || fsize > MAX_DAYFILE_BYTES) {
-        puddle_fd_close(fd);
-        puddle_log(PUDDLE_LOG_ERROR, "store: cannot read %s (missing or too large)", path);
+    char path[sizeof d->folder + 20];
+    snprintf(path, sizeof path, "%s/%s.jsonl", d->folder, d->day);
+    char *buf = NULL;
+    size_t size = 0;
+    int got = puddle_blob_get_log(s->st, path, MAX_DAYFILE_BYTES, repair, &buf, &size);
+    if (got == 1)
+        return 0;
+    if (got != 0) {
+        puddle_log(PUDDLE_LOG_ERROR, "store: cannot read %s: %s", path, strerror(errno));
         return -1;
     }
-    size_t size = (size_t)fsize;
-    char *buf = (char *)malloc(size + 1);
-    if (!buf) {
-        puddle_fd_close(fd);
-        return -1;
-    }
-    size_t got = 0;
-    while (got < size) {
-        int64_t r = puddle_fd_read(fd, buf + got, size - got);
-        if (r <= 0)
-            break;
-        got += (size_t)r;
-    }
-    puddle_fd_close(fd);
-    size = got;
 
     size_t pos = 0;
     int rc = 0;
     while (pos < size) {
         char *nl = (char *)memchr(buf + pos, '\n', size - pos);
         if (!nl) {
-            puddle_log(PUDDLE_LOG_WARN, "store: %s ends with an incomplete record (%zu bytes)%s",
-                       path, size - pos, repair ? "; truncating" : "");
-            if (repair) {
-                int wfd = puddle_fd_open(path, PUDDLE_F_WRITE);
-                if (wfd >= 0) {
-                    if (puddle_fd_truncate(wfd, (int64_t)pos) == 0)
-                        puddle_fsync_fd(wfd);
-                    puddle_fd_close(wfd);
-                }
-            }
+            puddle_log(PUDDLE_LOG_WARN, "store: %s ends with an incomplete record (%zu bytes)", path, size - pos);
             break;
         }
         size_t len = (size_t)(nl - (buf + pos));
@@ -455,7 +464,7 @@ static int read_day_file(chat *c, const char *path, const char *day, int repair)
         record r;
         char rday[11];
         if (parse_record(line, len, &r) != 0 || day_of_ts(r.ts, rday) != 0 ||
-            strcmp(rday, day) != 0 || strcmp(r.chat, c->id) != 0) {
+            strcmp(rday, d->day) != 0 || strcmp(r.chat, c->id) != 0) {
             puddle_log(PUDDLE_LOG_WARN, "store: skipping bad record in %s at byte %zu", path, offset);
             continue;
         }
@@ -475,6 +484,7 @@ static int read_day_file(chat *c, const char *path, const char *day, int repair)
             }
         }
     }
+    OPENSSL_cleanse(buf, size);
     free(buf);
     return rc;
 }
@@ -499,8 +509,8 @@ static chat *find_loaded(puddle_store *s, const char *chat_id)
     return NULL;
 }
 
-/* Load a chat into the cache. A chat with no directory is "not found": NULL with *missing set, unless
- * `create`, which returns an empty chat (its directory is made on first append). */
+/* Load a chat into the cache. A chat with no folder is "not found": NULL with *missing set, unless
+ * `create`, which returns an empty chat (its folder is made on first append). */
 static chat *load_chat(puddle_store *s, const char *chat_id, int create, int *missing, char *err,
                        size_t errlen)
 {
@@ -509,11 +519,6 @@ static chat *load_chat(puddle_store *s, const char *chat_id, int create, int *mi
     if (c)
         return c;
 
-    char dir[PUDDLE_PATH_MAX];
-    if (chat_dir(s, chat_id, dir, sizeof dir) != 0) {
-        seterr(err, errlen, "path too long");
-        return NULL;
-    }
     c = chat_new(chat_id);
     if (!c) {
         seterr(err, errlen, "out of memory");
@@ -522,23 +527,19 @@ static chat *load_chat(puddle_store *s, const char *chat_id, int create, int *mi
 
     dayname *days = NULL;
     size_t ndays = 0;
-    if (list_days(dir, &days, &ndays) != 0) {
-        if (errno == ENOENT && create) {
-            /* new chat */
-        } else if (errno == ENOENT) {
-            chat_free(c);
-            *missing = 1;
-            return NULL;
-        } else {
-            seterr(err, errlen, "cannot read %s: %s", dir, strerror(errno));
-            chat_free(c);
-            return NULL;
-        }
+    int exists = 0;
+    if (list_days(s, chat_id, &days, &ndays, &exists) != 0) {
+        seterr(err, errlen, "cannot read chat %s: %s", chat_id, strerror(errno));
+        chat_free(c);
+        return NULL;
+    }
+    if (!exists && !create) {
+        chat_free(c);
+        *missing = 1;
+        return NULL;
     }
     for (size_t i = 0; i < ndays; i++) {
-        char path[PUDDLE_PATH_MAX];
-        if (day_path(s, chat_id, days[i].day, path, sizeof path) != 0 ||
-            read_day_file(c, path, days[i].day, 1) != 0) {
+        if (read_day_file(s, c, &days[i], 1) != 0) {
             seterr(err, errlen, "cannot load chat %s", chat_id);
             free(days);
             chat_free(c);
@@ -556,9 +557,9 @@ static chat *load_chat(puddle_store *s, const char *chat_id, int create, int *mi
 
 /* ------------------------------------------------------------------ public */
 
-puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen)
+puddle_store *puddle_store_open_with(puddle_storage *st, const char *data_dir, char *err, size_t errlen)
 {
-    if (!data_dir || !*data_dir || strlen(data_dir) > PUDDLE_PATH_MAX - 64) {
+    if (!st || !data_dir || !*data_dir || strlen(data_dir) > PUDDLE_PATH_MAX - 64) {
         seterr(err, errlen, "invalid data directory");
         return NULL;
     }
@@ -568,14 +569,15 @@ puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen)
         return NULL;
     }
     snprintf(s->dir, sizeof s->dir, "%s", data_dir);
+    s->st = st;
     s->lock_fd = -1;
 
     char path[PUDDLE_PATH_MAX];
-    snprintf(path, sizeof path, "%s/chats", s->dir);
-    if (puddle_mkdir_p(path) != 0) {
-        seterr(err, errlen, "cannot create %s: %s", path, strerror(errno));
+    if (puddle_mkdir_p(s->dir) != 0) {
+        seterr(err, errlen, "cannot create %s: %s", s->dir, strerror(errno));
         goto fail;
     }
+    /* the lock is not something kept: it is held, by this process, for as long as the store is open */
     snprintf(path, sizeof path, "%s/lock", s->dir);
     s->lock_fd = puddle_fd_open(path, PUDDLE_F_READ | PUDDLE_F_WRITE | PUDDLE_F_CREATE);
     if (s->lock_fd < 0) {
@@ -591,8 +593,23 @@ puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen)
     }
     return s;
 fail:
+    s->st = NULL; /* the caller's */
     puddle_store_close(s);
     return NULL;
+}
+
+puddle_store *puddle_store_open(const char *data_dir, char *err, size_t errlen)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return NULL;
+    puddle_store *s = puddle_store_open_with(st, data_dir, err, errlen);
+    if (!s) {
+        puddle_storage_close(st);
+        return NULL;
+    }
+    s->own_st = 1;
+    return s;
 }
 
 void puddle_store_close(puddle_store *s)
@@ -603,6 +620,8 @@ void puddle_store_close(puddle_store *s)
         chat_free(s->chats[i]);
     if (s->lock_fd >= 0)
         puddle_fd_close(s->lock_fd); /* releases the lock */
+    if (s->own_st)
+        puddle_storage_close(s->st);
     delete s;
 }
 
@@ -657,42 +676,17 @@ static int append_locked(puddle_store *s, const char *chat_id, const char *event
     n += (int)event_len;
     n += snprintf(line + n, cap - (size_t)n, ",\"sig\":\"%s\"}\n", sg);
 
-    char dir[PUDDLE_PATH_MAX], path[PUDDLE_PATH_MAX], chats_dir[PUDDLE_PATH_MAX];
-    snprintf(chats_dir, sizeof chats_dir, "%s/chats", s->dir);
-    if (chat_dir(s, chat_id, dir, sizeof dir) != 0 || day_path(s, chat_id, day, path, sizeof path) != 0) {
-        seterr(err, errlen, "path too long");
-        free(line);
-        return -1;
-    }
-    int made_dir = !puddle_path_exists(dir);
-    int made_file = !puddle_path_exists(path);
-    if (puddle_mkdir_p(dir) != 0) {
-        seterr(err, errlen, "cannot create %s: %s", dir, strerror(errno));
-        free(line);
-        return -1;
-    }
-    int fd = puddle_fd_open(path, PUDDLE_F_WRITE | PUDDLE_F_APPEND | PUDDLE_F_CREATE);
-    if (fd < 0) {
-        seterr(err, errlen, "cannot open %s: %s", path, strerror(errno));
-        free(line);
-        return -1;
-    }
-    int64_t before = puddle_fd_end(fd);
-    if (puddle_fd_write_all(fd, line, (size_t)n) != 0 || puddle_fsync_fd(fd) != 0) {
-        seterr(err, errlen, "cannot write %s: %s", path, strerror(errno));
-        /* don't leave a half-written record for the next append to land behind */
-        if (before >= 0 && puddle_fd_truncate(fd, before) != 0)
-            puddle_log(PUDDLE_LOG_ERROR, "store: could not roll back partial write to %s", path);
-        puddle_fd_close(fd);
-        free(line);
-        return -1;
-    }
-    puddle_fd_close(fd);
+    char folders[2][sizeof(((dayname *)0)->folder)], path[sizeof folders[0] + 20];
+    chat_folders(s, chat_id, folders);
+    snprintf(path, sizeof path, "%s/%s.jsonl", folders[0], day);
+    /* one record, flushed before this returns; a failed append leaves the day file as it was */
+    int wrote = puddle_blob_append(s->st, path, line, (size_t)n);
+    OPENSSL_cleanse(line, (size_t)n);
     free(line);
-    if (made_file)
-        puddle_fsync_dir(dir);
-    if (made_dir)
-        puddle_fsync_dir(chats_dir);
+    if (wrote != 0) {
+        seterr(err, errlen, "cannot write chat %s: %s", chat_id, strerror(errno));
+        return -1;
+    }
 
     puddle_event *e = (puddle_event *)malloc(sizeof *e);
     if (!e || event_init(e, id, ts, rts_ms, event, event_len, sg) != 0) {
@@ -777,17 +771,11 @@ static int tail_locked(puddle_store *s, const char *chat_id, size_t n, puddle_ev
     if (loaded)
         return copy_tail(loaded, n, out) == 0 ? 0 : (seterr(err, errlen, "out of memory"), -1);
 
-    char dir[PUDDLE_PATH_MAX];
     dayname *days = NULL;
     size_t ndays = 0;
-    if (chat_dir(s, chat_id, dir, sizeof dir) != 0) {
-        seterr(err, errlen, "path too long");
-        return -1;
-    }
-    if (list_days(dir, &days, &ndays) != 0) {
-        if (errno == ENOENT)
-            return 0;
-        seterr(err, errlen, "cannot read %s: %s", dir, strerror(errno));
+    int exists = 0;
+    if (list_days(s, chat_id, &days, &ndays, &exists) != 0) {
+        seterr(err, errlen, "cannot read chat %s: %s", chat_id, strerror(errno));
         return -1;
     }
 
@@ -795,9 +783,7 @@ static int tail_locked(puddle_store *s, const char *chat_id, size_t n, puddle_ev
     chat *tmp = chat_new(chat_id);
     int rc = tmp ? 0 : -1;
     for (size_t i = ndays; rc == 0 && n > 0 && i-- > 0 && tmp->n < n;) {
-        char path[PUDDLE_PATH_MAX];
-        if (day_path(s, chat_id, days[i].day, path, sizeof path) != 0 ||
-            read_day_file(tmp, path, days[i].day, 0) != 0)
+        if (read_day_file(s, tmp, &days[i], 0) != 0)
             rc = -1;
     }
     free(days);
@@ -929,4 +915,160 @@ int puddle_store_chunks(puddle_store *s, const char *chat_id, puddle_chunk_list 
     }
     s->mu.unlock();
     return rc;
+}
+
+/* ----------------------------------------------------------- chats kept before the history key */
+
+/* A name the shape of a tag (storage.h, puddle_storage_tag): PUDDLE_TAG_LEN of base32 */
+static int tag_shaped(const char *n)
+{
+    if (strlen(n) != PUDDLE_TAG_LEN)
+        return 0;
+    for (const char *p = n; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '2' && *p <= '7')))
+            return 0;
+    return 1;
+}
+
+static std::vector<std::pair<std::string, bool>> names_of(puddle_storage *st, const std::string &dir)
+{
+    std::vector<std::pair<std::string, bool>> out;
+    puddle_blob_list(
+        st, dir.c_str(),
+        [](void *u, const char *name, int is_folder) {
+            ((std::vector<std::pair<std::string, bool>> *)u)->emplace_back(name, is_folder != 0);
+            return 0;
+        },
+        &out);
+    return out;
+}
+
+/* A day file, whole records only (what follows the last newline is an append that never finished). 0, 1 none, -1. */
+static int day_records(puddle_storage *st, const std::string &path, std::string &out)
+{
+    char *buf;
+    size_t n;
+    int rc = puddle_blob_get_log(st, path.c_str(), MAX_DAYFILE_BYTES, 0, &buf, &n);
+    if (rc != 0)
+        return rc;
+    while (n > 0 && buf[n - 1] != '\n')
+        n--;
+    out.assign(buf, n);
+    OPENSSL_cleanse(buf, n);
+    free(buf);
+    return 0;
+}
+
+/* Is "chats/<name>" a chat kept by its id, from before? Its records say whose they are: a chat's own id there is one from
+ * before, the id whose tag it is a tag folder. With none to go by, a name the shape of a tag is taken for one. */
+static int legacy_folder(puddle_store *s, const char *name)
+{
+    char tag[PUDDLE_TAG_LEN + 1];
+    if (!valid_chat_id(name) || puddle_storage_tag(s->st, "chat", name, tag) != 0 || strcmp(tag, name) == 0)
+        return 0;
+    std::string dir = std::string("chats/") + name;
+    for (const auto &[day, folder] : names_of(s->st, dir)) {
+        if (folder || !is_day_file(day.c_str()))
+            continue;
+        std::string recs;
+        if (day_records(s->st, dir + "/" + day, recs) != 0)
+            continue;
+        for (size_t pos = 0; pos < recs.size();) {
+            size_t nl = recs.find('\n', pos);
+            record r;
+            int ok = parse_record(recs.data() + pos, nl - pos, &r) == 0;
+            pos = nl + 1;
+            if (ok) {
+                OPENSSL_cleanse(&recs[0], recs.size());
+                return strcmp(r.chat, name) == 0;
+            }
+        }
+        OPENSSL_cleanse(&recs[0], recs.size());
+    }
+    return !tag_shaped(name);
+}
+
+static std::vector<std::string> legacy_folders(puddle_store *s)
+{
+    std::vector<std::string> out;
+    if (!puddle_storage_keyed(s->st))
+        return out;
+    for (const auto &[name, folder] : names_of(s->st, "chats"))
+        if (folder && legacy_folder(s, name.c_str()))
+            out.push_back(name);
+    return out;
+}
+
+/* A day in both folders: the old one's records that the new one hasn't, then the new one's, put in its place; then the old one
+ * removed. Stopped between the two, it is done again: the old records are all there then, and nothing is added twice. */
+static int merge_day(puddle_storage *st, const std::string &from, const std::string &to)
+{
+    std::string old_recs, new_recs, out;
+    if (day_records(st, from, old_recs) < 0 || day_records(st, to, new_recs) < 0)
+        return -1;
+    std::unordered_set<std::string_view> have;
+    for (size_t pos = 0; pos < new_recs.size();) {
+        size_t nl = new_recs.find('\n', pos);
+        have.emplace(new_recs.data() + pos, nl - pos);
+        pos = nl + 1;
+    }
+    for (size_t pos = 0; pos < old_recs.size();) {
+        size_t nl = old_recs.find('\n', pos);
+        std::string_view line(old_recs.data() + pos, nl - pos);
+        if (!line.empty() && !have.count(line))
+            out.append(line).push_back('\n');
+        pos = nl + 1;
+    }
+    int rc = 0;
+    if (!out.empty()) {
+        out += new_recs;
+        rc = puddle_blob_put(st, to.c_str(), out.data(), out.size());
+    }
+    if (rc == 0)
+        rc = puddle_blob_remove(st, from.c_str());
+    for (std::string *b : { &old_recs, &new_recs, &out })
+        if (!b->empty())
+            OPENSSL_cleanse(&(*b)[0], b->size());
+    return rc;
+}
+
+size_t puddle_store_legacy_chats(puddle_store *s)
+{
+    std::lock_guard<std::mutex> hold(s->mu);
+    return legacy_folders(s).size();
+}
+
+int puddle_store_move_legacy_chats(puddle_store *s, int (*step)(void *user), void *user)
+{
+    std::lock_guard<std::mutex> hold(s->mu);
+    for (const std::string &name : legacy_folders(s)) {
+        char tag[PUDDLE_TAG_LEN + 1];
+        if (puddle_storage_tag(s->st, "chat", name.c_str(), tag) != 0)
+            return -1;
+        std::string from = "chats/" + name, to = std::string("chats/") + tag;
+        if (puddle_blob_exists(s->st, to.c_str()) == 0) { /* the whole folder, in one step */
+            if (puddle_blob_move(s->st, from.c_str(), to.c_str()) != 0)
+                return -1;
+        } else {
+            for (const auto &[file, folder] : names_of(s->st, from)) {
+                std::string a = from + "/" + file, b = to + "/" + file;
+                int rc = 0;
+                if (!folder && is_day_file(file.c_str()) && puddle_blob_exists(s->st, b.c_str()) == 1)
+                    rc = merge_day(s->st, a, b);
+                else if (puddle_blob_exists(s->st, b.c_str()) == 0)
+                    rc = puddle_blob_move(s->st, a.c_str(), b.c_str());
+                else
+                    puddle_log(PUDDLE_LOG_WARN, "store: %s is in both of a chat's folders: the old one is kept", file.c_str());
+                if (rc != 0)
+                    return -1;
+                if (step && step(user))
+                    return 1;
+            }
+            if (names_of(s->st, from).empty() && puddle_blob_remove_all(s->st, from.c_str()) != 0)
+                return -1;
+        }
+        if (step && step(user))
+            return 1;
+    }
+    return 0;
 }

@@ -1,3 +1,4 @@
+#include "core/account.h"
 #include "federation/access.h"
 #include "core/people.h"
 #include "federation/flow.h"
@@ -223,10 +224,10 @@ int main(void)
         /* someone we never asked */
         person *strangers[1] = { &dave };
         (void)strangers;
-        char path[900];
-        snprintf(path, sizeof path, "%s/state/streams/%s.json", dd, dave.uid);
-        remove(path);
         puddle_streams_close(ss);
+        puddle_storage *st = puddle_storage_open_files(dd, err, sizeof err);
+        puddle_account_remove(puddle_account_of(st), "stream", dave.uid);
+        puddle_storage_close(st);
         ss = puddle_streams_open(dd, err, sizeof err);
         if (!ps) ps = puddle_people_open(dd, err, sizeof err);
         ctx.streams = ss; ctx.peer_key_user = ss;

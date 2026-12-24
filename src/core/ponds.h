@@ -5,7 +5,7 @@
  * how far through its events we are, and the newest messages of each channel. Nothing else of a Pond is kept here: older
  * history is asked of the Pond when the owner scrolls back to it.
  *
- * Kept in <data_dir>/ponds/<pond id>/:
+ * Kept in ponds/<pond id>/ in the data folder (storage/storage.h), or once there is the history key ponds/<tag>/ (puddle_pond_folder):
  *   pond.json        the Pond as it last told us (the shape of its /info answer), with its address, its certificate, whether
  *                    it signs receipts, and our cursor in its events
  *   members.json     its members
@@ -14,6 +14,7 @@
  * Everything a Pond sends is cleaned before it is kept (names, topics, text, profiles), so what is kept is safe to show, and a
  * Pond that sends something malformed changes nothing. Safe to call from several threads. */
 
+#include "storage/storage.h"
 #include "base/json.h"
 #include "core/identity.h"
 #include "core/link.h"
@@ -38,6 +39,8 @@ typedef struct puddle_ponds puddle_ponds;
 typedef int (*puddle_pond_profile_clean)(const char *json, size_t len, char *out, size_t cap, char *notes, size_t notes_cap);
 
 puddle_ponds *puddle_ponds_open(const char *data_dir, puddle_pond_profile_clean clean, char *err, size_t errlen);
+/* The same, in `storage`, which must outlive it. */
+puddle_ponds *puddle_ponds_open_with(puddle_storage *storage, puddle_pond_profile_clean clean, char *err, size_t errlen);
 void puddle_ponds_close(puddle_ponds *p);
 
 /* Every Pond's id (malloc'd; free() it), and how many. 0 or -1. */
@@ -51,6 +54,18 @@ typedef struct {
     unsigned char key[32];      /* its signing key: every answer must carry its receipt, by this key */
     unsigned char seal_key[32]; /* its sealing key: every request is sealed to it (the protocol's spec/09) */
 } puddle_pond_conn;
+
+/* Where the Pond says it is reached (its /info and `pond` events, feature `addresses`; ezp2p/pond#56), the one to use first.
+ * Only a list with a larger `seq` than the last counts, so an older one never comes back. */
+#define PUDDLE_POND_ADDRESSES_MAX 8
+/* Addresses to try instead of the one in use, in the Pond's order. `better`: only those it puts before the one in use (all of
+ * them, when it doesn't name that one). How many (0 also for a Pond we are not in). */
+size_t puddle_ponds_other_addresses(puddle_ponds *p, const char *id, int better, puddle_address out[PUDDLE_POND_ADDRESSES_MAX]);
+/* The Pond's answer to a request sealed to a key it no longer has (pond#58): {error: "key_changed", keys}. The chain proves
+ * itself, whoever carried it: taken if it only adds to the one held. 0 if the Pond has another key now (ask again), or -1. */
+int puddle_ponds_key_changed(puddle_ponds *p, const char *id, const char *json, size_t len);
+/* It answered there, proven by its key: used from now on. 0 or -1. */
+int puddle_ponds_moved(puddle_ponds *p, const char *id, const puddle_address *addr);
 
 /* 0, or -1 if we have not joined `id`. `out` may be NULL, to ask only that. */
 int puddle_ponds_conn(puddle_ponds *p, const char *id, puddle_pond_conn *out);
@@ -76,6 +91,16 @@ int puddle_ponds_history(puddle_ponds *p, const char *id, int64_t channel, int64
 /* A message the owner just sent (the Pond's answer to a send): into the cache now, rather than when its event comes back. */
 int puddle_ponds_sent(puddle_ponds *p, const char *id, const char *json, size_t len);
 
+/* A message the owner just edited (the Pond's answer to an edit, protocol 14): in place of what is kept of it now. 0 or -1. */
+int puddle_ponds_edited(puddle_ponds *p, const char *id, const char *json, size_t len);
+/* A message the owner just deleted: no longer kept. 0 or -1 (no such Pond or channel). */
+int puddle_ponds_deleted(puddle_ponds *p, const char *id, int64_t channel, int64_t message);
+
+/* A message's reactions as the Pond said them after the owner reacted ({id, channel, reactions}, protocol 15): kept now. 0 or -1. */
+int puddle_ponds_reacted(puddle_ponds *p, const char *id, const char *json, size_t len);
+/* The owner has seen a channel: the messages there that mention us are no longer counted (protocol 15). 0, or -1 if unknown. */
+int puddle_ponds_seen(puddle_ponds *p, const char *id, int64_t channel);
+
 /* An /events answer. 1 if it says to start again (fetch /info, members and history afresh), 0 applied, -1 malformed. */
 int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_t len);
 
@@ -83,8 +108,29 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
 int puddle_ponds_unfilled(puddle_ponds *p, const char *id, int64_t **channels, size_t *n);
 
 /* How we are getting on with it: "connecting", "connected", "unreachable", "removed" (it no longer knows us), "not_proven"
- * (what answered couldn't prove it is the Pond). Shown to the owner. */
+ * (what answered couldn't prove it is the Pond), "locked" (it proved it is the Pond, waiting to be unlocked: pond#60). Shown to the
+ * owner. */
 void puddle_ponds_set_status(puddle_ponds *p, const char *id, const char *status);
+
+/* 1 while it is "not_proven" or "locked": nothing is sent to it then but the question that tells whether it is the Pond again (pond#59). */
+int puddle_ponds_doubted(puddle_ponds *p, const char *id);
+int puddle_ponds_locked(puddle_ponds *p, const char *id);
+
+/* A locked Pond's answer to GET /unlock/v1 (the wiki's protocol/unlock), checked: its key, which follows from the ones held,
+ * certifies the unlock key, which signs for the fresh key. 0, or -1. */
+typedef struct {
+    char kid[33];          /* which of the Pond's keys is locked */
+    unsigned char key[32]; /* what to seal to */
+} puddle_pond_offer;
+int puddle_ponds_locked_offer(puddle_ponds *p, const char *id, const char *json, size_t len, puddle_pond_offer *out);
+/* The key this Puddle keeps that unlocks the Pond: made for the Pond's key `kid`. Getting it: 0, or -1 if there is none for that
+ * key (`kid` NULL: for any). Setting it: for the key the Pond has now; NULL forgets it. 0 or -1. */
+int puddle_ponds_unlock_key(puddle_ponds *p, const char *id, const char *kid, unsigned char out[32]);
+int puddle_ponds_set_unlock_key(puddle_ponds *p, const char *id, const unsigned char key[32]);
+
+/* The owner checked with the Pond's operator (pond#59): `info` is what the holder of `seal_key` answered. Its keys replace the ones
+ * held, whatever they were, if it is the same Pond and says that sealing key. 0 or -1. */
+int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal_key[32], const char *info, size_t len);
 
 /* Forget a Pond, and everything kept of it. 0, or -1 if there was none. */
 int puddle_ponds_remove(puddle_ponds *p, const char *id);
@@ -175,8 +221,27 @@ int puddle_ponds_write_messages(puddle_ponds *p, const char *id, int64_t channel
                                 const puddle_pond_file_writer *files);
 /* Write a page of history as the Pond gave it (newest first) in the same shape, oldest first. 0 or -1 if malformed. */
 int puddle_ponds_write_page(const char *json, size_t len, int asked, puddle_jw *w, const puddle_pond_file_writer *files);
+/* One message as the Pond gave it (an edit's answer), as the owner's routes write messages. 0 or -1 if malformed. */
+int puddle_ponds_write_message(const char *json, size_t len, puddle_jw *w, const puddle_pond_file_writer *files);
+/* The message log as the Pond gave it (protocol 14; the Pond's docs/design.md, "Editing and deleting messages"), cleaned:
+ * {"items": [...]}, newest first; or, with `one`, a single message's versions. Each message as a message, with `deleted`
+ * ({ts, by}), `versions` ([{text, ts, until, files: [ids]}], oldest first) and `removed` (the ids of its files an edit
+ * dropped); its files written by `files`, as a message's. 0 or -1 if malformed. */
+int puddle_ponds_write_log(const char *json, size_t len, int one, puddle_jw *w, const puddle_pond_file_writer *files);
+
+/* Pond folders still named by the Ponds' ids (from before format version 3, or written without the history key): how many,
+ * and each moved to its tag's name (puddle_pond_folder) with `step(ctx)` after each (nonzero stops: 1). 0, 1 stopped, -1. Run
+ * before the Ponds are opened. (storage/migrate.h, version 3, "names") */
+int puddle_ponds_legacy_count(puddle_storage *st);
+int puddle_ponds_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx);
 
 #ifdef __cplusplus
 }
+
+#include <string>
+
+/* A Pond's folder in the data folder: ponds/<its id>, or once there is the history key ponds/<the tag of its id> (kind "pond"),
+ * so which Ponds this Puddle follows isn't shown by the names. */
+std::string puddle_pond_folder(puddle_storage *st, const char *pond_id);
 #endif
 #endif
