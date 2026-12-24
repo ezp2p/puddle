@@ -445,7 +445,12 @@ if(PUDDLE_BUILD_GUI)
       MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
       # CMake's own template, with why the app asks for the microphone and the camera (macOS refuses both without)
       MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/Info.plist.in)
-    install(TARGETS puddle BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+    if(ANDROID)
+      set_target_properties(puddle PROPERTIES QT_ANDROID_PACKAGE_NAME io.github.ezp2p.puddle QT_ANDROID_APP_NAME Puddle)
+      # Qt loads OpenSSL for its own HTTPS at run time, so the two libraries go in the APK (scripts/package-android.sh)
+      set_property(TARGET puddle APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${OPENSSL_SSL_LIBRARY} ${OPENSSL_CRYPTO_LIBRARY})
+    endif()
+    install(TARGETS puddle BUNDLE DESTINATION . RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
 
     if(PUDDLE_BUILD_TESTS)
       # The first-run state machine, against the real core, with no window (needs the offscreen platform).

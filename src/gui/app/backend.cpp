@@ -438,11 +438,7 @@ bool Backend::canDrawQr() const
 
 bool Backend::phoneMode()
 {
-#ifdef Q_OS_ANDROID
-    return true;
-#else
     return qEnvironmentVariableIsSet("PUDDLE_PHONE") || QCoreApplication::arguments().contains(QStringLiteral("--phone"));
-#endif
 }
 
 QString Backend::phoneDir()

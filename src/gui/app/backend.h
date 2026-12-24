@@ -56,7 +56,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
     // The owner's restyling: the `key: value` lines of theme.yaml beside puddle.yaml (empty if there is none). Read again when the file changes.
     Q_PROPERTY(QVariantMap themeValues READ themeValues NOTIFY themeChanged)
-    // The app on a phone (Android, or PUDDLE_PHONE=1 to try it on a desktop): no Puddle of its own, a thin client of the owner's
+    // The thin phone client (PUDDLE_PHONE=1 or --phone): no Puddle of its own. A phone otherwise runs a whole one, as any device does.
+    // It is a thin client of the owner's
     // (docs/identity.md, "Devices"). `phoneLink` is the pairing; `running` means paired and let in.
     Q_PROPERTY(bool phone READ phone NOTIFY modeChanged)
     Q_PROPERTY(QObject *phoneLink READ phoneLink NOTIFY modeChanged)

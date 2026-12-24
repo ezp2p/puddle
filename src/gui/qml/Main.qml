@@ -40,7 +40,7 @@ ApplicationWindow {
     onClosing: close => {
         if (backend.quitting)
             return
-        if (backend.phone) { // Android's back button: back through the app first
+        if (backend.phone || Qt.platform.os === "android") { // Android's back button: back through the app first
             if (shell.visible && shell.back())
                 close.accepted = false
             return
