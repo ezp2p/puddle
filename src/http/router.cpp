@@ -225,6 +225,7 @@ static int may_sign(const puddle_ctx *ctx, const puddle_route *rt, const char *s
     switch (rt->auth) {
     case PUDDLE_AUTH_CHAIN_ANON:
     case PUDDLE_AUTH_CHAIN_OPEN:
+    case PUDDLE_AUTH_POOL_JOIN: /* signed for once let in (below) */
         return 0;
     case PUDDLE_AUTH_CHAIN:
         return puddle_streams_knows(ctx->streams, sender);
@@ -454,7 +455,7 @@ size_t puddle_router_handle_big(const puddle_router *r, const puddle_request *re
         char me[PUDDLE_USER_ID_LEN + 1];
         puddle_identity_id(ctx->identity, me);
         int chain = rt->auth == PUDDLE_AUTH_CHAIN || rt->auth == PUDDLE_AUTH_CHAIN_OPEN || rt->auth == PUDDLE_AUTH_CHAIN_ANON ||
-                    rt->auth == PUDDLE_AUTH_PAIR;
+                    rt->auth == PUDDLE_AUTH_PAIR || rt->auth == PUDDLE_AUTH_POOL_JOIN;
         int first_contact = rt->auth == PUDDLE_AUTH_CHAIN_OPEN || rt->auth == PUDDLE_AUTH_CHAIN_ANON;
         int device = rt->auth == PUDDLE_AUTH_OWNER || rt->auth == PUDDLE_AUTH_DEVICE;
         if (device && !ctx->devices)
@@ -505,8 +506,9 @@ size_t puddle_router_handle_big(const puddle_router *r, const puddle_request *re
         chain_look cl = { ctx, rt, call.body, call.body_len };
         puddle_peer_key_fn lookup = chain ? chain_lookup
                                     : device ? (rt->auth == PUDDLE_AUTH_OWNER ? puddle_devices_key : puddle_devices_key_any)
+                                    : rt->auth == PUDDLE_AUTH_POOL ? (ctx->pool_key ? ctx->pool_key : no_peer)
                                     : (ctx->peer_key ? ctx->peer_key : no_peer);
-        void *user = chain ? (void *)&cl : device ? (void *)ctx->devices : ctx->peer_key_user;
+        void *user = chain ? (void *)&cl : device ? (void *)ctx->devices : rt->auth == PUDDLE_AUTH_POOL ? (void *)ctx : ctx->peer_key_user;
         int64_t now = req->received_ms ? req->received_ms : puddle_ctx_now_ms(ctx);
         puddle_reqsig sig;
         /* the signature covers the body as sent: sealed, when it is */
@@ -585,7 +587,7 @@ run:
         free(opened);
         opened = NULL;
     }
-    if (call.sender && !nonce[0] && may_sign(ctx, rt, call.sender)) {
+    if (call.sender && !nonce[0] && (rt->auth == PUDDLE_AUTH_POOL_JOIN ? st == 200 : may_sign(ctx, rt, call.sender))) {
         puddle_reqsig again; /* filed just now, by this very request (an answer to ours): now they are someone we know */
         if (puddle_reqsig_parse(req->signature, &again) == 0)
             snprintf(nonce, sizeof nonce, "%s", again.nonce);

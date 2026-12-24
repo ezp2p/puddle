@@ -102,6 +102,13 @@ add_library(puddle_storage STATIC
   src/storage/store.cpp)
 target_link_libraries(puddle_storage PUBLIC puddle_base)
 
+# pool: Pools, peer to peer. Knows nothing of the owner, streams or HTTP, so a dedicated pool node can be built on it.
+add_library(puddle_pool STATIC
+  src/pool/event.cpp
+  src/pool/peer.cpp
+  src/pool/replica.cpp)
+target_link_libraries(puddle_pool PUBLIC puddle_storage)
+
 # core: config, keys, and the records kept through storage/ (streams, people, conversations, groups, the outbox's queue, profile assignments)
 add_library(puddle_core STATIC
   src/core/auth.cpp
@@ -176,12 +183,13 @@ add_library(puddle_api STATIC
   src/api/files.cpp
   src/api/groups.cpp
   src/api/ponds.cpp
+  src/api/pools.cpp
   src/api/profiles.cpp
   src/api/request.cpp
   src/api/routes.cpp
   src/api/streams.cpp
   src/api/users.cpp)
-target_link_libraries(puddle_api PUBLIC puddle_objects puddle_http)
+target_link_libraries(puddle_api PUBLIC puddle_objects puddle_http puddle_pool)
 
 # federation: the stream API: routes other Puddles call, and how our news reaches them
 add_library(puddle_federation STATIC
@@ -199,9 +207,10 @@ add_library(puddle_federation STATIC
   src/federation/messages.cpp
   src/federation/ponds.cpp
   src/federation/pond_dms.cpp
+  src/federation/pools.cpp
   src/federation/profiles_api.cpp
   src/federation/sender.cpp)
-target_link_libraries(puddle_federation PUBLIC puddle_wire puddle_events puddle_http)
+target_link_libraries(puddle_federation PUBLIC puddle_wire puddle_events puddle_http puddle_pool)
 # Calls (docs/calls.md) need libdatachannel. Without it a Puddle still builds, and has none: friends are told `no_calls`.
 option(PUDDLE_CALLS "Calls with friends, with libdatachannel" ON)
 if(PUDDLE_CALLS)
@@ -536,6 +545,9 @@ foreach(t http json seal backup levee store storage migrate account keyring file
   # fill new and freed heap memory with garbage, so reading memory nobody wrote shows up as a failure
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165")
 endforeach()
+add_executable(pools_test tests/pools_test.cpp)
+target_link_libraries(pools_test PRIVATE puddle_service)
+add_test(NAME pools COMMAND pools_test)
 add_executable(locked_test tests/locked_test.cpp)
 target_link_libraries(locked_test PRIVATE puddle_service)
 add_test(NAME locked COMMAND locked_test)

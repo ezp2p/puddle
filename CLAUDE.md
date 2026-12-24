@@ -17,6 +17,9 @@ Use these terms the way the owner does, in code, docs and conversation.
 - **Pond**: a Discord-style community server (channels, many members). Runs as its own daemon on
   a different code base (`../pond`, MariaDB); it is not a Puddle. A Puddle joins one with a `pond://` invite and follows it
   (`docs/ponds.md`); the app talks only to its own Puddle. Text channels, with files, so far.
+- **Pool**: a Pond without a server (ezp2p/puddle#52): channels held and synced by its members' Puddles. An **Auth Puddle**
+  administers it; a **seeder** is a member who opted in to keep its content and serve it (only seeders show an address); a
+  **pool node** is a daemon that only seeds (not written yet). Wiki: `protocol/pools`.
 - **Levee**: a relay a Puddle can sit behind (`ezp2p/levee`; the Puddle's side is the wiki's `puddle/design/levee`). It runs on a server with a public
   address; the Puddle connects out to it, needs no open ports, and sends and receives everything through it. It holds
   what arrives while the Puddle is offline, and decrypts and signs nothing. Not a normal user service: a headless daemon
@@ -51,6 +54,8 @@ or looks like it conflicts with this list, ask rather than guess.
   Stream, Conversation, Message, Group), `http/` (TLS, server, router, client), `api/` (owner routes),
   `federation/` (stream routes), `service/` (the assembled Puddle, and `puddled`'s `main`). The plan for
   finishing the layering is at the end of the wiki's `puddle/design/cpp-port`
+- `src/pool/`: Pools (events, one Pool's state and logs, gossip and sync). Uses only `storage/`, `base/`, `platform/` and
+  libpuddle-proto, so the pool node can be built on it; `federation/pools.cpp` puts it on the wire, `api/pools.cpp` is the owner's
 - `src/service/`: `puddled`, the headless Puddle
 - `src/gui/`: `Puddle`, the desktop app (Qt Quick): `app/` is the C++ behind the window, `qml/` the screens by topic, `qml/theme/Theme.qml` every colour and size; see `src/gui/README.md`
 - `api/openapi.yaml`: API for phone clients and the desktop app. `api/federation.yaml`: streams.

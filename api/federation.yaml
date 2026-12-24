@@ -45,6 +45,8 @@ servers:
   - url: https://localhost:8443
 
 tags:
+  - name: pools
+    description: Pools, between members and pool nodes (the wiki's protocol/pools)
   - name: access
     description: Becoming trusted
   - name: delivery
@@ -537,6 +539,57 @@ paths:
       responses:
         "204": { description: Connecting }
         "404": { description: No such connection }
+  /pool/v1/{pool}/join:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Join, or show rolled keys
+      description: "{chain, event, sig}: a member.join or member.keys event, proven by the chain."
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/summary:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: A hash of each log
+      description: "{logs: [{log, hash}]}, the admin log first."
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/logs/{log}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: log, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: A hash of each day of a log
+      description: "{days: [{day, hash}]}"
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/events/pull:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: The events of a day that the caller lacks
+      description: "{log, day, have} answered by {events, more, want}. Reads only."
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/events/push:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Events passed on
+      description: "{events: [{event, sig}]}, at most 100, answered by {taken}."
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
 
 components:
   securitySchemes:
