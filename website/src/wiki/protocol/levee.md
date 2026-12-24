@@ -42,7 +42,8 @@ own statements only: the receipt on its attach answer, and custody receipts.
        levee://levee.example.org?id=<levee id>&k=<base32 of the Levee's sealing key>&token=<token>
 
    The token is 16 random bytes, base32; it is good once, and only while no Puddle is joined (a Levee already joined
-   makes one only when told to replace its Puddle).
+   makes one only when told to replace its Puddle). The first link, before any Puddle has joined, doesn't expire, and its
+   token may be the operator's choice; a later one does (24 hours by default).
 2. The owner gives the link to their Puddle (the desktop app: Settings, "Levee").
 3. The Puddle sends `POST /levee/v1/attach`, signed for the Levee's id (part 02) and sealed to `k` (part 09):
 

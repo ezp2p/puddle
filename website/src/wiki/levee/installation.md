@@ -3,29 +3,39 @@ title: Installation
 nav_order: 10
 ---
 
-A Levee is two programs: `leveed`, the service, which has no window, serves HTTPS and relays calls over UDP; and
-`leveectl`, the admin's tool, which runs beside it with the same config. One Levee serves one Puddle. There's no
-database: just a config file and a data folder.
+A Levee is your Puddle's front door on the internet. You need it if your Puddle can't be reached from outside (a phone,
+or a computer behind a router you can't change), or if you use more than one device.
 
-You need a server with a public address (a small VPS will do), and a name for it, such as `levee.example.org`. Once it's
-running, [bind it to your Puddle]({{ '/wiki/levee/binding/' | relative_url }}).
+This takes about ten minutes. Levee is in early testing, so you'll be running the newest development build.
 
-Levee is in early testing, so there's no stable release yet: use the **dev** image, `ghcr.io/ezp2p/levee:dev`, the
-newest build of Levee's `dev` branch.
+## What you need
 
-## Ports
+- A small Linux server with a **public IP address** (any cheap VPS will do). You don't need a domain name.
+- [Docker](https://docs.docker.com/engine/install/) on it.
+- Your Puddle, already set up, with its recovery phrase written down.
 
-| Port | Protocol | Carries |
+Below, `203.0.113.7` stands for your server's public IP address. Use your own everywhere you see it.
+
+## 1. Open the ports
+
+In your server provider's firewall, and the server's own if it has one, allow:
+
+| Port | Protocol | Used for |
 |---|---|---|
-| `8443` (or 443 through a reverse proxy) | TCP | Everything your Puddle and its friends send: messages, files, friend requests, phones |
-| `3478` | UDP | The call relay: setting up calls |
-| `49160-49199` | UDP | The call relay: the calls themselves |
+| `443` | TCP | messages, files, friend requests |
+| `3478` | UDP | setting up calls |
+| `49160-49199` | UDP | the calls themselves |
 
-Open them in the server's firewall. Without the UDP ports everything works except calls.
+## 2. Start the Levee
 
-## With Docker
+On the server, make a folder and a file called `compose.yaml` in it:
 
-In a new folder, a `compose.yaml`:
+```sh
+mkdir levee && cd levee
+nano compose.yaml
+```
+
+Paste this in, changing the address:
 
 ```yaml
 services:
@@ -33,11 +43,12 @@ services:
     image: ghcr.io/ezp2p/levee:dev
     restart: unless-stopped
     environment:
-      LEVEE_ADDRESS: levee.example.org   # how others reach your Puddle: this server's name
+      LEVEE_ADDRESS: 203.0.113.7      # your server's public IP address
+      LEVEE_TRUSTED_PROXIES: none     # there is no reverse proxy in front
     ports:
-      - "127.0.0.1:8443:8443"            # HTTPS, for a reverse proxy on this server
-      - "3478:3478/udp"                  # call relay
-      - "49160-49199:49160-49199/udp"    # call relay
+      - "443:8443"
+      - "3478:3478/udp"
+      - "49160-49199:49160-49199/udp"
     volumes:
       - levee:/data
 
@@ -45,37 +56,72 @@ volumes:
   levee:
 ```
 
+Then start it:
+
 ```sh
 docker compose up -d
 ```
 
-This publishes HTTPS only to `127.0.0.1`, for a [reverse proxy](#behind-a-reverse-proxy) on the same server that holds
-the certificate for your name. To go without a proxy, publish it to everyone instead, as `"443:8443"`. If you publish
-it on a port other than 443, add that port to the address: `LEVEE_ADDRESS: levee.example.org:8443`. The call relay is
-UDP, which a reverse proxy doesn't carry, so it's always published directly.
+## 3. Join your Puddle to it
 
-Then make the link to bind your Puddle with:
+Get the join link:
 
 ```sh
-docker compose exec levee leveectl join
+docker compose logs levee
 ```
 
-The rest is on [Binding a Levee]({{ '/wiki/levee/binding/' | relative_url }}).
+Look for the line that starts `levee://`. Copy the whole line.
 
-### Everyday
+- **In the Puddle app:** open **Settings → Levee**, paste the link and choose **Join**.
+- **With `puddled`:** `puddled --join-levee 'levee://…'` (keep the quotes).
 
-- **Update to the newest dev build:** `docker compose pull && docker compose up -d`.
-- **See who's bound and what's waiting:** `docker compose exec levee leveectl status`.
-- **Back up the volume.** It holds `levee.key`: a new key is a new Levee, and your friends won't trust its receipts
-  until your Puddle tells them about it. To keep the key wrapped, so a copy of the volume alone isn't your Levee, see
-  [the key at rest](/wiki/levee/reference/#the-key-at-rest).
+The first link works once and doesn't expire, so keep it private until you've used it.
 
-## Behind a reverse proxy
+## 4. Check it
 
-Any certificate works (Let's Encrypt, or the proxy's own): the protocol never looks at certificates. Forward everything
-for the Levee's name to its HTTPS port, and let requests wait: your Puddle holds one open for up to 25 seconds.
+On the server:
 
-nginx:
+```sh
+docker compose exec levee leveectl status
+```
+
+It should name your Puddle. In the app, **Settings → Levee** should show that it is connected, at your server's address.
+You're done.
+
+## If something is wrong
+
+- **No `levee://` line in the log.** A Puddle has joined before. Make a new link with
+  `docker compose exec levee leveectl join` (add `--replace` if one is joined now). New links expire after 24 hours.
+- **The Puddle can't join.** Check that TCP `443` is open and that `LEVEE_ADDRESS` is the server's public address. The
+  settings are only read on the first start: to change one later, edit `/data/levee.yaml` in the volume, or remove the
+  volume (`docker compose down -v`) and start again if nothing has joined yet.
+- **Calls don't connect.** Check the two UDP ranges.
+- **Friends can't reach you.** Run `docker compose logs levee` and look for errors.
+
+## Looking after it
+
+- **Update:** `docker compose pull && docker compose up -d`.
+- **Back up the volume.** It holds `levee.key`: a new key is a new Levee.
+
+## Other ways to set it up
+
+### Choosing the join key yourself
+
+For scripts that set up Levees for other people, give the first link's key in advance:
+
+```yaml
+    environment:
+      LEVEE_JOIN_TOKEN: …   # 26 characters of a-z and 2-7
+```
+
+Make one with `head -c 16 /dev/urandom | base32 | tr A-Z a-z | tr -d =`. Or let the Levee make it and read the whole
+link from `docker compose exec levee cat /data/data/join-link`. The file is removed once the link has been used.
+
+### Behind a reverse proxy
+
+Only needed if the server already serves websites on port 443. Publish HTTPS locally (`"127.0.0.1:8443:8443"`), leave
+out `LEVEE_TRUSTED_PROXIES`, and forward to it. Any certificate works, because Puddle doesn't check them. Requests are
+held open for up to 25 seconds. With nginx:
 
 ```nginx
 server {
@@ -89,43 +135,27 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 75s;
         proxy_request_buffering off;
-        client_max_body_size 64m;   # files go up in 1 MB pieces, plus sealing
+        client_max_body_size 64m;
     }
 }
 ```
 
-The Levee lets a few first contacts through from each address, so it needs to know who's really asking. The Docker image
-already trusts Docker's private ranges, where a proxy's requests come from; without Docker, set `trusted_proxies` in
-`levee.yaml` to the proxy's address. An Apache example is in the
-[README](https://github.com/ezp2p/levee/tree/dev#behind-a-reverse-proxy).
+The call ports are UDP and are always published directly.
 
-## Manual installation
+### Without Docker
 
-Build it (needs CMake, a C++20 compiler, OpenSSL 3, jsoncpp and yaml-cpp; Drogon is fetched and built the first time):
+Build it (CMake, a C++20 compiler, OpenSSL 3, jsoncpp and yaml-cpp):
 
 ```sh
 git clone -b dev --recurse-submodules https://github.com/ezp2p/levee && cd levee
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
+cp levee.yaml.example levee.yaml     # set address: and data_dir:
+build/leveed -c levee.yaml           # prints the join link
 ```
 
-Copy `levee.yaml.example` to `levee.yaml`, and set at least:
-
-```yaml
-address: levee.example.org
-data_dir: /var/lib/levee
-```
-
-Then make the link and start it:
-
-```sh
-build/leveectl -c levee.yaml join
-build/leveed -c levee.yaml
-```
-
-Every setting in `levee.yaml` is listed in the [README](https://github.com/ezp2p/levee/tree/dev#leveeyaml).
+Every setting is in the [reference](/wiki/levee/reference/#leveeyaml).
 
 ## What it can see
 
-Everything a Levee carries is sealed end to end, or encrypted under a key it doesn't have, and it signs nothing in your
-name. It does see what any carrier sees: who talks to your Puddle, when, and how much. Run it yourself, or have someone
-you trust run it.
+A Levee can't read what it carries, and it signs nothing in your name. It does see who talks to your Puddle, when and
+how much. Run it yourself, or have someone you trust run it.

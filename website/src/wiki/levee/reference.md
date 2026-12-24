@@ -43,6 +43,8 @@ signatures, receipts and sealing, as Puddle and Pond do.
 | `listen`, `port` | `0.0.0.0`, `8443` | where leveed takes HTTPS |
 | `address` | (required) | how others reach your Puddle, `host[:port]`; what its links say |
 | `data_dir` | (required) | the Levee's key, certificate and everything it keeps |
+| `join_token` | made at random | the key of the first join link, if you want to choose it: 26 characters of a-z and 2-7 |
+| `join_expiry_hours` | 24 | how long a link made after the first Puddle joined stays good |
 | `threads` | 2 | |
 | `spool.max_mb`, `spool.keep_days` | 1024, 30 | what waits for your Puddle while it is off; the oldest goes first, and what is given up on is said to the sender and your Puddle. `keep_days` may be a fraction (`0.5`: twelve hours) |
 | `files.max_mb`, `files.total_mb`, `files.keep_days` | 100, 4096, 30 | files left for friends |
@@ -54,7 +56,7 @@ signatures, receipts and sealing, as Puddle and Pond do.
 | | |
 |---|---|
 | `leveectl init` | make the key and certificate; says the Levee's id |
-| `leveectl join` | a link for your Puddle to join with (good once) |
+| `leveectl join` | a link for your Puddle to join with (good once). The first doesn't expire; later ones do |
 | `leveectl join --replace` | the same, when another Puddle is joined: the one that joins with it replaces it, and everything kept for the old one goes |
 | `leveectl status` | who is joined, how much waits |
 

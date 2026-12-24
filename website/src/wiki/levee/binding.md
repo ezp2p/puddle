@@ -16,14 +16,16 @@ docker compose exec levee leveectl join          # with Docker
 build/leveectl -c levee.yaml join                # without
 ```
 
-It prints a link like this:
+Before any Puddle has joined, `leveed` also prints this link when it starts, and keeps it in `join-link` in its data
+folder. It prints a link like this:
 
 ```
 levee://levee.example.org?id=…&k=…&token=…
 ```
 
 The link carries the Levee's id and key, so your Puddle knows exactly which Levee it's talking to, and a token that
-**works once**. Treat it like a password until it's used: whoever uses it first binds their Puddle to your Levee.
+**works once**. The first one doesn't expire; one made after a Puddle has joined expires in 24 hours. Treat it like a
+password until it's used: whoever uses it first binds their Puddle to your Levee.
 
 ## 2. Use it, on your Puddle
 
