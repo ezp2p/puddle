@@ -150,6 +150,12 @@ messages (and after a sync, and every minute) it:
 What it holds is listed in `files.txt` in the Pond's folder (`<data_dir>/ponds/<tag>/`) (a line per file and message), so it knows what to
 let go after a restart. Leaving a Pond lets go of all of it.
 
+**Thumbnails.** With a Pond that has `thumbnails`, a large picture is sent with a smaller copy (the Pond's design,
+"Thumbnails"). The fetcher takes the copy by itself, whatever its size (at most 256 KiB), unless `files.auto_download`
+is `never`; the picture itself waits to be asked for. A `File` says `thumb` once the copy is here. The app shows it in the
+picture's place, and tapping it asks for the pictures of that message and opens the viewer, which shows each copy until
+the whole picture has arrived. Pictures between friends, in groups and on Pond pages have no thumbnails.
+
 **Asking for one.** A file over `files.auto_download`, or one in a message older than what is kept (scrolled back to),
 waits until the owner asks: `POST /api/v1/ponds/{pond}/channels/{channel}/messages/{message}/files/{file}/download`.
 The fetcher fetches those first, and keeps them for a week past their message. For a message not kept, it asks the
@@ -507,7 +513,6 @@ shows in a preview. With a Pond that has `typing`, the channel says who is writi
 - A cap on the room a Pond's files take here. Only the 200 newest messages per channel are kept, so it is bounded,
   but by the Pond's limits, not the owner's.
 - A setting for which Ponds fetch files by themselves; today every Pond does, up to `files.auto_download`.
-- Thumbnails, so a channel of large photos does not fetch each whole to show it.
 - Asking again, refusals and the other notes between Puddles ([`docs/files.md`](/wiki/puddle/design/files/)) do not apply to a Pond: it serves
   any member.
 - Jumping to a message a reply quotes that is further back than what is loaded; a mention of a message later deleted stays

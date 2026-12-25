@@ -276,7 +276,7 @@ Lowering the limit changes nothing already sent: those files stay, and can still
    `{"missing": []}`, so nothing is sent twice.
 2. `POST /pond/v1/files/{id}/chunks/{n}` with each missing chunk's bytes. A chunk of the wrong length, or that does not
    hash to what step 1 said, is `400 bad_chunk`. When the last one arrives, the file is whole.
-3. `POST /pond/v1/channels/{channel}/send` with `files`: `[{id, name, mime, w?, h?, duration_ms?, preview?}]`, and
+3. `POST /pond/v1/channels/{channel}/send` with `files`: `[{id, name, mime, w?, h?, duration_ms?, preview?, thumb?}]`, and
    `text`, which may then be empty. Every file must be whole on the Pond (`409 no_file` otherwise). The message, and
    its `message` event, carry each file with the size the Pond has for it.
 
@@ -287,6 +287,18 @@ type are the sender's word: a Puddle checks the bytes before showing anything as
 
 Any member may send a chunk of any file that has been begun, since each one is checked against its hash. The uploader
 is recorded only so that they may fetch their own file before a message carries it.
+
+### Thumbnails
+
+A picture may come with a smaller copy (protocol 17, feature `thumbnails`), so a channel full of large photos is not
+fetched whole by everyone who scrolls through it. The sender makes it, as it makes the preview: the Pond never reads a
+picture. It is uploaded as a file of its own and named in the entry, `thumb: <id>`; messages carry it back with
+`thumb_size`. Only an entry whose type is `image/...` may have one, it is at most 256 KiB, and it must be whole on the
+Pond like the picture. It may be fetched by whoever may fetch the picture, and it is kept and let go with it. An edit
+that drops the picture drops it too, and purging the message takes both.
+
+Puddle makes one (a JPEG, at most 640 on its longer side) for a picture over 150 KiB, unless the copy would save less
+than half, and not for an animation.
 
 ### Fetching one
 
@@ -341,8 +353,6 @@ first, and anything larger, or in older messages, when the owner asks. This is d
 - **Kinds of file.** Anything is accepted. An admin might want only pictures, or to refuse some types.
 - **Deleting.** A deleted message keeps its files, for the message log; purging it lets them go at once, unless another
   message or a page carries them ("Editing and deleting messages").
-- **Thumbnails.** A member scrolling a channel full of large photos fetches each whole. A smaller copy made by the
-  sender (as the preview is now, but larger) would save bandwidth.
 - **Fetching through a link.** A file is only reachable through a signed request by a member. Sharing a file outside
   the Pond (a public link) is not planned.
 - **Bandwidth per Pond.** The rate limit is per member. A Pond with many members can still use all of its uplink; a
@@ -906,7 +916,7 @@ the protocol, not the version of either program.
 - Within v1, things are only added: new fields, new routes, new event kinds. A Puddle ignores fields and event kinds
   it does not know, so an older Puddle keeps working with a newer Pond.
 - `/pond/v1/info` (and joining) says `protocol`, a number that goes up with each addition, and `features`, the names
-  of optional parts this Pond has (`files`, `roles`, `receipts`, `sealed`, `pictures`, `channel_roles`, `role_permissions`, `pages`, `voice`, `dms`, `dm_files`, `message_edits`, `replies`, `reactions`, `mentions`). A Puddle checks these before using an addition, rather than guessing from
+  of optional parts this Pond has (`files`, `roles`, `receipts`, `sealed`, `pictures`, `channel_roles`, `role_permissions`, `pages`, `voice`, `dms`, `dm_files`, `message_edits`, `replies`, `reactions`, `mentions`, `typing`, `thumbnails`). A Puddle checks these before using an addition, rather than guessing from
   a `404`, which is also what a refusal looks like. An answer without them is protocol 1 with no features.
 
 A Puddle records what each Pond says on every `/info`, so it notices when a Pond is upgraded.
