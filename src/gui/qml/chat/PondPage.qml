@@ -142,6 +142,7 @@ Pane {
         property string caption: ""        // the words that went with them, given back if they could not be sent
         chats: page.chats
         target: page.ponds.channel !== "" ? page.ponds.sendPath() : ""
+        thumbnails: page.ponds.canThumbnail
         onRefused: why => page.chats.failed(why)
         onFailed: why => {
             page.chats.failed(why)

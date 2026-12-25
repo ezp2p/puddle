@@ -556,7 +556,8 @@ static int64_t size_from_pond(puddle_ctx *ctx, Follower *f, int64_t channel, int
 }
 
 /* One look: hold the files of the kept messages (and those the owner asked for) in the store, let go of the rest, and fetch
- * what is not here yet: the owner's asks first, then the newest messages' files up to files.auto_download each. */
+ * what is not here yet: the owner's asks first, then the newest messages' files up to files.auto_download each. A picture
+ * with a thumbnail waits to be asked for: its thumbnail is what is fetched, whatever its size unless the owner said never. */
 static void fetch_round(puddle_ctx *ctx, Follower *f)
 {
     const std::string &pond = f->id;
@@ -566,6 +567,7 @@ static void fetch_round(puddle_ctx *ctx, Follower *f)
         Held h;
         int64_t size;
         bool asked;
+        int kind; /* PUDDLE_POND_PLAIN... */
     };
     std::vector<Want> want;
     std::vector<std::string> asked;
@@ -586,7 +588,7 @@ static void fetch_round(puddle_ctx *ctx, Follower *f)
         else if (puddle_ponds_message_file(ctx->ponds, pond.c_str(), h.channel, h.message, h.file.c_str(), &size) != 0)
             size = size_from_pond(ctx, f, h.channel, h.message, h.file);
         if (size > 0)
-            want.push_back({h, size, true});
+            want.push_back({h, size, true, PUDDLE_POND_PLAIN});
     }
     for (auto &[k, h] : old) /* asked for before, and still within its week */
         if (h.until > now && !now_held.count(k))
@@ -597,14 +599,14 @@ static void fetch_round(puddle_ctx *ctx, Follower *f)
     } acc{&now_held, &want};
     puddle_ponds_files(
         ctx->ponds, pond.c_str(),
-        [](void *u, int64_t channel, int64_t message, const char *file, int64_t size) {
+        [](void *u, int64_t channel, int64_t message, const char *file, int64_t size, int kind) {
             auto *a = (Acc *)u;
             Held h;
             h.file = file, h.channel = channel, h.message = message;
             auto it = a->held->find(h.key());
             if (it == a->held->end())
                 (*a->held)[h.key()] = h;
-            a->want->push_back({h, size, false});
+            a->want->push_back({h, size, false, kind});
             return 0;
         },
         &acc);
@@ -618,7 +620,7 @@ static void fetch_round(puddle_ctx *ctx, Follower *f)
 
     std::set<std::string> tried;
     for (auto &w : want) {
-        if (tried.count(w.h.file) || w.size > max || (!w.asked && w.size > autodl))
+        if (tried.count(w.h.file) || w.size > max || (!w.asked && (w.kind == PUDDLE_POND_STOOD_IN || (w.kind == PUDDLE_POND_THUMB ? autodl < 0 : w.size > autodl))))
             continue;
         tried.insert(w.h.file);
         {
@@ -1164,11 +1166,19 @@ int puddle_pond_send(puddle_ctx *ctx, const char *pond, int64_t channel, const c
         *code = "no_file";
         return -1;
     }
-    for (size_t i = 0; i < nrefs; i++)
+    for (size_t i = 0; i < nrefs; i++) {
         if (!upload_file(ctx, pond, refs[i], code)) {
             free(refs);
             return -1;
         }
+        if (refs[i].thumb[0]) { /* protocol 17: the picture goes without one that will not go */
+            puddle_file_ref t{};
+            memcpy(t.id, refs[i].thumb, sizeof t.id);
+            const char *why = "failed";
+            if (!upload_file(ctx, pond, t, &why))
+                refs[i].thumb[0] = 0;
+        }
+    }
     unsigned char rnd[12];
     char nonce[25];
     RAND_bytes(rnd, sizeof rnd);

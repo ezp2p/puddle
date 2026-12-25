@@ -1426,6 +1426,12 @@ void Chats::sendWithFiles(std::shared_ptr<FileSend> job)
     QJsonArray files = job->keep;
     for (int i = 0; i < job->files.size(); i++) {
         const QVariantMap f = job->files.at(i).toMap();
+        if (f.value("thumbnail").toBool() && !files.isEmpty()) { // the smaller copy of the picture before it
+            QJsonObject picture = files.last().toObject();
+            picture.insert("thumb", job->ids.at(i));
+            files.replace(files.size() - 1, picture);
+            continue;
+        }
         QJsonObject o{ { "id", job->ids.at(i) }, { "name", f.value("name").toString() }, { "mime", f.value("mime").toString() } };
         if (f.value("w").toInt() > 0 && f.value("h").toInt() > 0) {
             o.insert("w", f.value("w").toInt());

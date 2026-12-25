@@ -6,6 +6,7 @@
 #include "objects/user.hpp"
 
 #include "core/outbox.h"
+#include "storage/files.h"
 
 #include <cstring>
 
@@ -85,6 +86,9 @@ std::vector<puddle_file_ref> puddle::api::filesOf(puddle_span arr)
         str("name", f.name, sizeof f.name, true);
         str("mime", f.mime, sizeof f.mime, true);
         str("preview", f.preview, sizeof f.preview, false);
+        str("thumb", f.thumb, sizeof f.thumb, false);
+        if (f.thumb[0] && !puddle_file_id_valid(f.thumb))
+            throw Error::badRequest("bad_file", "files: thumb");
         int64_t fw = num("w"), fh = num("h");
         if (fw < 0 || fw > 100000 || fh < 0 || fh > 100000)
             throw Error::badRequest("bad_file", "files: w and h");
@@ -108,6 +112,8 @@ static int send_message(const puddle_call *c, puddle_jw *w)
     std::vector<puddle_file_ref> files;
     if (b.has("files"))
         files = filesOf(b.raw("files"));
+    for (auto &file : files)
+        file.thumb[0] = 0; // a Pond's alone: a friend is sent the file
     std::string text = files.empty() || b.has("body") ? b.messageBody() : std::string(); // with files, the words may be left out
     std::string ref = b.optString("reply_to", 127).value_or("");
     Conversation conv = conversationOf(c);
