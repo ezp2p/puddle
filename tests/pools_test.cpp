@@ -42,6 +42,13 @@ struct Sim {
     std::string address;
     std::unique_ptr<Peer> peer;
     bool up = true;
+    puddle_storage *storage = nullptr;
+    ~Sim()
+    {
+        peer.reset();
+        if (storage)
+            puddle_storage_close(storage);
+    }
 };
 
 struct Net : Transport {
@@ -80,9 +87,9 @@ struct End : Transport { /* the network as one peer sees it */
         Answer a = them->peer->handle(me->signer.id, method, path, body);
         *reply = a.body;
         if (net->damaged.count(them->signer.id)) {
-            size_t at = reply->find("\"body\":\"m");
+            size_t at = reply->find("\"enc\":\"");
             if (at != std::string::npos)
-                (*reply)[at + 8] = 'x';
+                (*reply)[at + 20] = (*reply)[at + 20] == 'x' ? 'y' : 'x';
         }
         return a.status;
     }
@@ -94,9 +101,11 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
 {
     auto s = std::make_unique<Sim>();
     RAND_bytes(s->seed.data(), 32);
-    unsigned char roll[32], rollpub[32], next[32], enc[32];
+    unsigned char roll[32], rollpub[32], next[32], enc[32], ikm[32];
     RAND_bytes(roll, 32);
-    RAND_bytes(enc, 32);
+    RAND_bytes(ikm, 32);
+    Key sk;
+    pp_x25519_derive(ikm, 32, sk.data(), enc);
     pp_ed25519_public(roll, rollpub);
     pp_sha256(rollpub, 32, next);
     pp_ed25519_public(s->seed.data(), s->signer.pub.data());
@@ -117,6 +126,11 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
         pp_ed25519_sign(seed.data(), record.data(), record.size(), sig);
         std::string chain = "{\"record\":" + record + ",\"sig\":\"" + b64(sig, 64) + "\"}\n";
         s->signer.chain = [chain] { return chain; };
+        s->signer.unseal = [sk](const std::string &info, const unsigned char e[32], const unsigned char ct[48], Key *out) {
+            pp_hpke h;
+            return pp_hpke_receiver(e, sk.data(), info.data(), info.size(), &h) == 0 &&
+                   pp_hpke_open(&h, NULL, 0, ct, 48, out->data()) == 0;
+        };
     }
     s->address = "10.0.0.1:" + std::to_string(1000 + net.at.size());
     auto end = std::make_unique<End>();
@@ -125,7 +139,8 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
     Options o;
     o.now_ms = [] { return clock_ms; };
     o.always_seeds = node;
-    s->peer = std::make_unique<Peer>(s->signer, *end, store, nullptr, o);
+    s->storage = puddle_storage_open_memory();
+    s->peer = std::make_unique<Peer>(s->signer, *end, store, s->storage, o);
     ends.push_back(std::move(end));
     net.at[s->address] = s.get();
     return s;
@@ -146,8 +161,10 @@ static std::vector<std::string> bodies(Sim &s, const std::string &pool, const st
     std::vector<std::string> out;
     s.peer->with(pool, [&](Replica &r) {
         for (const Event *e : r.log(channel))
-            if (e->type == "message")
-                out.push_back(e->get("body"));
+            if (e->type == "message") {
+                Content m;
+                out.push_back(s.peer->read(pool, *e, &m) ? m.body : "(locked)");
+            }
     });
     return out;
 }
@@ -282,7 +299,264 @@ static void friends_pool(void)
     a->up = b->up = false; /* the friends are all out */
     CHECK(d->peer->message(pool, general, "m-via-node", ""));
     run({ node.get(), d.get() }, 3);
-    CHECK(bodies(*node, pool, general).back() == "m-via-node");
+    CHECK(bodies(*node, pool, general).back() == "(locked)"); /* it has it, and can't read it */
+    CHECK(digest(*node, pool) == digest(*d, pool));
+}
+
+/* what is on the wire and on a node says nothing: no name, no words */
+static bool says(Sim &s, const std::string &pool, const std::string &what)
+{
+    bool found = false;
+    s.peer->with(pool, [&](Replica &r) {
+        for (const std::string &log : r.logs())
+            for (const Event *e : r.log(log))
+                found = found || e->text.find(what) != std::string::npos;
+    });
+    return found;
+}
+
+static std::string name_of(Sim &s, const std::string &pool)
+{
+    std::string n;
+    s.peer->with(pool, [&](Replica &r) { n = s.peer->name(pool, r.state().name); });
+    return n;
+}
+
+static bool is_auth(Sim &s, const std::string &pool, const Sim &who)
+{
+    bool yes = false;
+    s.peer->with(pool, [&](Replica &r) {
+        auto m = r.state().members.find(who.signer.id);
+        yes = m != r.state().members.end() && m->second.in && m->second.auth;
+    });
+    return yes;
+}
+
+static std::string member(const Sim &s)
+{
+    return ",\"member\":\"" + s.signer.id + "\"";
+}
+
+/* Auth Puddles: the creator above all, and a removed one can't get something in by not having heard, or by dating it back */
+static void admins(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends), d = sim(net, ends), sock = sim(net, ends);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get(), d.get() };
+    std::string pool = a->peer->create("Admins"), why, got;
+    CHECK(a->peer->seed(pool, a->address));
+    for (Sim *s : { b.get(), c.get(), d.get() }) {
+        CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+        CHECK(s->peer->seed(pool, s->address));
+        run(all, 2);
+    }
+    CHECK(a->peer->act(pool, "auth.add", member(*b)));
+    run(all, 3);
+    CHECK(b->peer->act(pool, "auth.add", member(*c)));
+    run(all, 3);
+    CHECK(is_auth(*d, pool, *c));
+
+    /* B is above C, and both are below A */
+    b->peer->act(pool, "auth.remove", member(*a));
+    c->peer->act(pool, "member.ban", member(*a));
+    c->peer->act(pool, "member.remove", member(*b));
+    run(all, 3);
+    for (Sim *s : all) {
+        CHECK(is_auth(*s, pool, *a));
+        CHECK(is_auth(*s, pool, *b));
+    }
+
+    /* A takes B off while B is away. B, not having heard (or dating it back: it looks the same), removes C, renames the Pool,
+     * makes a friend an Auth Puddle and invites with that */
+    b->up = false;
+    CHECK(a->peer->act(pool, "auth.remove", member(*b)));
+    run(all, 3);
+    CHECK(b->peer->act(pool, "member.remove", member(*c)));
+    CHECK(b->peer->rename(pool, "", "Taken over"));
+    CHECK(b->peer->act(pool, "auth.add", member(*d)));
+    std::string late_invite = b->peer->invite(pool, 0, 0);
+    CHECK(!late_invite.empty());
+    CHECK(sock->peer->join(late_invite, &got, &why) != 0 || true); /* B is away: nobody there */
+    b->up = true;
+    run(all, 5);
+    for (Sim *s : all) {
+        CHECK(!is_auth(*s, pool, *b));
+        CHECK(!is_auth(*s, pool, *d));
+        CHECK(is_auth(*s, pool, *c));
+        CHECK(in(*s, pool, c->signer.id));
+        CHECK(name_of(*s, pool) == "Admins");
+        CHECK(digest(*s, pool) == digest(*a, pool));
+    }
+    CHECK(sock->peer->join(late_invite, &got, &why) != 0);
+    CHECK(!in(*a, pool, sock->signer.id));
+    CHECK(!b->peer->act(pool, "member.remove", member(*c))); /* and knowing, B can't */
+
+    /* the creator can't be demoted even by themselves; leaving is theirs to do */
+    a->peer->act(pool, "auth.remove", member(*a));
+    CHECK(is_auth(*a, pool, *a));
+}
+
+/* sealed: only members read, and one who has gone reads nothing written after */
+static void sealed(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends), node = sim(net, ends, nullptr, true);
+    std::string pool = a->peer->create("Secret club"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(a->peer->message(pool, general, "pineapple", ""));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(c->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(name_of(*b, pool) == "Secret club");
+    CHECK(a->peer->add_node(pool, node->signer.pub, node->seal, node->address));
+    Remote from_a;
+    a->peer->with(pool, [&](Replica &r) { CHECK(r.seeder(a->signer.id, &from_a)); });
+    node->peer->follow(pool, from_a);
+    run({ a.get(), b.get(), c.get(), node.get() }, 4);
+    CHECK(digest(*node, pool) == digest(*a, pool));
+    CHECK(bodies(*node, pool, general) == std::vector<std::string>{ "(locked)" });
+    CHECK(name_of(*node, pool).empty());
+    for (const char *word : { "pineapple", "Secret", "general" })
+        CHECK(!says(*node, pool, word));
+
+    /* C is removed: the next Pool key isn't theirs */
+    std::string before, after;
+    a->peer->with(pool, [&](Replica &r) { before = r.state().keys.back().kid; });
+    CHECK(a->peer->act(pool, "member.ban", member(*c)));
+    run({ a.get(), b.get(), node.get() }, 4);
+    a->peer->with(pool, [&](Replica &r) {
+        after = r.state().keys.back().kid;
+        CHECK(!r.state().stale_key);
+    });
+    CHECK(before != after);
+    CHECK(a->peer->message(pool, general, "mango", ""));
+    clock_ms += 1000; /* written one after the other, so read in that order */
+    CHECK(b->peer->message(pool, general, "kiwi", ""));
+    run({ a.get(), b.get(), node.get() }, 4);
+    std::vector<std::string> want{ "pineapple", "mango", "kiwi" };
+    CHECK(bodies(*a, pool, general) == want);
+    CHECK(bodies(*b, pool, general) == want);
+    /* even handed everything, C opens only what was written while they were in */
+    Content m;
+    a->peer->with(pool, [&](Replica &r) {
+        std::vector<std::string> opened;
+        for (const Event *e : r.log(general))
+            opened.push_back(c->peer->read(pool, *e, &m) ? m.body : "(locked)");
+        CHECK((opened == std::vector<std::string>{ "pineapple", "(locked)", "(locked)" }));
+    });
+
+    /* someone joining with an invite made after reads it all, the oldest through the keys before */
+    auto d = sim(net, ends);
+    CHECK(d->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(bodies(*d, pool, general) == want);
+    CHECK(name_of(*d, pool) == "Secret club");
+    /* and with an invite from before the key changed, once an Auth Puddle has sealed them the new one */
+    std::string old_link = a->peer->invite(pool, 0, 0);
+    CHECK(a->peer->act(pool, "member.remove", member(*d)));
+    run({ a.get(), b.get(), node.get() }, 3);
+    CHECK(a->peer->message(pool, general, "papaya", ""));
+    auto e = sim(net, ends);
+    CHECK(e->peer->join(old_link, &got, &why) == 0);
+    run({ a.get(), b.get(), node.get(), e.get() }, 4);
+    CHECK(bodies(*e, pool, general).size() == 4);
+    CHECK(bodies(*e, pool, general).back() == "papaya");
+}
+
+static std::string read_back(Sim &s, const std::string &pool, const FileRef &f)
+{
+    std::string out, piece;
+    for (size_t i = 0; i * CHUNK_PLAIN < (size_t)f.size; i++) {
+        if (!open_chunk(s.storage, pool, f.blob, i, f.key, &piece))
+            return "";
+        out += piece;
+    }
+    return out;
+}
+
+static std::vector<FileRef> files_of(Sim &s, const std::string &pool, const std::string &channel)
+{
+    std::vector<FileRef> out;
+    s.peer->with(pool, [&](Replica &r) {
+        for (const Event *e : r.log(channel)) {
+            Content m;
+            if (e->type == "message" && s.peer->read(pool, *e, &m))
+                out.insert(out.end(), m.files.begin(), m.files.end());
+        }
+    });
+    return out;
+}
+
+static void files(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends), node = sim(net, ends, nullptr, true);
+    std::string pool = a->peer->create("Files"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(c->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(a->peer->add_node(pool, node->signer.pub, node->seal, node->address));
+    Remote from_a;
+    a->peer->with(pool, [&](Replica &r) { CHECK(r.seeder(a->signer.id, &from_a)); });
+    node->peer->follow(pool, from_a);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get(), node.get() };
+    run(all, 3);
+    CHECK(a->peer->keeps_files(pool) && node->peer->keeps_files(pool) && !b->peer->keeps_files(pool));
+
+    /* B, who doesn't seed, sends a file of a few chunks: it is handed to a seeder, and admins and nodes keep it */
+    std::string data(3 * CHUNK_PLAIN + 1234, '\0');
+    RAND_bytes((unsigned char *)&data[0], (int)data.size());
+    memcpy(&data[0], "watermelon", 10);
+    size_t at = 0;
+    FileRef f;
+    f.name = "secret.bin";
+    f.mime = "application/octet-stream";
+    CHECK(b->peer->add_file(pool, [&](void *buf, size_t n) {
+        n = std::min(n, data.size() - at);
+        memcpy(buf, data.data() + at, n);
+        at += n;
+        return (long)n;
+    }, &f));
+    CHECK(f.size == (int64_t)data.size());
+    CHECK(b->peer->message(pool, general, "", "", nullptr, { f }));
+    run(all, 6);
+    CHECK(a->peer->have_file(pool, f.blob));
+    CHECK(node->peer->have_file(pool, f.blob));
+    CHECK(!c->peer->have_file(pool, f.blob)); /* not asked for */
+    CHECK(!says(*node, pool, "secret.bin"));
+    std::string chunk;
+    CHECK(get_chunk(node->storage, pool, f.blob, 0, &chunk) && chunk.find("watermelon") == std::string::npos);
+
+    /* C opens it with its author away, and can read it */
+    b->up = false;
+    CHECK(c->peer->want_file(pool, f.blob));
+    run(all, 3);
+    CHECK(c->peer->have_file(pool, f.blob));
+    std::vector<FileRef> seen = files_of(*c, pool, general);
+    CHECK(seen.size() == 1 && seen[0].name == "secret.bin" && read_back(*c, pool, seen[0]) == data);
+
+    /* a chunk that isn't what the file says is not kept */
+    CHECK(!put_chunk(c->storage, pool, f.blob, 1, chunk));
+
+    /* an Auth Puddle may opt out; a new file then isn't fetched */
+    a->peer->keep_files(pool, false);
+    CHECK(!a->peer->keeps_files(pool));
+
+    /* taken back, it goes no further and is dropped */
+    b->up = true;
+    run(all, 2);
+    std::string id;
+    a->peer->with(pool, [&](Replica &r) {
+        for (const Event *e : r.log(general))
+            id = e->id;
+    });
+    CHECK(b->peer->redact(pool, general, id));
+    run(all, 6);
+    for (Sim *s : all)
+        CHECK(!s->peer->have_file(pool, f.blob));
 }
 
 /* the same events give the same Pool, in whatever order they come */
@@ -506,6 +780,31 @@ static void real_puddles(void)
         CHECK(c.api("POST", say, "{\"body\":\"from c\"}") == 200);
         CHECK(eventually([&] { return b.api("GET", read, "", &out) == 200 && out.find("from c") != std::string::npos; }));
 
+        /* a file from C, who doesn't seed: handed to B, opened there */
+        std::string upload, file;
+        CHECK(c.api("POST", "/api/v1/files/uploads/create", "{\"size\":11}", &out) == 201);
+        CHECK(json_get(out, "upload", &upload));
+        CHECK(c.api("POST", "/api/v1/files/uploads/" + upload + "/chunks/0", "hello pools") == 200);
+        CHECK(c.api("POST", "/api/v1/files/uploads/" + upload + "/finish", "{}", &out) == 201);
+        CHECK(json_get(out, "id", &file));
+        CHECK(c.api("POST", say, "{\"files\":[{\"id\":\"" + file + "\",\"name\":\"a.txt\",\"mime\":\"text/plain\"}]}", &out) == 200);
+        std::string message, blob, fetched;
+        CHECK(json_get(out, "id", &message));
+        CHECK(eventually([&] {
+            size_t at;
+            if (b.api("GET", read, "", &out) != 200 || (at = out.find("\"blob\":\"")) == std::string::npos)
+                return false;
+            blob = out.substr(at + 8, 64);
+            return true;
+        }));
+        CHECK(eventually([&] {
+            return b.api("POST", p + "/files/fetch", "{\"message\":\"" + message + "\",\"blob\":\"" + blob + "\"}", &out) == 200 &&
+                   json_get(out, "file", &fetched);
+        }));
+        CHECK(fetched == file);
+        CHECK(b.api("GET", "/api/v1/files/" + fetched + "/content", "", &out) == 200 && out == "hello pools");
+        CHECK(b.api("POST", p + "/rename", "{\"name\":\"Renamed\"}") == 409); /* not an Auth Puddle */
+
         CHECK(a.up()); /* back again, from what it kept */
         CHECK(eventually([&] { return a.api("GET", read, "", &out) == 200 && out.find("from c") != std::string::npos &&
                                       out.find("from a") != std::string::npos; }));
@@ -516,6 +815,9 @@ static void real_puddles(void)
 int main(void)
 {
     friends_pool();
+    admins();
+    sealed();
+    files();
     any_order();
     large_pool();
     real_puddles();

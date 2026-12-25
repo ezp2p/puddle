@@ -10,6 +10,7 @@
  *                 several seeders at once; what the other lacks it pushes back
  * A member who doesn't seed only ever calls seeders, nodes before Puddles, and is never in the list of who can be called. */
 
+#include "pool/files.hpp"
 #include "pool/replica.hpp"
 #include "storage/storage.h"
 
@@ -34,12 +35,21 @@ struct Options {
     int64_t member_sync_ms = 5000;
     size_t page_bytes = 192 * 1024;
     bool always_seeds = false; /* a dedicated node */
+    int64_t files_ms = 2000;   /* between rounds of fetching and pushing files */
+    size_t chunks_per_round = 64;
     std::function<int64_t()> now_ms; /* NULL = the clock */
 };
 
 struct Answer {
     int status = 404;
     std::string body;
+    bool binary = false; /* a chunk of a file, not JSON */
+};
+
+/* A message, opened. */
+struct Content {
+    std::string body, ref;
+    std::vector<FileRef> files;
 };
 
 class Peer {
@@ -59,12 +69,28 @@ public:
     /* Seed at `address`, or stop (""). */
     bool seed(const std::string &pool, const std::string &address);
     bool message(const std::string &pool, const std::string &channel, const std::string &body, const std::string &ref,
-                 std::string *id = nullptr);
+                 std::string *id = nullptr, const std::vector<FileRef> &files = {});
     bool redact(const std::string &pool, const std::string &channel, const std::string &message_id);
     /* An admin event of `type` with these fields ("" or ,"k":v...). False if we may not, or it did not take. */
     bool act(const std::string &pool, const std::string &type, const std::string &fields);
     bool add_channel(const std::string &pool, const std::string &name);
+    /* The Pool's name (`channel` "") or a channel's. */
+    bool rename(const std::string &pool, const std::string &channel, const std::string &name);
     bool add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address);
+
+    /* ---- reading: what is sealed can be read by those who hold the key it names ---- */
+    bool read(const std::string &pool, const Event &message, Content *out);
+    std::string name(const std::string &pool, const Sealed &sealed); /* "" if we can't */
+
+    /* ---- files ---- */
+    /* Seal a file, to send with message(). */
+    bool add_file(const std::string &pool, const std::function<long(void *, size_t)> &read, FileRef *out);
+    /* Fetch this one, whatever we keep of the rest. */
+    bool want_file(const std::string &pool, const std::string &blob);
+    bool have_file(const std::string &pool, const std::string &blob);
+    /* Keep every file of this Pool: Auth Puddles and nodes do unless told not to, others only if told to. */
+    bool keeps_files(const std::string &pool);
+    void keep_files(const std::string &pool, bool on);
 
     std::vector<std::string> pools();
     const std::string &self() const { return me_.id; }
@@ -89,7 +115,11 @@ private:
         std::vector<Remote> boot; /* seeders we were told of before we knew the Pool's */
         std::map<std::string, std::set<std::string>> queue; /* seeder id -> event ids to push */
         std::string attached;                               /* the seeder a member who doesn't seed is with */
-        int64_t next_sync = 0;
+        int64_t next_sync = 0, next_files = 0;
+        std::map<std::string, Key> keys; /* the Pool keys we hold, by id */
+        int keep = -1;                   /* files: all (1), as asked for (0), or whichever our place calls for (-1) */
+        std::set<std::string> want;      /* files asked for */
+        std::set<std::string> give;      /* files of ours no seeder is known to have */
     };
     int64_t now();
     /* now, but later than the last one given and than `after`: what is done having seen something sorts after it, however
@@ -100,11 +130,18 @@ private:
     bool publish(Held &h, const std::string &log, const std::string &type, const std::string &fields, int64_t ts,
                  std::string *id);
     void spread(Held &h, const std::string &event_id, const std::string &from);
-    Took take(Held &h, const std::string &text, const std::string &sig, const std::string &from, bool gossip);
-    size_t take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool gossip);
+    Took take(Held &h, const std::string &text, const std::string &sig, std::vector<std::string> *added);
+    void gossip(Held &h, const std::vector<std::string> &added, const std::string &from);
+    size_t take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on);
     void flush(const std::string &pool);
     bool pull_day(const std::string &pool, const Remote &from, const std::string &log, int64_t day);
     void save(const std::string &pool);
+    bool auth(Held &h);
+    bool keeps(Held &h);
+    void learn_keys(const std::string &pool, Held &h); /* from what was sealed to us, and the keys before */
+    const Key *writing_key(Held &h, std::string *kid);
+    void maintain(const std::string &pool); /* an Auth Puddle: a new key when someone has gone, the key to who lacks it */
+    void files_round(const std::string &pool);
     Held *held(const std::string &pool);
 
     Signer me_;
@@ -114,6 +151,7 @@ private:
     Options opt_;
     std::recursive_mutex mu_;
     std::map<std::string, Held> pools_;
+    std::map<std::string, std::set<std::string>> sealing_; /* pool -> files sealed and not yet sent */
     std::mt19937 rng_;
     int64_t last_ts_ = 0;
 };

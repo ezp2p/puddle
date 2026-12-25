@@ -104,7 +104,9 @@ target_link_libraries(puddle_storage PUBLIC puddle_base)
 
 # pool: Pools, peer to peer. Knows nothing of the owner, streams or HTTP, so a dedicated pool node can be built on it.
 add_library(puddle_pool STATIC
+  src/pool/crypt.cpp
   src/pool/event.cpp
+  src/pool/files.cpp
   src/pool/peer.cpp
   src/pool/replica.cpp)
 target_link_libraries(puddle_pool PUBLIC puddle_storage)

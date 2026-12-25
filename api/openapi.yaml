@@ -175,6 +175,56 @@ paths:
                 uses: { type: integer, description: "0 or absent: any number" }
       responses:
         "200": { description: "{link}" }
+  /api/v1/pools/{pool}/rename:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: rename the Pool, or a channel"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                channel: { type: string }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/keep_files:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Keep every file of this Pool, not only those opened (Auth Puddles do unless told not to)"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/files/fetch:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Fetch a file of a message and put it with our own files"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message, blob]
+              properties:
+                message: { type: string }
+                blob: { type: string }
+      responses:
+        "200": { description: "{state: fetching} (ask again) or {state: here, file}, read from /api/v1/files/{file}/content" }
   /api/v1/pools/{pool}/seed:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -224,7 +274,7 @@ paths:
       tags: [pools]
       summary: The newest 100 messages
       responses:
-        "200": { description: OK }
+        "200": { description: "{messages: [{id, sender, ts, body, ref, files: [{blob, name, mime, size, here}]}]}; {locked: true} in place of the words for one we hold no key for" }
   /api/v1/pools/{pool}/channels/{channel}/send:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -237,10 +287,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [body]
               properties:
-                body: { type: string }
+                body: { type: string, description: "May be left out with files" }
                 ref: { type: string }
+                files:
+                  type: array
+                  items: { type: object, description: "{id of a finished upload, name, mime}" }
       responses:
         "200": { description: "{id}" }
   /api/v1/pools/{pool}/channels/{channel}/delete_message:

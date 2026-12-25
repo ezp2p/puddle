@@ -1,5 +1,7 @@
 #include "pool/peer.hpp"
 
+#include "pool/crypt.hpp"
+
 #include "base/log.h"
 #include "platform/clock.h"
 
@@ -24,6 +26,21 @@ static std::string item(const Event &e)
 static std::string key_json(const Key &k)
 {
     return "\"" + b64(k.data(), 32) + "\"";
+}
+
+static std::string heads_json(Replica &r)
+{
+    std::string out;
+    for (const std::string &id : r.heads())
+        out += (out.empty() ? "[\"" : ",\"") + id + "\"";
+    return out.empty() ? "[]" : out + "]";
+}
+
+/* {"name":..} sealed for where it will stand, as the fields of the event that carries it */
+static std::string sealed_fields(const Key &key, const std::string &context, const std::string &plain)
+{
+    std::string enc = seal_text(key, context, plain);
+    return enc.empty() ? "" : ",\"k\":\"" + key_id(key) + "\",\"enc\":\"" + enc + "\"";
 }
 
 static std::string remote_json(const Remote &r)
@@ -64,6 +81,20 @@ Peer::Peer(Signer me, Transport &net, puddle_store *store, puddle_storage *stora
                     if (remote_parse(s, &r))
                         h.boot.push_back(r);
                 }
+            std::string list;
+            if (json_get_raw(rec, "keys", &list))
+                for (const std::string &s : json_items(list)) {
+                    Key k;
+                    if (s.size() > 2 && unb64_key(s.substr(1, s.size() - 2), &k))
+                        h.keys[key_id(k)] = k;
+                }
+            if (json_get_raw(rec, "give", &list))
+                for (const std::string &s : json_items(list))
+                    if (s.size() == 66)
+                        h.give.insert(s.substr(1, 64));
+            int64_t keep = -1;
+            if (json_get_int(rec, "keep", &keep))
+                h.keep = (int)keep;
             return 0;
         },
         this);
@@ -77,7 +108,15 @@ void Peer::save(const std::string &pool)
     std::string rec = "{\"seeders\":[";
     for (size_t i = 0; i < h->boot.size(); i++)
         rec += (i ? "," : "") + remote_json(h->boot[i]);
-    rec += "]}";
+    rec += "],\"keys\":[";
+    size_t n = 0;
+    for (const auto &[kid, k] : h->keys)
+        rec += (n++ ? "," : "") + key_json(k);
+    rec += "],\"give\":[";
+    n = 0;
+    for (const std::string &b : h->give)
+        rec += (n++ ? ",\"" : "\"") + b + "\"";
+    rec += "],\"keep\":" + std::to_string(h->keep) + "}";
     if (puddle_record_put(storage_, COLLECTION, pool.c_str(), rec.data(), rec.size()) != 0)
         puddle_log(PUDDLE_LOG_WARN, "pool %.12s: cannot keep its record", pool.c_str());
 }
@@ -135,19 +174,28 @@ void Peer::spread(Held &h, const std::string &event_id, const std::string &from)
         h.queue[to[i].id].insert(event_id);
 }
 
-Took Peer::take(Held &h, const std::string &text, const std::string &sig, const std::string &from, bool gossip)
+Took Peer::take(Held &h, const std::string &text, const std::string &sig, std::vector<std::string> *added)
 {
     Event e;
     if (!parse_event(text, sig, &e) || e.ts > now() + AHEAD_MS)
         return Took::Refused;
     Took t = h.replica->add(text, sig);
-    if (t == Took::New && gossip && seeding(h))
-        spread(h, e.id, from);
+    if (t == Took::New && added)
+        added->push_back(e.id);
     return t;
 }
 
+/* A seeder passes on what is new to it. Done once for a batch: who is who is worked out again after every admin event. */
+void Peer::gossip(Held &h, const std::vector<std::string> &added, const std::string &from)
+{
+    if (added.empty() || !seeding(h))
+        return;
+    for (const std::string &id : added)
+        spread(h, id, from);
+}
+
 /* A batch, in whatever order: what has to wait for another in it is tried again. How many were new. */
-size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool gossip)
+size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on)
 {
     std::vector<std::pair<std::string, std::string>> wait;
     for (const std::string &it : items) {
@@ -156,10 +204,11 @@ size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std:
             wait.emplace_back(text, sig);
     }
     size_t taken = 0;
+    std::vector<std::string> added;
     for (bool more = true; more;) {
         more = false;
         for (auto it = wait.begin(); it != wait.end();) {
-            Took t = take(h, it->first, it->second, from, gossip);
+            Took t = take(h, it->first, it->second, &added);
             if (t == Took::Later) {
                 ++it;
                 continue;
@@ -169,13 +218,18 @@ size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std:
             it = wait.erase(it);
         }
     }
+    if (pass_on)
+        gossip(h, added, from);
     return taken;
 }
 
 bool Peer::publish(Held &h, const std::string &log, const std::string &type, const std::string &fields, int64_t ts,
                    std::string *id)
 {
-    std::string text = build_event(type, h.replica->id(), log, me_.id, ts, fields);
+    std::string seen;
+    if (log == h.replica->id() && type != "pool.create")
+        seen = ",\"seen\":" + heads_json(*h.replica);
+    std::string text = build_event(type, h.replica->id(), log, me_.id, ts, seen + fields);
     std::string sig = sign_text(me_, EVENT_DOMAIN, text);
     if (sig.empty() || h.replica->add(text, sig) != Took::New)
         return false;
@@ -193,15 +247,213 @@ std::string Peer::create(const std::string &name, const std::string &first_chann
         return "";
     int64_t ts = stamp();
     std::string nonce = random_hex(16), pool = pool_id(me_.id, ts, nonce);
+    Key key;
+    if (!new_key(&key))
+        return "";
+    std::string sealed = sealed_fields(key, content_context(pool, pool, me_.id, ts), name);
     Held h;
     h.replica = std::make_unique<Replica>(pool, store_);
-    if (!publish(h, pool, "pool.create",
-                 ",\"name\":" + json_str(name) + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
+    h.keys[key_id(key)] = key;
+    if (sealed.empty() || !publish(h, pool, "pool.create",
+                                   sealed + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
         return "";
     pools_.emplace(pool, std::move(h));
     save(pool);
     add_channel(pool, first_channel);
     return pool;
+}
+
+bool Peer::auth(Held &h)
+{
+    const State &s = h.replica->state();
+    auto m = s.members.find(me_.id);
+    return m != s.members.end() && m->second.in && m->second.auth;
+}
+
+void Peer::learn_keys(const std::string &pool, Held &h)
+{
+    const State &s = h.replica->state();
+    bool learnt = false;
+    for (bool more = true; more;) {
+        more = false;
+        if (me_.unseal)
+            for (const Grant &g : s.grants) {
+                unsigned char enc[32], ct[48];
+                Key k;
+                if (g.member == me_.id && !h.keys.count(g.kid) && box_parts(g.box, enc, ct) &&
+                    me_.unseal(box_info(pool, g.kid), enc, ct, &k) && key_id(k) == g.kid) {
+                    h.keys[g.kid] = k;
+                    more = learnt = true;
+                }
+            }
+        for (const Epoch &e : s.keys) {
+            auto have = h.keys.find(e.kid);
+            if (have == h.keys.end())
+                continue;
+            Key newer = have->second;
+            for (const auto &[kid, sealed] : e.prev) {
+                std::string plain;
+                if (h.keys.count(kid) || !open_text(newer, pool + "\nprev\n" + e.kid, sealed, &plain) || plain.size() != 32)
+                    continue;
+                Key old;
+                std::copy(plain.begin(), plain.end(), old.begin());
+                if (key_id(old) == kid) {
+                    h.keys[kid] = old;
+                    more = learnt = true;
+                }
+            }
+        }
+    }
+    if (learnt)
+        save(pool);
+}
+
+const Key *Peer::writing_key(Held &h, std::string *kid)
+{
+    const State &s = h.replica->state();
+    if (s.keys.empty())
+        return nullptr;
+    *kid = s.keys.back().kid;
+    if (!h.keys.count(*kid))
+        learn_keys(h.replica->id(), h);
+    auto k = h.keys.find(*kid);
+    return k == h.keys.end() ? nullptr : &k->second;
+}
+
+void Peer::maintain(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return;
+    learn_keys(pool, *h);
+    if (!auth(*h))
+        return;
+    /* the keys no later one carries: together they open everything */
+    auto tips = [&] {
+        const State &s = h->replica->state();
+        std::set<std::string> carried, out;
+        for (const Epoch &e : s.keys)
+            for (const auto &[kid, sealed] : e.prev)
+                carried.insert(kid);
+        for (const Epoch &e : s.keys)
+            if (!carried.count(e.kid))
+                out.insert(e.kid);
+        return out;
+    };
+    if (h->replica->state().stale_key) {
+        Key key;
+        if (!new_key(&key))
+            return;
+        std::string kid = key_id(key), prev;
+        size_t n = 0;
+        for (const std::string &old : tips()) {
+            auto k = h->keys.find(old);
+            if (k == h->keys.end() || n == PREV_MAX)
+                continue;
+            std::string sealed = seal_text(key, pool + "\nprev\n" + kid, std::string(k->second.begin(), k->second.end()));
+            prev += (n++ ? "," : "") + ("{\"k\":\"" + old + "\",\"enc\":\"" + sealed + "\"}");
+        }
+        h->keys[kid] = key;
+        save(pool);
+        if (!publish(*h, pool, "key.new", ",\"k\":\"" + kid + "\",\"prev\":[" + prev + "]",
+                     stamp(h->replica->latest_admin()), nullptr))
+            return;
+    }
+    for (const std::string &kid : tips()) {
+        auto k = h->keys.find(kid);
+        if (k == h->keys.end())
+            continue;
+        const State &s = h->replica->state();
+        std::set<std::pair<std::string, int64_t>> granted;
+        for (const Grant &g : s.grants)
+            if (g.kid == kid)
+                granted.emplace(g.member, g.seq);
+        std::vector<std::string> to;
+        for (const auto &[id, m] : s.members) {
+            Key enc;
+            int64_t seq = 0;
+            if (!m.in || m.holds == kid || !h->replica->encryption_key(id, &enc, &seq) || granted.count({ id, seq }))
+                continue;
+            std::string box = box_key(enc, pool, k->second);
+            if (!box.empty())
+                to.push_back("{\"id\":\"" + id + "\",\"seq\":" + std::to_string(seq) + ",\"box\":\"" + box + "\"}");
+        }
+        for (size_t at = 0; at < to.size(); at += GRANT_MAX) {
+            std::string list;
+            for (size_t i = at; i < to.size() && i < at + GRANT_MAX; i++)
+                list += (i > at ? "," : "") + to[i];
+            publish(*h, pool, "key.grant", ",\"k\":\"" + kid + "\",\"to\":[" + list + "]", stamp(h->replica->latest_admin()),
+                    nullptr);
+        }
+    }
+}
+
+bool Peer::read(const std::string &pool, const Event &e, Content *out)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    std::string kid = e.get("k"), plain, files;
+    if (!h->keys.count(kid))
+        learn_keys(pool, *h);
+    auto k = h->keys.find(kid);
+    if (k == h->keys.end() || !open_text(k->second, content_context(pool, e.log, e.sender, e.ts), e.get("enc"), &plain))
+        return false;
+    Content c;
+    json_get(plain, "body", &c.body);
+    json_get(plain, "ref", &c.ref);
+    if (json_get_raw(plain, "files", &files))
+        for (const std::string &s : json_items(files)) {
+            FileRef f;
+            std::string key;
+            json_get(s, "name", &f.name);
+            json_get(s, "mime", &f.mime);
+            if (c.files.size() < FILES_MAX && json_get(s, "blob", &f.blob) && f.blob.size() == 64 &&
+                f.blob.find_first_not_of("0123456789abcdef") == std::string::npos && json_get(s, "key", &key) &&
+                unb64_key(key, &f.key) && json_get_int(s, "size", &f.size)) {
+                auto ref = h->replica->blobs().find(f.blob);
+                f.sealed = ref == h->replica->blobs().end() ? 0 : ref->second.size;
+                c.files.push_back(std::move(f));
+            }
+        }
+    *out = std::move(c);
+    return true;
+}
+
+std::string Peer::name(const std::string &pool, const Sealed &sealed)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    std::string plain;
+    if (!h)
+        return "";
+    if (!h->keys.count(sealed.kid))
+        learn_keys(pool, *h);
+    auto k = h->keys.find(sealed.kid);
+    if (k == h->keys.end() ||
+        !open_text(k->second, content_context(pool, sealed.log, sealed.sender, sealed.ts), sealed.enc, &plain))
+        return "";
+    return plain;
+}
+
+bool Peer::rename(const std::string &pool, const std::string &channel, const std::string &name)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    std::string kid;
+    if (!h || name.empty() || name.size() > NAME_MAX_BYTES || !auth(*h) ||
+        (!channel.empty() && !h->replica->state().channels.count(channel)))
+        return false;
+    const Key *key = writing_key(*h, &kid);
+    if (!key)
+        return false;
+    int64_t ts = stamp(h->replica->latest_admin());
+    std::string sealed = sealed_fields(*key, content_context(pool, pool, me_.id, ts), name);
+    return !sealed.empty() &&
+           publish(*h, pool, channel.empty() ? "pool.rename" : "channel.rename",
+                   (channel.empty() ? "" : ",\"channel\":" + json_str(channel)) + sealed, ts, nullptr);
 }
 
 bool Peer::act(const std::string &pool, const std::string &type, const std::string &fields)
@@ -222,17 +474,18 @@ bool Peer::act(const std::string &pool, const std::string &type, const std::stri
 bool Peer::add_channel(const std::string &pool, const std::string &name)
 {
     Lock hold(mu_);
-    if (name.empty() || name.size() > NAME_MAX_BYTES || !held(pool))
+    Held *h = held(pool);
+    std::string kid;
+    if (!h || name.empty() || name.size() > NAME_MAX_BYTES || !auth(*h))
         return false;
-    int64_t ts = stamp(held(pool)->replica->latest_admin());
-    std::string nonce = random_hex(16);
-    const State &s = held(pool)->replica->state();
-    auto m = s.members.find(me_.id);
-    if (m == s.members.end() || !m->second.auth)
+    const Key *key = writing_key(*h, &kid);
+    if (!key)
         return false;
-    return publish(*held(pool), pool, "channel.create",
-                   ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\",\"name\":" + json_str(name),
-                   ts, nullptr);
+    int64_t ts = stamp(h->replica->latest_admin());
+    std::string nonce = random_hex(16), sealed = sealed_fields(*key, content_context(pool, pool, me_.id, ts), name);
+    return !sealed.empty() &&
+           publish(*h, pool, "channel.create",
+                   ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\"" + sealed, ts, nullptr);
 }
 
 bool Peer::add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address)
@@ -250,17 +503,45 @@ bool Peer::seed(const std::string &pool, const std::string &address)
 }
 
 bool Peer::message(const std::string &pool, const std::string &channel, const std::string &body, const std::string &ref,
-                   std::string *id)
+                   std::string *id, const std::vector<FileRef> &files)
 {
     Lock hold(mu_);
     Held *h = held(pool);
-    if (!h || body.empty() || body.size() > BODY_MAX_BYTES || !h->replica->welcome(me_.id) ||
-        !h->replica->state().channels.count(channel))
-        return false;
-    std::string fields = ",\"body\":" + json_str(body);
-    if (!ref.empty())
-        fields += ",\"ref\":" + json_str(ref);
-    return publish(*h, channel, "message", fields, stamp(h->replica->latest_admin()), id);
+    std::string kid;
+    bool sent = false;
+    if (h && (!body.empty() || !files.empty()) && body.size() <= BODY_MAX_BYTES && files.size() <= FILES_MAX &&
+        h->replica->welcome(me_.id) && h->replica->state().channels.count(channel)) {
+        const Key *key = writing_key(*h, &kid);
+        std::string plain = "{\"body\":" + json_str(body), list, blobs;
+        if (!ref.empty())
+            plain += ",\"ref\":" + json_str(ref);
+        for (const FileRef &f : files) {
+            list += (list.empty() ? "" : ",") + ("{\"blob\":\"" + f.blob + "\",\"key\":" + key_json(f.key) + ",\"name\":" +
+                                                  json_str(f.name) + ",\"mime\":" + json_str(f.mime) + ",\"size\":" +
+                                                  std::to_string(f.size) + "}");
+            blobs += (blobs.empty() ? "" : ",") + ("{\"id\":\"" + f.blob + "\",\"size\":" + std::to_string(f.sealed) + "}");
+        }
+        plain += (files.empty() ? "" : ",\"files\":[" + list + "]") + "}";
+        if (key) {
+            int64_t ts = stamp(h->replica->latest_admin());
+            std::string fields = sealed_fields(*key, content_context(pool, channel, me_.id, ts), plain);
+            if (!files.empty())
+                fields += ",\"blobs\":[" + blobs + "]";
+            sent = !fields.empty() && fields.size() < EVENT_MAX - 1024 && publish(*h, channel, "message", fields, ts, id);
+        }
+    }
+    for (const FileRef &f : files) {
+        sealing_[pool].erase(f.blob);
+        if (!sent)
+            remove_file(storage_, pool, f.blob);
+        else if (!seeding(*h))
+            h->give.insert(f.blob);
+    }
+    if (sent && !files.empty()) {
+        h->next_files = 0;
+        save(pool);
+    }
+    return sent;
 }
 
 bool Peer::redact(const std::string &pool, const std::string &channel, const std::string &message_id)
@@ -292,7 +573,13 @@ std::string Peer::invite(const std::string &pool, int64_t lifetime_ms, int uses)
     l.pool = pool;
     l.invite = "{\"pool\":\"" + pool + "\",\"by\":\"" + me_.id + "\",\"ts\":" + std::to_string(t) +
                ",\"expires\":" + std::to_string(lifetime_ms > 0 ? t + lifetime_ms : 0) + ",\"uses\":" + std::to_string(uses) +
-               ",\"nonce\":\"" + random_hex(16) + "\"}";
+               ",\"nonce\":\"" + random_hex(16) + "\",\"seen\":" + heads_json(*h->replica) + "}";
+    std::string kid;
+    if (const Key *key = writing_key(*h, &kid)) {
+        l.has_key = true;
+        l.content = *key;
+        l.invite.insert(l.invite.size() - 1, ",\"k\":\"" + kid + "\""); /* so nobody need be granted what the link gave */
+    }
     l.invite_sig = sign_text(me_, INVITE_DOMAIN, l.invite);
     return l.invite_sig.empty() ? "" : format_link(l);
 }
@@ -317,8 +604,13 @@ int Peer::join(const std::string &link, std::string *pool, std::string *why)
         Lock hold(mu_);
         int64_t invited = 0;
         json_get_int(l.invite, "ts", &invited);
+        std::string seen;
+        if (!json_get_raw(l.invite, "seen", &seen)) {
+            *why = "bad_link";
+            return -1;
+        }
         text = build_event("member.join", l.pool, l.pool, me_.id, stamp(invited),
-                           ",\"chain\":" + json_str(me_.chain()) + ",\"invite\":" + l.invite +
+                           ",\"seen\":" + seen + ",\"chain\":" + json_str(me_.chain()) + ",\"invite\":" + l.invite +
                                ",\"invite_sig\":" + json_str(l.invite_sig));
         sig = sign_text(me_, EVENT_DOMAIN, text);
     }
@@ -336,6 +628,8 @@ int Peer::join(const std::string &link, std::string *pool, std::string *why)
             h.replica = std::make_unique<Replica>(l.pool, store_);
         h.boot = { l.seeder };
         h.attached = l.seeder.id;
+        if (l.has_key)
+            h.keys[key_id(l.content)] = l.content;
         save(l.pool);
     }
     sync(l.pool);
@@ -367,6 +661,8 @@ void Peer::forget(const std::string &pool)
 {
     Lock hold(mu_);
     pools_.erase(pool);
+    sealing_.erase(pool);
+    remove_pool_files(storage_, pool);
     if (storage_)
         puddle_record_remove(storage_, COLLECTION, pool.c_str());
 }
@@ -391,7 +687,8 @@ void Peer::rolled(const Key &pub)
                 !chain_keys(old, me_.id, &keys, &enc, &had) || seq <= had)
                 continue;
             std::vector<Remote> to = peers_of(h);
-            std::string text = build_event("member.keys", pool, pool, me_.id, stamp(h.replica->latest_admin()), ",\"chain\":" + json_str(chain));
+            std::string text = build_event("member.keys", pool, pool, me_.id, stamp(h.replica->latest_admin()),
+                                           ",\"seen\":" + heads_json(*h.replica) + ",\"chain\":" + json_str(chain));
             std::string sig = sign_text(me_, EVENT_DOMAIN, text);
             if (h.replica->add(text, sig) == Took::New)
                 out.push_back({ pool, "{\"chain\":" + json_str(chain) + ",\"event\":" + text + ",\"sig\":" + json_str(sig) + "}", to });
@@ -484,7 +781,9 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
                     return a;
             }
         }
-        Took t = take(*h, text, sig, sender, true);
+        std::vector<std::string> added;
+        Took t = take(*h, text, sig, &added);
+        gossip(*h, added, sender);
         if ((t != Took::New && t != Took::Had) || !r.welcome(sender))
             return a;
         a.status = 200;
@@ -494,6 +793,44 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
 
     if (!r.welcome(sender))
         return a;
+
+    if (rest.compare(0, 6, "files/") == 0) { /* only those of messages that are passed on */
+        std::string blob = rest.substr(6), index;
+        size_t cut = blob.find('/');
+        if (cut != std::string::npos) {
+            index = blob.substr(cut + 1);
+            blob.resize(cut);
+        }
+        auto ref = r.blobs().find(blob);
+        if (ref == r.blobs().end() || index.size() > 6 || index.find_first_not_of("0123456789") != std::string::npos)
+            return a;
+        size_t n = index.empty() ? 0 : std::stoul(index);
+        if (method == "GET" && cut == std::string::npos) {
+            if (!get_manifest(storage_, pool, blob, &a.body))
+                return a;
+        } else if (method == "GET") {
+            if (!get_chunk(storage_, pool, blob, n, &a.body))
+                return a;
+            a.binary = true;
+        } else if (method == "POST" && cut == std::string::npos) {
+            std::vector<size_t> missing;
+            if (!missing_chunks(storage_, pool, blob, &missing) &&
+                (!put_manifest(storage_, pool, blob, ref->second.size, body) || !missing_chunks(storage_, pool, blob, &missing)))
+                return a;
+            std::string want;
+            for (size_t i : missing)
+                want += (want.empty() ? "" : ",") + std::to_string(i);
+            a.body = "{\"want\":[" + want + "]}";
+        } else if (method == "POST") {
+            if (!put_chunk(storage_, pool, blob, n, body))
+                return a;
+            a.body = "{}";
+        } else {
+            return a;
+        }
+        a.status = 200;
+        return a;
+    }
 
     if (method == "GET" && rest == "summary") {
         a.body = "{\"logs\":[";
@@ -796,9 +1133,178 @@ void Peer::sync(const std::string &pool)
         t.join();
 }
 
+bool Peer::add_file(const std::string &pool, const std::function<long(void *, size_t)> &read, FileRef *out)
+{
+    {
+        Lock hold(mu_);
+        if (!held(pool))
+            return false;
+    }
+    FileRef f = *out;
+    if (!seal_file(storage_, pool, read, &f)) /* not under the lock: it takes a while */
+        return false;
+    Lock hold(mu_);
+    sealing_[pool].insert(f.blob);
+    *out = f;
+    return true;
+}
+
+bool Peer::want_file(const std::string &pool, const std::string &blob)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h || !h->replica->blobs().count(blob))
+        return false;
+    h->want.insert(blob);
+    h->next_files = 0;
+    return true;
+}
+
+bool Peer::have_file(const std::string &pool, const std::string &blob)
+{
+    Lock hold(mu_);
+    return held(pool) && whole_file(storage_, pool, blob);
+}
+
+bool Peer::keeps(Held &h)
+{
+    return h.keep == 1 || (h.keep == -1 && (opt_.always_seeds || auth(h)));
+}
+
+bool Peer::keeps_files(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    return h && keeps(*h);
+}
+
+void Peer::keep_files(const std::string &pool, bool on)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return;
+    h->keep = on;
+    h->next_files = 0;
+    save(pool);
+}
+
+/* Fetch what we keep or were asked for, hand over what is ours and nobody has, and drop what no message carries now. A round
+ * moves only so many chunks, so one big file doesn't hold up everything else. */
+void Peer::files_round(const std::string &pool)
+{
+    struct Get {
+        std::string blob;
+        int64_t size;
+    };
+    std::vector<Get> get;
+    std::vector<std::string> give;
+    std::vector<Remote> seeders;
+    {
+        Lock hold(mu_);
+        Held *h = held(pool);
+        if (!h || !storage_ || now() < h->next_files)
+            return;
+        h->next_files = now() + opt_.files_ms;
+        const auto &blobs = h->replica->blobs();
+        for (const std::string &b : kept_files(storage_, pool))
+            if (!blobs.count(b) && !sealing_[pool].count(b)) {
+                remove_file(storage_, pool, b);
+                h->give.erase(b);
+                h->want.erase(b);
+            }
+        bool all = keeps(*h);
+        for (const auto &[blob, ref] : blobs) {
+            if (!all && !h->want.count(blob))
+                continue;
+            if (whole_file(storage_, pool, blob))
+                h->want.erase(blob);
+            else
+                get.push_back({ blob, ref.size });
+        }
+        give.assign(h->give.begin(), h->give.end());
+        seeders = peers_of(*h);
+        std::shuffle(seeders.begin(), seeders.end(), rng_);
+        std::stable_partition(seeders.begin(), seeders.end(), [](const Remote &r) { return r.node; });
+    }
+    if (seeders.empty())
+        return;
+    size_t budget = opt_.chunks_per_round;
+    std::string base = "/pool/v1/" + pool + "/files/";
+
+    for (const std::string &blob : give) {
+        std::string manifest;
+        if (!budget || !get_manifest(storage_, pool, blob, &manifest))
+            continue;
+        for (const Remote &to : seeders) {
+            std::string reply, want;
+            if (net_.call(to, "POST", base + blob, manifest, &reply) != 200 || !json_get_raw(reply, "want", &want))
+                continue; /* it may not have the message yet */
+            std::vector<std::string> wanted = json_items(want);
+            if (wanted.empty()) {
+                Lock hold(mu_);
+                if (Held *h = held(pool)) {
+                    h->give.erase(blob);
+                    save(pool);
+                }
+                break;
+            }
+            for (const std::string &n : wanted) {
+                std::string data, ignored;
+                if (!budget || n.size() > 6 || n.find_first_not_of("0123456789") != std::string::npos ||
+                    !get_chunk(storage_, pool, blob, std::stoul(n), &data) ||
+                    net_.call(to, "POST", base + blob + "/" + n, data, &ignored) != 200)
+                    break;
+                budget--;
+            }
+            break;
+        }
+    }
+
+    for (const Get &g : get) {
+        if (!budget)
+            break;
+        std::vector<size_t> missing;
+        if (!missing_chunks(storage_, pool, g.blob, &missing)) {
+            for (const Remote &from : seeders) {
+                std::string reply;
+                if (net_.call(from, "GET", base + g.blob, "", &reply) == 200 &&
+                    put_manifest(storage_, pool, g.blob, g.size, reply))
+                    break;
+            }
+            if (!missing_chunks(storage_, pool, g.blob, &missing))
+                continue;
+        }
+        if (missing.size() > budget)
+            missing.resize(budget);
+        budget -= missing.size();
+        /* from several seeders at once; a chunk one doesn't have, or gets wrong, is asked of the next */
+        size_t ways = std::min({ (size_t)opt_.sources, seeders.size(), missing.size() });
+        auto work = [&](size_t first) {
+            size_t at = first;
+            for (size_t i = first; i < missing.size(); i += ways)
+                for (size_t tried = 0; tried < seeders.size(); tried++, at++) {
+                    std::string reply;
+                    if (net_.call(seeders[at % seeders.size()], "GET", base + g.blob + "/" + std::to_string(missing[i]), "",
+                                  &reply) == 200 &&
+                        put_chunk(storage_, pool, g.blob, missing[i], reply))
+                        break;
+                }
+        };
+        std::vector<std::thread> threads;
+        for (size_t i = 1; i < ways; i++)
+            threads.emplace_back(work, i);
+        if (ways)
+            work(0);
+        for (std::thread &t : threads)
+            t.join();
+    }
+}
+
 void Peer::tick()
 {
     for (const std::string &pool : pools()) {
+        maintain(pool);
         flush(pool);
         bool due = false;
         {
@@ -808,6 +1314,7 @@ void Peer::tick()
         }
         if (due)
             sync(pool);
+        files_round(pool);
     }
 }
 

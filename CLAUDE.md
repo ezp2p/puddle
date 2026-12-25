@@ -19,7 +19,7 @@ Use these terms the way the owner does, in code, docs and conversation.
   (`docs/ponds.md`); the app talks only to its own Puddle. Text channels, with files, so far.
 - **Pool**: a Pond without a server (ezp2p/puddle#52): channels held and synced by its members' Puddles. An **Auth Puddle**
   administers it; a **seeder** is a member who opted in to keep its content and serve it (only seeders show an address); a
-  **pool node** is a daemon that only seeds (not written yet). Wiki: `protocol/pools`.
+  **pool node** is a daemon that only seeds (not written yet; it holds no Pool keys). Wiki: `protocol/pools`.
 - **Levee**: a relay a Puddle can sit behind (`ezp2p/levee`; the Puddle's side is the wiki's `puddle/design/levee`). It runs on a server with a public
   address; the Puddle connects out to it, needs no open ports, and sends and receives everything through it. It holds
   what arrives while the Puddle is offline, and decrypts and signs nothing. Not a normal user service: a headless daemon

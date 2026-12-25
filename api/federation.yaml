@@ -582,6 +582,37 @@ paths:
       responses:
         "200": { description: OK }
         "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/files/{blob}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: blob, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: "A file's manifest"
+      description: "{size, chunks: [SHA-256 of each sealed chunk]}; its SHA-256 is the blob id."
+      responses:
+        "200": { description: OK }
+    post:
+      tags: [pools]
+      summary: Offer a file of a message the seeder has
+      description: "The manifest, answered by {want: [chunk numbers]}."
+      responses:
+        "200": { description: OK }
+  /pool/v1/{pool}/files/{blob}/{n}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: blob, in: path, required: true, schema: { type: string } }
+      - { name: n, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [pools]
+      summary: One sealed chunk
+      responses:
+        "200": { description: "application/octet-stream" }
+    post:
+      tags: [pools]
+      summary: Hand a seeder a chunk it wants
+      responses:
+        "200": { description: OK }
   /pool/v1/{pool}/events/push:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
