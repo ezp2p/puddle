@@ -1,3 +1,5 @@
+#include "core/devsync.h"
+#include "federation/own.h"
 #include "service/server.h"
 
 #include "core/levee.h"
@@ -450,6 +452,10 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
                            .assignments = s->assignments, .streams = s->streams, .devices = s->devices, .people = s->people, .conversations = s->conversations, .groups = s->groups, .outbox = s->outbox, .files = s->files, .transfers = s->transfers, .ponds = s->ponds, .pond_dms = s->pond_dms.get(), .replay = s->replay,
                            .anon_bucket = s->anon_bucket, .access_limit = s->access_limit, .roll_slot = s->roll_slot,
                            .peer_key = puddle_streams_peer_key, .peer_key_user = s->streams, .courier = &puddle_federation_courier };
+    if (puddle_own_device_id(s->storage, s->ctx.device_id) != 0) {
+        seterr(err, errlen, "cannot keep this device's id");
+        goto fail;
+    }
     s->router = (puddle_router){ .ctx = &s->ctx };
     s->router.routes = puddle_all_routes(&s->router.count);
     {
@@ -495,6 +501,11 @@ puddle_profiles *puddle_server_profiles(puddle_server *s)
 const char *puddle_server_owner_token(puddle_server *s)
 {
     return puddle_auth_token(s->auth);
+}
+
+puddle_ctx *puddle_server_context(puddle_server *s)
+{
+    return &s->ctx;
 }
 
 puddle_identity *puddle_server_identity(puddle_server *s)
@@ -721,6 +732,22 @@ int puddle_server_run(puddle_server *s)
     s->ctx.pond_followers = puddle_pond_followers_start(&s->ctx);
     puddle_pdm_start(&s->ctx);
     puddle_levee_worker_start(&s->ctx, &s->router); /* attached to our Levee, if we are behind one */
+    /* copying from the owner's other devices (federation/own.h), once a minute, on a thread of its own */
+    std::mutex own_mu;
+    std::condition_variable own_cv;
+    bool own_stop = false;
+    std::thread own([&] {
+        std::unique_lock<std::mutex> lk(own_mu);
+        const char *every = getenv("PUDDLE_OWN_SYNC_MS"); /* for tests, which can't wait a minute */
+        long ms = every ? atol(every) : 0;
+        /* a device that was just added copies straight away, and tries again soon if the other isn't reached */
+        while (!own_cv.wait_for(lk, std::chrono::milliseconds(ms > 0 ? ms : puddle_own_link_waiting(&s->ctx) ? 3000 : 60000),
+                                [&] { return own_stop; })) {
+            lk.unlock();
+            puddle_own_tick(&s->ctx);
+            lk.lock();
+        }
+    });
     {
         char cerr[200];
         s->ctx.calls = puddle_calls_start(&s->ctx, &s->fetch_hooks, cerr, sizeof cerr);
@@ -809,6 +836,12 @@ int puddle_server_run(puddle_server *s)
     puddle_pond_followers_stop(s->ctx.pond_followers); /* ends their requests that are waiting on the Ponds */
     s->ctx.pond_followers = NULL;
     puddle_pdm_stop(&s->ctx);
+    {
+        std::lock_guard<std::mutex> g(own_mu);
+        own_stop = true;
+    }
+    own_cv.notify_all();
+    own.join();
     puddle_levee_worker_stop(&s->ctx);
     puddle_calls *calls = s->ctx.calls; /* a call going on ends, and the friend is told */
     s->ctx.calls = NULL;

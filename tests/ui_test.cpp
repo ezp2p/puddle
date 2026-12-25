@@ -573,7 +573,7 @@ int main(int argc, char **argv)
         }
         CHECK(clickName("voicePanelLeave"));
         CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty(); }, 10000));
-        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:0"); }, 5000)); /* slid away */
+        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:") /* any length under a minute: a slow machine passes 0:09 */; }, 5000)); /* slid away */
         CHECK(!ca.muted()); /* the next call starts unmuted */
 
         /* Bob calls the window: the bar rings; declined */
@@ -628,6 +628,29 @@ int main(int argc, char **argv)
                 return true;
         return false;
     }, 10000));
+
+    /* ---- markdown: what is sent is what was typed, shown formatted; the keys wrap a selection; Enter in a ``` block ---- */
+    {
+        CHECK(click(find("composer")));
+        typeText("bold");
+        key(Qt::Key_A, Qt::ControlModifier);
+        key(Qt::Key_B, Qt::ControlModifier);
+        if (find("composer")->property("text").toString() != "**bold**")
+            std::fprintf(stderr, "composer: [%s]\n", qPrintable(find("composer")->property("text").toString()));
+        CHECK(find("composer")->property("text").toString() == "**bold**");
+        find("composer")->setProperty("text", "```");
+        find("composer")->setProperty("cursorPosition", 3);
+        key(Qt::Key_Return);
+        CHECK(find("composer")->property("text").toString() == "```\n");
+        const QString sent = QStringLiteral("**bold**, *slanted*, `code` and ||a secret||\n> quoted\n\n- one\n- two\n```\nint x = 1;\n```\n[a link](https://example.com)");
+        find("composer")->setProperty("text", sent);
+        key(Qt::Key_Return);
+        CHECK(until([&] { for (const QString &t : shown()) if (t.contains("slanted")) return true; return false; }, 5000));
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            QTest::qWait(500);
+            win->grabWindow().save(shot + "-markdown.png");
+        }
+    }
 
     /* ---- the window out of sight: what arrives stays unread, and is read when it is back ---- */
     win->hide();
@@ -852,7 +875,7 @@ int main(int argc, char **argv)
             CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty() && cd.state().isEmpty() && ca.groupCall(gid) == 0; }, 10000));
             CHECK(until([&] {
                 for (QQuickItem *i : all("groupNotice"))
-                    if (i->property("text").toString().startsWith("You started a call · 0:0"))
+                    if (i->property("text").toString().startsWith("You started a call · 0:"))
                         return true;
                 return false;
             }, 8000));
@@ -1368,6 +1391,17 @@ int main(int argc, char **argv)
                     return true;
             return false;
         }, 20000));
+
+        /* who is typing (protocol 15): Bob writes, we are told, and it goes when his message comes */
+        {
+            PB.open(pondId);
+            CHECK(until([&] { return !PB.channel().isEmpty() && PB.channel() == P.channel(); }, 5000));
+            settle(1500);
+            PB.sayTyping();
+            CHECK(until([&] { QQuickItem *t = find("pondTyping"); return t && t->property("text").toString() == "Bob is typing…"; }, 8000));
+            PB.send("done typing");
+            CHECK(until([&] { return find("pondTyping") == nullptr; }, 5000));
+        }
 
         /* editing and deleting our own message (protocol 14, docs/ponds.md, "Editing and deleting"): Up in the empty box edits
          * the last, Enter saves; "(edited)" shows, here and for Bob; Delete… in its menu asks first, and it is gone for both */

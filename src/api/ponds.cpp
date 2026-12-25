@@ -35,7 +35,7 @@ static Error failure(const char *code)
         return Error(404, code);
     if (!strcmp(code, "bad_text") || !strcmp(code, "bad_query") || !strcmp(code, "bad_reply"))
         return Error(400, code);
-    if (!strcmp(code, "files_off") || !strcmp(code, "too_large") || !strcmp(code, "no_file"))
+    if (!strcmp(code, "files_off") || !strcmp(code, "too_large") || !strcmp(code, "no_file") || !strcmp(code, "file_type"))
         return Error(409, code); /* the Pond takes no files, or not one this large; or it is not here whole */
     if (!strcmp(code, "slow_down"))
         return Error(429, code);
@@ -688,6 +688,7 @@ static int channel_seen(const puddle_call *c, puddle_jw *)
 }
 
 static int pass_post(const puddle_call *c, puddle_jw *) { return relay(c, "POST", same_route(c), objectBody(c)); }
+static int say_typing(const puddle_call *c, puddle_jw *) { return relay(c, "POST", same_route(c), ""); } /* the Pond takes no body */
 static int admin_invites(const puddle_call *c, puddle_jw *) { return relay(c, "GET", "/pond/v1/admin/invites", ""); }
 static int admin_invite_create(const puddle_call *c, puddle_jw *) { return relay(c, "POST", "/pond/v1/admin/invites/create", objectBody(c)); }
 static int admin_invite_revoke(const puddle_call *c, puddle_jw *)
@@ -885,6 +886,7 @@ const puddle_route puddle_pond_api_routes[] = {
     { "POST", "/api/v1/ponds/join",                               PUDDLE_AUTH_OWNER, 1024,  join_pond,        NULL },
     { "GET",  POND,                                               PUDDLE_AUTH_OWNER, 0,     get_pond,         NULL },
     { "GET",  POND "/channels/{channel:num}/messages",            PUDDLE_AUTH_OWNER, 0,     channel_messages, NULL },
+    { "POST", POND "/channels/{channel:num}/typing",              PUDDLE_AUTH_OWNER, 64,    say_typing,       NULL },
     { "POST", POND "/channels/{channel:num}/messages/send",       PUDDLE_AUTH_OWNER, 40000, send_message,     NULL },
     { "POST", POND "/channels/{channel:num}/messages/{message:num}/files/{file:event}/download", PUDDLE_AUTH_OWNER, 64, fetch_file, NULL },
     /* protocol 14: editing and deleting messages, and the message log */

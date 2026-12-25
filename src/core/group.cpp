@@ -153,6 +153,75 @@ puddle_gmember *puddle_group_add_member(puddle_group *g, const char *id)
     return m;
 }
 
+int puddle_group_merge(puddle_group *g, puddle_group *theirs, const char *me)
+{
+    int changed = 0;
+    for (size_t i = 0; i < theirs->nmembers; i++) {
+        const puddle_gmember *t = &theirs->members[i];
+        puddle_gmember *m = puddle_group_member(g, t->id);
+        if (!m) {
+            if (!(m = puddle_group_add_member(g, t->id)))
+                return -1;
+            *m = *t;
+            changed = 1;
+            continue;
+        }
+        if (t->ts > m->ts || (t->ts == m->ts && (int)t->state > (int)m->state)) {
+            int told = m->told || t->told;
+            *m = *t;
+            m->told = told;
+            changed = 1;
+        } else if (t->told && !m->told) {
+            m->told = 1;
+            changed = 1;
+        }
+    }
+    for (size_t i = 0; i < theirs->nvotes; i++) {
+        const puddle_gvote *t = &theirs->votes[i];
+        puddle_gvote *mine = NULL;
+        for (size_t k = 0; k < g->nvotes; k++)
+            if (!strcmp(g->votes[k].by, t->by) && !strcmp(g->votes[k].member, t->member))
+                mine = &g->votes[k];
+        if (mine) {
+            if (t->ts > mine->ts) {
+                mine->ts = t->ts;
+                changed = 1;
+            }
+            continue;
+        }
+        puddle_gvote *more = (puddle_gvote *)realloc(g->votes, (g->nvotes + 1) * sizeof *more);
+        if (!more)
+            return -1;
+        g->votes = more;
+        g->votes[g->nvotes++] = *t;
+        changed = 1;
+    }
+    if (theirs->name_ts > g->name_ts) {
+        snprintf(g->name, sizeof g->name, "%s", theirs->name);
+        g->name_ts = theirs->name_ts;
+        changed = 1;
+    }
+    if (theirs->updated_ms > g->updated_ms) {
+        g->my = theirs->my;
+        g->updated_ms = theirs->updated_ms;
+        changed = 1;
+    }
+    if (!g->join_event[0] && theirs->join_event[0]) {
+        memcpy(g->join_event, theirs->join_event, sizeof g->join_event);
+        memcpy(g->join_sig, theirs->join_sig, sizeof g->join_sig);
+        changed = 1;
+    }
+    if (puddle_group_settle_votes(g))
+        changed = 1;
+    const puddle_gmember *self = puddle_group_member(g, me);
+    if (g->my == PUDDLE_GROUP_IN && self && self->state == PUDDLE_GM_LEFT) {
+        g->my = PUDDLE_GROUP_REMOVED;
+        changed = 1;
+    }
+    puddle_group_free(theirs);
+    return changed;
+}
+
 /* ---- the store ---- */
 
 #define COLLECTION "groups"
@@ -187,7 +256,7 @@ static char *read_record(puddle_groups *s, const char *id, size_t *len)
     return text;
 }
 
-static char *encode(const puddle_group *g, size_t *out_len)
+char *puddle_group_encode(const puddle_group *g, size_t *out_len)
 {
     size_t cap = 2048 + g->nmembers * 600 + g->nvotes * 200 + strlen(g->name) * 6 + strlen(g->create_event) * 6 + strlen(g->join_event) * 6;
     char *buf = (char *)malloc(cap);
@@ -259,7 +328,7 @@ static int member_int(const char *json, size_t len, const char *key, int64_t *ou
     return puddle_json_member(json, len, key, &v) == 0 && puddle_json_int64(v, out) == 0 ? 0 : -1;
 }
 
-static int decode(const char *json, size_t len, const char *expect_id, puddle_group *g)
+int puddle_group_decode(const char *json, size_t len, const char *expect_id, puddle_group *g)
 {
     memset(g, 0, sizeof *g);
     char tmp[PUDDLE_GROUP_NAME_MAX_BYTES + 1];
@@ -420,7 +489,7 @@ int puddle_groups_get(puddle_groups *s, const char *id_in, puddle_group *out)
     s->mu.unlock();
     if (!text)
         return 1;
-    int rc = decode(text, len, id, out);
+    int rc = puddle_group_decode(text, len, id, out);
     free(text);
     return rc == 0 ? 0 : 1;
 }
@@ -428,7 +497,7 @@ int puddle_groups_get(puddle_groups *s, const char *id_in, puddle_group *out)
 static int put_locked(puddle_groups *s, const puddle_group *g, char *err, size_t errlen)
 {
     size_t n;
-    char *text = encode(g, &n);
+    char *text = puddle_group_encode(g, &n);
     if (!text) {
         seterr(err, errlen, "cannot encode the group record");
         return -1;
@@ -467,7 +536,7 @@ int puddle_groups_update(puddle_groups *s, const char *id_in, puddle_group_updat
     int rc = -1;
     puddle_group g;
     char *text = read_record(s, id, &len);
-    int exists = text && decode(text, len, id, &g) == 0;
+    int exists = text && puddle_group_decode(text, len, id, &g) == 0;
     free(text);
     if (!exists) {
         memset(&g, 0, sizeof g);
@@ -496,7 +565,7 @@ static int collect_group(void *user, const char *id, const char *text, size_t le
     if (!puddle_id_valid(id) || len > FILE_MAX)
         return 0;
     puddle_group g;
-    if (decode(text, len, id, &g) != 0) {
+    if (puddle_group_decode(text, len, id, &g) != 0) {
         puddle_log(PUDDLE_LOG_WARN, "skipping damaged group record %s", id);
         return 0;
     }

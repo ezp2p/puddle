@@ -404,6 +404,26 @@ void puddle_files_arrived(puddle_ctx *ctx, const char *chat, const char *sender,
     puddle_message_free(&m);
 }
 
+void puddle_files_copied(puddle_ctx *ctx, const char *chat, const char *event, size_t len, const char *id)
+{
+    if (!ctx->files)
+        return;
+    puddle_message m;
+    const char *why;
+    if (puddle_chat_event_parse(event, len, &m, &why) != 0)
+        return;
+    if (m.type == PUDDLE_EV_REDACT)
+        taken_back(ctx, chat, m.sender, m.ref);
+    puddle_file_ref *refs;
+    size_t n;
+    if (m.type == PUDDLE_EV_MESSAGE && m.files && puddle_file_refs_parse(m.files, strlen(m.files), &refs, &n) == 0) {
+        for (size_t i = 0; i < n; i++)
+            puddle_files_ref(ctx->files, refs[i].id, chat, id, puddle_ctx_now_ms(ctx));
+        free(refs);
+    }
+    puddle_message_free(&m);
+}
+
 int puddle_file_fetch(puddle_ctx *ctx, const char *chat, const char *message, const char *file, const char **code)
 {
     *code = "not_found";
