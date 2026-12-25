@@ -54,7 +54,7 @@ listener (`address: "::"` listens on all IPv4 and IPv6 interfaces; put IPv6 addr
 to the address friends should use if it isn't the one you listen on; it is the address you give to friends.
 
 Your profiles (display name, picture, blurb, colors, ...) are one file each in the `profiles` folder beside it,
-`~/.config/puddle/profiles/<id>.yaml`. See [docs/profiles.md](docs/profiles.md).
+`~/.config/puddle/profiles/<id>.yaml`. See [Profiles](https://www.ezp2p.org/wiki/puddle/design/profiles/).
 Your identity is made from a **recovery phrase**: eight groups of four characters, such as
 `7QK4-M2XB-9TDW-HC5R-ZP3E-A8VN-4YJF-X2K7`. It is shown once, when the identity is made, and is not stored
 anywhere. **Write it down** (on paper, or in a password manager): it is the only way back to your
@@ -74,6 +74,31 @@ identity if this computer is lost, and anyone who has it can take your identity 
 from your most recent key change, or from the start if you never changed them) and needs a copy of your chain,
 which is `identity/chain.jsonl` in your data folder. The chain is not secret, so it is worth keeping a copy
 somewhere. Your id comes back unchanged. An older phrase is refused.
+
+**Everything in the data folder is encrypted** (the wiki's `encryption/at-rest`). The desktop app keeps the key that
+unlocks it in the system's keychain (macOS Keychain, Windows DPAPI, the Linux Secret Service), or, where there is none,
+asks you to choose a passphrase and asks for it at each start. `puddled` unlocks with a container secret
+(`unlock_secret_file:` in `puddle.yaml`, or `PUDDLE_UNLOCK_SECRET_FILE`), or asks for its passphrase in the terminal; with
+neither it waits, locked. `puddled --unlock-methods` shows the ways in; `--passphrase`, `--add-secret` and `--forget KIND`
+change them. Your recovery phrase always unlocks it too. Tests never touch the system keychain (`PUDDLE_NO_KEYCHAIN=1`).
+Only `keyring.json` (what unlocks the rest), `identity/chain.jsonl` (public) and `schema.json` stay in the clear, and a chat's folder is
+named by a tag, not its id (`src/storage/storage.h`). The data folder's format has a version, in `schema.json`
+(`src/storage/migrate.h`); a folder without one is recognised by what is in it. A Puddle brings an older folder up to date on its
+first start with a key: a backup of everything first, beside the data folder (`<data folder>-before-encryption.puddle` for the
+upgrade to version 1, from before encryption), then each step, written down as it is begun, each working through a list of
+what it has to do (`upgrade.todo`, encrypted). Stopped part way (killed, power cut), it carries on at the next start from where
+it was; the app shows how far it is, `puddled` logs it. It won't start on a folder in a newer format than it knows. A change to
+the data folder's layout adds a version and its steps there.
+
+**The account log** (`src/core/account.h`, the wiki's `protocol/account`) holds what the owner decided and learned that isn't a
+chat: friends and their streams, people's profiles, blocks, invites, the access policy, read markers, which profile each place
+sees, paired devices and calls. Each change is a small signed event in `account/<day>.jsonl`, and the state is what replaying
+them in order of (time, id) gives, so a device that changed things while apart just adds events. A module keeps its records
+there as it kept files (`puddle_account_put` a record whole: only what changed goes in). `state/` keeps only what is this
+device's (owner token, outbox, transfers, Levee, the address record, groups, Pond DMs). A folder from before (format version 1)
+has its `state/` brought in at the next start (`src/core/account_import.h`); the Puddle won't start with one it couldn't bring
+in. Leftover temporary files a kill left behind are moved to `trash/` in the data folder at each start (`puddled` logs it); its
+owner empties it.
 
 **Changing your keys** is optional and never happens by itself. Stop the Puddle and run `puddled --roll`
 from a terminal: it asks for your *current* phrase (not echoed), gives you a **new** phrase, and only

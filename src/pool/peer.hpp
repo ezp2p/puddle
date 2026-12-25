@@ -1,0 +1,121 @@
+#pragma once
+
+/* One participant in Pools: a member's Puddle, or a dedicated node. It holds a replica of each Pool it is in, answers other
+ * peers (handle) and keeps itself up to date (tick). Thread-safe; no lock is held while calling another peer.
+ *
+ * How events move (the wiki's protocol/pools):
+ *   gossip        a seeder passes each new event it is given to a few other seeders; a member who doesn't seed gives theirs
+ *                 to two
+ *   anti-entropy  every so often a peer compares summaries with another and pulls the days that differ, several days from
+ *                 several seeders at once; what the other lacks it pushes back
+ * A member who doesn't seed only ever calls seeders, nodes before Puddles, and is never in the list of who can be called. */
+
+#include "pool/replica.hpp"
+#include "storage/storage.h"
+
+#include <memory>
+#include <mutex>
+#include <random>
+
+namespace puddle::pool {
+
+/* Calls another peer, signed and sealed. The HTTP status, or 0 if nobody answered (or the answer could not be trusted). */
+struct Transport {
+    virtual ~Transport() = default;
+    virtual int call(const Remote &to, const std::string &method, const std::string &target, const std::string &body,
+                     std::string *reply) = 0;
+};
+
+struct Options {
+    int fanout = 4;            /* seeders a seeder passes a new event to */
+    int member_fanout = 2;     /* seeders a member who doesn't seed gives theirs to */
+    int sources = 3;           /* seeders pulled from at once */
+    int64_t seeder_sync_ms = 15000;
+    int64_t member_sync_ms = 5000;
+    size_t page_bytes = 192 * 1024;
+    bool always_seeds = false; /* a dedicated node */
+    std::function<int64_t()> now_ms; /* NULL = the clock */
+};
+
+struct Answer {
+    int status = 404;
+    std::string body;
+};
+
+class Peer {
+public:
+    /* `store` and `storage` may be NULL (nothing is kept). All three arguments by reference outlive the peer. */
+    Peer(Signer me, Transport &net, puddle_store *store, puddle_storage *storage, Options opt = {});
+
+    /* ---- the owner's ---- */
+    std::string create(const std::string &name, const std::string &first_channel = "general"); /* the pool id, or "" */
+    /* A link that invites, through this peer (which must be seeding). "" if we are not an Auth Puddle or don't seed. */
+    std::string invite(const std::string &pool, int64_t lifetime_ms, int uses);
+    /* Join through the link's seeder. 0, or -1 with why. */
+    int join(const std::string &link, std::string *pool, std::string *why);
+    /* A node: hold this Pool, listed in it by node.add, finding it through `seeder`. */
+    void follow(const std::string &pool, const Remote &seeder);
+    void forget(const std::string &pool);
+    /* Seed at `address`, or stop (""). */
+    bool seed(const std::string &pool, const std::string &address);
+    bool message(const std::string &pool, const std::string &channel, const std::string &body, const std::string &ref,
+                 std::string *id = nullptr);
+    bool redact(const std::string &pool, const std::string &channel, const std::string &message_id);
+    /* An admin event of `type` with these fields ("" or ,"k":v...). False if we may not, or it did not take. */
+    bool act(const std::string &pool, const std::string &type, const std::string &fields);
+    bool add_channel(const std::string &pool, const std::string &name);
+    bool add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address);
+
+    std::vector<std::string> pools();
+    const std::string &self() const { return me_.id; }
+    /* Our key was rolled: sign with `pub` from now on, and tell every Pool's seeders, proven by the new chain. */
+    void rolled(const Key &pub);
+    /* Look at a Pool under the lock. False if we have none by that id. */
+    bool with(const std::string &pool, const std::function<void(Replica &)> &fn);
+
+    /* ---- other peers' ---- */
+    /* Is `sender` someone of a Pool we hold, asking with their current key? (Before the request is read.) */
+    bool knows(const std::string &sender, const std::string &kid, Key *key);
+    /* A request under /pool/v1/, already authenticated as `sender`: `path` is what follows "/pool/v1/". */
+    Answer handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body);
+
+    /* ---- keeping up ---- */
+    void tick();                        /* send what is queued; sync the Pools that are due */
+    void sync(const std::string &pool); /* now */
+
+private:
+    struct Held {
+        std::unique_ptr<Replica> replica;
+        std::vector<Remote> boot; /* seeders we were told of before we knew the Pool's */
+        std::map<std::string, std::set<std::string>> queue; /* seeder id -> event ids to push */
+        std::string attached;                               /* the seeder a member who doesn't seed is with */
+        int64_t next_sync = 0;
+    };
+    int64_t now();
+    /* now, but later than the last one given and than `after`: what is done having seen something sorts after it, however
+     * far apart two computers' clocks are */
+    int64_t stamp(int64_t after = 0);
+    bool seeding(Held &h);
+    std::vector<Remote> peers_of(Held &h);
+    bool publish(Held &h, const std::string &log, const std::string &type, const std::string &fields, int64_t ts,
+                 std::string *id);
+    void spread(Held &h, const std::string &event_id, const std::string &from);
+    Took take(Held &h, const std::string &text, const std::string &sig, const std::string &from, bool gossip);
+    size_t take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool gossip);
+    void flush(const std::string &pool);
+    bool pull_day(const std::string &pool, const Remote &from, const std::string &log, int64_t day);
+    void save(const std::string &pool);
+    Held *held(const std::string &pool);
+
+    Signer me_;
+    Transport &net_;
+    puddle_store *store_;
+    puddle_storage *storage_;
+    Options opt_;
+    std::recursive_mutex mu_;
+    std::map<std::string, Held> pools_;
+    std::mt19937 rng_;
+    int64_t last_ts_ = 0;
+};
+
+} // namespace puddle::pool

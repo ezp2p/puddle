@@ -6,6 +6,8 @@
  * So a file can be fetched a chunk at a time from anyone who has it, each chunk checked as it arrives, and picked up again
  * where it stopped. Profile pictures are not kept here (storage/media.h).
  *
+ * Blobs in the Puddle's storage (storage/storage.h), so encrypted with the rest of the data folder once it has the history key:
+ *
  *   <data_dir>/files/<id>                  a whole file
  *   <data_dir>/files/<id>.chunks           its chunk hashes, 32 bytes each
  *   <data_dir>/files/partial/<id>          a download in progress, written where each chunk goes
@@ -16,14 +18,28 @@
  *   <data_dir>/files/refs/<id>             which messages carry it: "made <ms>", then "<chat> <message>" a line each
  *   <data_dir>/files/notes/<id>            what passed between Puddles over it, a line each (federation/files.cpp)
  *
+ * Once it has the history key, `<id>` above is the tag of the id (storage.h, kind "file"), so someone holding a known file
+ * can't tell from the names that it is here; which files are here is then listed in the records of collection "files"
+ * (named by tag too). Kept by the id are those from before format version 3 (storage/migrate.h moves them) or written
+ * without the key; both are read. puddle_files_move_legacy moves them.
+ *
  * Safe to use from several threads at once. */
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "storage/storage.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Files and their notes still named by their ids, in `st` (keyed): how many names (puddle_files_legacy_count), and each moved
+ * to its tag's name, listed first, with `step(ctx)` after each (nonzero stops: 1). 0 done, 1 stopped, -1. Each move is one
+ * rename, and a name moved already isn't found again, so it can be cut short anywhere. Run with nothing else using `st`'s
+ * files. (storage/migrate.h, version 3, "names") */
+int puddle_files_legacy_count(puddle_storage *st);
+int puddle_files_move_legacy(puddle_storage *st, int (*step)(void *ctx), void *ctx);
 
 #define PUDDLE_FILE_CHUNK (1u << 20)
 #define PUDDLE_FILE_ID_LEN 64          /* hex */
@@ -32,7 +48,9 @@ extern "C" {
 
 typedef struct puddle_files puddle_files;
 
-/* NULL with a message in `err` if the folders cannot be made. */
+/* Kept in `st` (the caller's, open for as long as this is), or in a storage of its own on `data_dir`. NULL with a message in
+ * `err`. */
+puddle_files *puddle_files_open_with(puddle_storage *st, char *err, size_t errlen);
 puddle_files *puddle_files_open(const char *data_dir, char *err, size_t errlen);
 void puddle_files_close(puddle_files *f);
 
@@ -51,8 +69,8 @@ typedef enum { PUDDLE_FILE_ABSENT, PUDDLE_FILE_PARTIAL, PUDDLE_FILE_WHOLE } pudd
 /* Whether the file is here, its size, and how many of its bytes are (all of them when whole). Either pointer may be NULL. */
 puddle_file_state puddle_files_state(puddle_files *f, const char *id, int64_t *size, int64_t *have);
 
-/* The path of a whole file, to read or send. 0, or 1 if it is not here whole. */
-int puddle_files_path(puddle_files *f, const char *id, char *out, size_t cap);
+/* A whole file, to read or send (storage/storage.h); close it once done. NULL if it is not here whole. */
+puddle_reader *puddle_files_reader(puddle_files *f, const char *id);
 
 /* Its chunk hashes (malloc'd, 32 bytes each) and size, from a whole file or one being fetched. 0, or 1 if it is not here. */
 int puddle_files_chunk_list(puddle_files *f, const char *id, int64_t *size, unsigned char **hashes, uint32_t *count);

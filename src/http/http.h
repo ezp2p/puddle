@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "storage/storage.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,13 +32,14 @@ typedef struct {
 int puddle_http_parse(const char *buf, size_t len, puddle_request *req);
 
 /* A body too big for the response buffer, sent after the headers by whoever sends them: either `data` (malloc'd, freed once
- * sent), or, if `has_file`, `file_len` bytes read from the open descriptor `fd` where it stands (closed once sent). A file is
- * sent as it is read, so its size costs no memory. */
+ * sent), or, if `has_file`, `file_len` bytes read from `reader` (storage/storage.h) from `file_off` (closed once sent). A file
+ * is sent as it is read, so its size costs no memory. */
 typedef struct {
     unsigned char *data;
     size_t len;
     int has_file;
-    int fd;
+    puddle_reader *reader;
+    int64_t file_off;
     int64_t file_len;
     /* a file answer to a sealed request (spec/09): `file_len` bytes of plaintext, sealed as they are read into records
      * `first_record`... under `seal_key`, the one numbered `final_record` being the file's last */

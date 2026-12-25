@@ -1,5 +1,8 @@
 // The app's window, driven like a person would: real mouse and key events on the real QML, against a real Puddle (the
 // app's Backend) and a second real Puddle that plays the friend. Offscreen.
+#include <QElapsedTimer>
+#include <QThread>
+#include <QEventLoop>
 #include <QClipboard>
 #include <QDateTime>
 #include <QFile>
@@ -20,6 +23,7 @@
 #include <QtTest/QTest>
 #include <QQuickStyle>
 
+#include "storage/files.h"
 #include "../src/gui/app/backend.h"
 #include "../src/gui/app/composer.h"
 #include "../src/gui/app/phone.h"
@@ -36,6 +40,19 @@ extern "C" {
 #include <atomic>
 
 static int failures;
+
+// The Puddle is made off the window's thread (it may first encrypt what it kept before): wait for it.
+static bool started(Backend &b)
+{
+    QElapsedTimer t;
+    t.start();
+    while (b.starting() && t.elapsed() < 60000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+    QCoreApplication::processEvents();
+    return b.running();
+}
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
 
 static QQuickWindow *win;
@@ -204,6 +221,13 @@ int main(int argc, char **argv)
     CHECK(cf.open(QIODevice::WriteOnly));
     cf.write(QString("address: \"127.0.0.1\"\nport: %1\nfiles:\n  auto_download: 1 KiB\n").arg(port).toUtf8()); /* files over 1 KiB wait to be asked for */
     cf.close();
+    { /* no system keychain in tests (PUDDLE_NO_KEYCHAIN): this Puddle unlocks with a container secret, so it starts by itself.
+       * Choosing and typing a passphrase is backend_test's. */
+        QFile sf(home.path() + "/unlock-secret");
+        CHECK(sf.open(QIODevice::WriteOnly) && sf.write("a container secret for the ui test\n") > 0);
+        sf.close();
+        qputenv("PUDDLE_UNLOCK_SECRET_FILE", (home.path() + "/unlock-secret").toUtf8());
+    }
 
     Node bob;
     CHECK(bob.up(home.path() + "/friends", "Bob"));
@@ -254,7 +278,7 @@ int main(int argc, char **argv)
         CHECK(!phrase.isEmpty());
         CHECK(backend.finishSetup());
     }
-    CHECK(backend.running() && backend.error().isEmpty() && backend.hasLocalPuddle());
+    CHECK(started(backend) && backend.error().isEmpty() && backend.hasLocalPuddle());
     CHECK(!backend.unchoose()); /* a Puddle runs here: only Settings, with a restart, asks again */
     CHECK(backend.myLink().startsWith(QString("127.0.0.1:%1?k=").arg(port)) && backend.myLink().size() == QString("127.0.0.1:%1?k=").arg(port).size() + 52);
     Chats &A = *backend.chats();
@@ -549,7 +573,7 @@ int main(int argc, char **argv)
         }
         CHECK(clickName("voicePanelLeave"));
         CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty(); }, 10000));
-        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:0"); }, 5000)); /* slid away */
+        CHECK(until([&] { return find("voicePanel") == nullptr && note("You called Bob · 0:") /* any length under a minute: a slow machine passes 0:09 */; }, 5000)); /* slid away */
         CHECK(!ca.muted()); /* the next call starts unmuted */
 
         /* Bob calls the window: the bar rings; declined */
@@ -572,7 +596,7 @@ int main(int argc, char **argv)
         CHECK(until([&] { return ca.state() == "active" && cb.state() == "active"; }, 15000));
         cb.hangUp();
         CHECK(until([&] { return ca.state().isEmpty(); }, 10000));
-        CHECK(until([&] { return note("Bob called you · 0:0"); }, 5000));
+        CHECK(until([&] { return note("Bob called you · 0:"); }, 5000));
     }
 
     /* ---- Bob goes offline: the message says so, and goes through when he is back ---- */
@@ -828,7 +852,7 @@ int main(int argc, char **argv)
             CHECK(until([&] { return ca.state().isEmpty() && cb.state().isEmpty() && cd.state().isEmpty() && ca.groupCall(gid) == 0; }, 10000));
             CHECK(until([&] {
                 for (QQuickItem *i : all("groupNotice"))
-                    if (i->property("text").toString().startsWith("You started a call · 0:0"))
+                    if (i->property("text").toString().startsWith("You started a call · 0:"))
                         return true;
                 return false;
             }, 8000));
@@ -874,6 +898,42 @@ int main(int argc, char **argv)
         CHECK(find("startConversationButton") && find("startConversationButton")->property("text").toString().contains("1"));
         CHECK(click(find("startConversationButton")));
         CHECK(until([&] { return find("memberList")->property("count").toInt() == 4; }, 5000));      /* Carol is asked: she shows as invited */
+
+        /* taking someone out: we made the group, so each of the others' menus offers Remove (and no vote), and it asks first */
+        {
+            auto memberRow = [&](const QString &name) {
+                QQuickItem *hit = nullptr;
+                walk(find("memberList"), [&](QQuickItem *i) {
+                    if (i->isVisible() && i->property("text").toString() == name && !hit)
+                        hit = i;
+                    return hit != nullptr;
+                });
+                return hit;
+            };
+            QSignalSpy bobOut(&B, &Chats::groupRemoved);
+            CHECK(until([&] { return memberRow("invited") != nullptr; }, 3000));                     /* Carol, asked and not yet in */
+            CHECK(rightClick(memberRow("invited")));
+            CHECK(until([&] { return find("memberRemove") != nullptr; }, 3000));
+            CHECK(find("memberVote") == nullptr);
+            CHECK(click(find("memberRemove")));
+            CHECK(until([&] { return find("confirmOk") != nullptr; }, 3000));
+            CHECK(click(find("confirmOk")));
+            CHECK(until([&] { return find("memberList")->property("count").toInt() == 3; }, 5000));    /* her invitation is taken back */
+            CHECK(until([&] {
+                for (QQuickItem *i : all("groupNotice"))
+                    if (i->property("text").toString().startsWith("You removed "))
+                        return true;
+                return false;
+            }, 5000));
+            /* Bob is told, and his app says so */
+            CHECK(rightClick(memberRow("Bob")));
+            CHECK(until([&] { return find("memberRemove") != nullptr; }, 3000));
+            CHECK(click(find("memberRemove")));
+            CHECK(until([&] { return find("confirmOk") != nullptr; }, 3000));
+            CHECK(click(find("confirmOk")));
+            CHECK(until([&] { return find("memberList")->property("count").toInt() == 2; }, 5000));
+            CHECK(until([&] { B.refresh(); return bobOut.count() == 1 && bobOut.at(0).at(0).toString() == "Weekend away"; }, 10000));
+        }
 
         /* leaving asks first */
         CHECK(clickName("leaveGroupButton"));
@@ -1133,9 +1193,13 @@ int main(int argc, char **argv)
                 QFile::remove(QString(bob.cfg.data_dir) + "/files/" + fid + ".chunks");
                 char appData[1024];
                 CHECK(puddle_config_default_data_dir(appData, sizeof appData) == 0);
-                {
-                    QFile nf(QString(appData) + "/files/notes/" + fid);                              /* and it reached him long ago */
-                    CHECK(nf.open(QIODevice::WriteOnly) && nf.write(QString("served %1 1\n").arg(bob.uid).toUtf8()) > 0);
+                { /* and it reached him long ago: noted through the files store, which has the app's history key (its names are tags) */
+                    char ferr[256];
+                    puddle_files *nf = puddle_files_open(appData, ferr, sizeof ferr);
+                    const QByteArray id = fid.toUtf8(), was = QString("served %1 ").arg(bob.uid).toUtf8(), long_ago = was + "1";
+                    CHECK(nf && puddle_files_note_remove(nf, id.constData(), was.constData()) >= 0 &&
+                          puddle_files_note_add(nf, id.constData(), long_ago.constData()) == 0);
+                    puddle_files_close(nf);
                 }
                 B.requestFile(mid, fid);
                 CHECK(until([&] { return find("sendAgain") != nullptr && find("fileRequest") != nullptr; }, 10000)); /* "Bob asked for notes.txt again" */
@@ -1230,6 +1294,40 @@ int main(int argc, char **argv)
         }
     }
 
+    /* ---- checking a Pond that couldn't prove itself (pond#59): the code goes to the Puddle, and what is wrong with it is said ---- */
+    {
+        QQmlApplicationEngine te;
+        te.loadData(QString(R"(
+            import QtQuick
+            import QtQuick.Controls
+            import "file://%1/dialogs" as D
+            ApplicationWindow { id: w; width: 560; height: 440; visible: true
+                property string asked: ""
+                QtObject { id: fake; property string current: "thepond"; property string currentName: "Lily Pad"
+                    signal trustResult(string problem)
+                    function trust(id, code) { w.asked = id + " " + code; trustResult(code === "good" ? "" : "That isn't a check code. Paste all of it.") } }
+                D.TrustPondDialog { id: d; ponds: fake }
+                Component.onCompleted: d.show()
+                function type(t) { d.contentItem.children[0].children[2].text = t; d.check() }
+                function shown() { return d.visible }
+                function problem() { return d.problem } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///trust_test.qml"));
+        CHECK(!te.rootObjects().isEmpty());
+        if (QObject *o = te.rootObjects().isEmpty() ? nullptr : te.rootObjects().at(0)) {
+            QVariant v;
+            auto shown = [&] { QMetaObject::invokeMethod(o, "shown", Q_RETURN_ARG(QVariant, v)); return v.toBool(); };
+            CHECK(until([&] { return shown(); }, 3000));
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("bad")));
+            CHECK(o->property("asked").toString() == "thepond bad" && shown());
+            QMetaObject::invokeMethod(o, "problem", Q_RETURN_ARG(QVariant, v));
+            CHECK(v.toString().contains("check code"));
+            settle();
+            if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty())
+                qobject_cast<QQuickWindow *>(o)->grabWindow().save(shot + "-trust-pond.png");
+            QMetaObject::invokeMethod(o, "type", Q_ARG(QVariant, QVariant("good")));
+            CHECK(until([&] { return !shown(); }, 3000));
+        }
+    }
+
     /* ---- a Pond (docs/ponds.md), only against a real one: PUDDLE_TEST_POND is an invite to it, and PUDDLE_TEST_PONDCTL the
      * command that runs its pondctl (to give the window's owner a role). Its icon and members' pictures; the screens an
      * administrator has. ---- */
@@ -1271,12 +1369,154 @@ int main(int argc, char **argv)
             return false;
         }, 20000));
 
+        /* editing and deleting our own message (protocol 14, docs/ponds.md, "Editing and deleting"): Up in the empty box edits
+         * the last, Enter saves; "(edited)" shows, here and for Bob; Delete… in its menu asks first, and it is gone for both */
+        if (P.canEditMessages()) {
+            auto *pm = static_cast<JsonListModel *>(P.messages()), *bm = static_cast<JsonListModel *>(PB.messages());
+            CHECK(clickName("pondComposer"));
+            typeText("teh frogs");
+            key(Qt::Key_Return);
+            CHECK(until([&] { return !row(pm, "text", "teh frogs").isEmpty(); }, 10000));
+            CHECK(until([&] { return !row(bm, "text", "teh frogs").isEmpty(); }, 10000));
+            CHECK(clickName("pondComposer"));
+            key(Qt::Key_Up);
+            CHECK(until([&] { QQuickItem *e = find("pondEditor"); return e && e->isVisible() && e->property("text").toString() == "teh frogs"; }, 3000));
+            key(Qt::Key_A, Qt::ControlModifier);
+            typeText("the frogs");
+            key(Qt::Key_Return);
+            CHECK(until([&] { return row(pm, "text", "the frogs").value("edited").toDouble() > 0; }, 10000));
+            CHECK(until([&] { return row(bm, "text", "the frogs").value("edited").toDouble() > 0; }, 10000)); /* Bob's Puddle heard */
+            CHECK(row(pm, "text", "teh frogs").isEmpty());
+            CHECK(until([&] {
+                for (QQuickItem *i : all("pondMessageEdited"))
+                    if (i->isVisible())
+                        return true;
+                return false;
+            }, 3000));
+            settle(300);
+            if (!shot.isEmpty())
+                win->grabWindow().save(shot + "-pond-edited.png");
+            QQuickItem *text = nullptr;
+            for (QQuickItem *i : all("pondMessageText"))
+                if (i->property("plain").toString() == "the frogs")
+                    text = i;
+            CHECK(text && rightClick(text));
+            CHECK(until([&] { QQuickItem *d = find("pondMsgDelete"); return d && d->isVisible(); }, 3000));
+            CHECK(click(find("pondMsgDelete")));
+            CHECK(until([&] { return find("confirmOk") != nullptr; }, 3000));
+            CHECK(click(find("confirmOk")));
+            CHECK(until([&] { return row(pm, "text", "the frogs").isEmpty(); }, 10000));
+            CHECK(until([&] { return row(bm, "text", "the frogs").isEmpty(); }, 10000)); /* gone for Bob too */
+            CHECK(!find("messageLogButton") || !find("messageLogButton")->isVisible()); /* a member reads no log */
+        }
+
+        /* replies, reactions and mentions (protocol 15, docs/ponds.md, "Replies, reactions and mentions"): Bob names us, and the
+         * message is marked; we reply from its menu, and react with an emoji, which Bob's Puddle hears; @ in the box names Bob,
+         * whose Puddle counts it and says so */
+        if (P.canReply()) {
+            auto *pm = static_cast<JsonListModel *>(P.messages()), *bm = static_cast<JsonListModel *>(PB.messages());
+            QSignalSpy bobMentioned(&PB, &Ponds::mentioned);
+            const QString tag = QString::number(QDateTime::currentMSecsSinceEpoch() % 1000000); /* a Pond kept from an earlier run */
+            PB.send("ribbit" + tag + " <@" + P.myId() + ">");
+            CHECK(until([&] { return row(pm, "shown", "ribbit" + tag + " @Ann").value("mentionsMe").toBool(); }, 10000));
+            CHECK(until([&] {
+                for (QQuickItem *i : all("pondMentionMark"))
+                    if (i->isVisible())
+                        return true;
+                return false;
+            }, 3000));
+            const QString ribbit = row(pm, "shown", "ribbit" + tag + " @Ann").value("id").toString();
+            QQuickItem *text = nullptr;
+            for (QQuickItem *i : all("pondMessageText"))
+                if (i->property("plain").toString() == "ribbit" + tag + " @Ann")
+                    text = i;
+            CHECK(text && rightClick(text));
+            CHECK(until([&] { QQuickItem *r = find("pondMsgReply"); return r && r->isVisible(); }, 3000));
+            CHECK(click(find("pondMsgReply")));
+            CHECK(until([&] { QQuickItem *b = find("pondReplyBar"); return b && b->isVisible(); }, 3000));
+            CHECK(clickName("pondComposer"));
+            typeText("hello bob" + tag);
+            key(Qt::Key_Return);
+            CHECK(until([&] { return row(pm, "text", "hello bob" + tag).value("replyTo").toString() == ribbit; }, 10000));
+            CHECK(row(pm, "text", "hello bob" + tag).value("replyName").toString() == "Bob");
+            CHECK(until([&] { return row(bm, "text", "hello bob" + tag).value("replyText").toString() == "ribbit" + tag + " @Ann"; }, 10000));
+            CHECK(!find("pondReplyBar") || !find("pondReplyBar")->isVisible());
+            /* a reaction, from the message's menu and the picker; clicked again, taken back */
+            text = nullptr;
+            for (QQuickItem *i : all("pondMessageText"))
+                if (i->property("plain").toString() == "ribbit" + tag + " @Ann")
+                    text = i;
+            CHECK(text && rightClick(text));
+            CHECK(until([&] { QQuickItem *r = find("pondMsgReact"); return r && r->isVisible(); }, 3000));
+            CHECK(click(find("pondMsgReact")));
+            CHECK(until([&] { QQuickItem *e = find("emojiChoice"); return e && e->isVisible(); }, 3000));
+            CHECK(click(find("emojiChoice")));
+            auto reacted = [&](JsonListModel *m, bool mine) {
+                const QJsonArray r = row(m, "id", ribbit).value("reactions").toArray();
+                return r.size() == 1 && r.at(0).toObject().value("count").toInt() == 1 && r.at(0).toObject().value("mine").toBool() == mine;
+            };
+            CHECK(until([&] { return reacted(pm, true); }, 10000));
+            CHECK(until([&] { return reacted(bm, false); }, 10000)); /* Bob's Puddle heard */
+            settle(300);
+            if (!shot.isEmpty())
+                win->grabWindow().save(shot + "-pond-reply-react.png");
+            CHECK(until([&] { QQuickItem *c = find("pondReaction"); return c && c->isVisible(); }, 3000));
+            CHECK(click(find("pondReaction")));
+            CHECK(until([&] { return row(pm, "id", ribbit).value("reactions").toArray().isEmpty(); }, 10000));
+            /* @ in the box: Bob is offered, Enter takes him, and his Puddle is told */
+            CHECK(clickName("pondComposer"));
+            typeText("hey @Bo");
+            CHECK(until([&] { QQuickItem *m = find("pondMentionChoice"); return m && m->isVisible(); }, 3000));
+            key(Qt::Key_Return);
+            typeText("look" + tag);
+            key(Qt::Key_Return);
+            CHECK(until([&] { return row(bm, "shown", "hey @Bob look" + tag).value("mentionsMe").toBool(); }, 10000));
+            CHECK(row(pm, "shown", "hey @Bob look" + tag).value("text").toString() == "hey <@" + PB.myId() + "> look" + tag);
+            CHECK(until([&] { return bobMentioned.count() == 1 && PB.mentionsTotal() == 1; }, 10000));
+        }
+
         /* the owner is made an operator, from pondctl: Server Settings, where the icon is set */
         if (!ctl.isEmpty()) {
             CHECK(system((ctl + " member offer " + backend.myId() + " operator --yes > /dev/null").toUtf8().constData()) == 0);
             CHECK(until([&] { return P.currentOffer() == "operator"; }, 10000));
             P.answerOffer(true);
             CHECK(until([&] { return P.canAdmin(); }, 10000));
+            /* as an operator: Bob's message deleted from its menu, and the message log, with what it said */
+            if (P.canEditMessages()) {
+                auto *pm = static_cast<JsonListModel *>(P.messages());
+                PB.send("bob's secret");
+                CHECK(until([&] { return !row(pm, "text", "bob's secret").isEmpty(); }, 10000));
+                QQuickItem *text = nullptr;
+                until([&] { /* shown once the list has made room for it */
+                    for (QQuickItem *i : all("pondMessageText"))
+                        if (i->property("plain").toString() == "bob's secret")
+                            text = i;
+                    return text != nullptr;
+                }, 5000);
+                CHECK(text && rightClick(text));
+                CHECK(until([&] { QQuickItem *d = find("pondMsgDelete"); return d && d->isVisible(); }, 3000));
+                CHECK(!find("pondMsgEdit") || !find("pondMsgEdit")->isVisible()); /* his to edit, not ours */
+                CHECK(click(find("pondMsgDelete")));
+                CHECK(until([&] { return find("confirmOk") != nullptr; }, 3000));
+                CHECK(click(find("confirmOk")));
+                CHECK(until([&] { return row(pm, "text", "bob's secret").isEmpty(); }, 10000));
+                CHECK(until([&] { return row(static_cast<JsonListModel *>(PB.messages()), "text", "bob's secret").isEmpty(); }, 10000));
+                CHECK(until([&] { return P.canViewLogHere() && find("messageLogButton") && find("messageLogButton")->isVisible(); }, 5000));
+                CHECK(clickName("messageLogButton"));
+                auto *log = static_cast<JsonListModel *>(P.log());
+                CHECK(until([&] { return row(log, "text", "bob's secret").value("deleted").toBool() && !row(log, "text", "the frogs").isEmpty(); }, 10000));
+                CHECK(until([&] {
+                    for (QQuickItem *i : all("messageLogText"))
+                        if (i->property("text").toString() == "bob's secret")
+                            return true;
+                    return false;
+                }, 5000));
+                settle(300);
+                if (!shot.isEmpty())
+                    win->grabWindow().save(shot + "-pond-log.png");
+                key(Qt::Key_Escape);
+                settle(200);
+            }
             CHECK(P.canIcon());
             P.setIcon(icon);
             CHECK(until([&] { return row(static_cast<JsonListModel *>(PB.list()), "id", pondId).value("icon").toString() == icon; }, 15000));
@@ -1839,6 +2079,44 @@ int main(int argc, char **argv)
         CHECK(until([&] { return phone.state() == "ready"; }, 8000));
         CHECK(until([&] { return P.friendCount() == A.friendCount() && P.connected() && P.problem().isEmpty(); }, 8000));
         CHECK(until([&] { return find("acceptPhone") == nullptr && button(QObject::tr("Remove")) != nullptr; }, 5000));
+
+        /* unlocking (core/keyring.h, "device"): the owner ticks the box, the phone makes its key; unticked, it is gone. And what the
+         * phone shows when its Puddle is locked, either way */
+        {
+            QQmlApplicationEngine ue;
+            ue.rootContext()->setContextProperty("thePhone", &phone);
+            ue.loadData(QString(R"(
+                import QtQuick
+                import QtQuick.Controls
+                import "file://%1/setup" as S
+                ApplicationWindow { width: 390; height: 780; visible: true
+                    S.PhoneUnlock { anchors.fill: parent; link: thePhone } })").arg(PUDDLE_GUI_DIR).toUtf8(), QUrl("file:///unlock_test.qml"));
+            CHECK(!ue.rootObjects().isEmpty());
+            auto *uw = ue.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(ue.rootObjects().at(0));
+            auto unlockShown = [&] {
+                bool hit = false;
+                if (uw)
+                    walk(uw->contentItem(), [&](QQuickItem *i) { hit = hit || (i->objectName() == "phoneUnlock" && i->isVisible()); return hit; });
+                return hit;
+            };
+            CHECK(until([&] { return find("mayUnlock") != nullptr; }, 5000));
+            CHECK(find("mayUnlock") && !find("mayUnlock")->property("checked").toBool() && !phone.canUnlock() && !unlockShown());
+            settle();
+            if (uw && !shot.isEmpty())
+                uw->grabWindow().save(shot + "-unlock-no.png");
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return phone.canUnlock() && find("mayUnlock") && find("mayUnlock")->property("checked").toBool() &&
+                                     !find("mayUnlock")->property("text").toString().contains("waiting"); }, 8000));
+            CHECK(until([&] { return unlockShown(); }, 3000));
+            settle();
+            if (!shot.isEmpty()) {
+                win->grabWindow().save(shot + "-may-unlock.png");
+                if (uw)
+                    uw->grabWindow().save(shot + "-unlock-yes.png");
+            }
+            CHECK(click(find("mayUnlock")));
+            CHECK(until([&] { return !phone.canUnlock() && find("mayUnlock") && !find("mayUnlock")->property("checked").toBool(); }, 8000));
+        }
 
         /* profiles from the phone: the Puddle keeps them, so a picture chosen there goes to the Puddle, and the window sees it */
         {

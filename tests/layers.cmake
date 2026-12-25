@@ -6,16 +6,17 @@
 set(allowed_platform   platform)
 set(allowed_base       base platform)
 set(allowed_storage    storage base platform)
+set(allowed_pool       pool storage base platform)
 set(allowed_core       core storage base platform)
 set(allowed_wire       wire core storage base platform)
 set(allowed_events     events wire core storage base platform)
 set(allowed_objects    objects events wire core storage base platform)
 set(allowed_http       http core storage base platform)
-set(allowed_api        api objects http events wire core storage base platform)          # not federation
-set(allowed_federation federation http events wire core storage base platform)          # not api, not objects
-set(allowed_service    service api federation objects http events wire core storage base platform)
+set(allowed_api        api pool objects http events wire core storage base platform)          # not federation
+set(allowed_federation federation pool http events wire core storage base platform)          # not api, not objects
+set(allowed_service    service pool api federation objects http events wire core storage base platform)
 
-set(layers platform base storage core wire events objects http api federation service)
+set(layers platform base storage pool core wire events objects http api federation service)
 set(failures 0)
 foreach(layer IN LISTS layers)
   file(GLOB files "${SRC}/${layer}/*.h" "${SRC}/${layer}/*.hpp" "${SRC}/${layer}/*.cpp")

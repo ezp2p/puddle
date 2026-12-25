@@ -22,7 +22,6 @@
 struct puddle_auth {
     puddle_storage *storage;
     puddle_storage *owned;     /* the files driver opened for a data directory; NULL when handed one */
-    char path[PUDDLE_PATH_MAX]; /* where the files driver keeps it, for the app to read; "" otherwise */
     char token[TOKEN_HEX + 1];
 };
 
@@ -53,8 +52,28 @@ puddle_auth *puddle_auth_open(const char *data_dir, char *err, size_t errlen)
         return NULL;
     }
     a->owned = st;
-    snprintf(a->path, sizeof a->path, "%s/state/owner-token", data_dir);
     return a;
+}
+
+int puddle_auth_read_token(const char *data_dir, char out[TOKEN_HEX + 1])
+{
+    out[0] = '\0';
+    puddle_storage *st = puddle_storage_open_files(data_dir, NULL, 0);
+    if (!st)
+        return -1;
+    char *kept;
+    size_t kl;
+    int rc = puddle_secret_get(st, "owner-token", &kept, &kl);
+    puddle_storage_close(st);
+    if (rc != 0)
+        return -1;
+    kept[strcspn(kept, "\r\n ")] = '\0';
+    int ok = valid_token(kept);
+    if (ok)
+        memcpy(out, kept, TOKEN_HEX + 1);
+    OPENSSL_cleanse(kept, kl);
+    free(kept);
+    return ok ? 0 : -1;
 }
 
 puddle_auth *puddle_auth_open_with(puddle_storage *st, char *err, size_t errlen)
@@ -119,5 +138,4 @@ int puddle_auth_check_bearer(const puddle_auth *a, const char *authorization)
     return CRYPTO_memcmp(t, a->token, TOKEN_HEX) == 0;
 }
 
-const char *puddle_auth_token_path(const puddle_auth *a) { return a->path; }
 const char *puddle_auth_token(const puddle_auth *a) { return a->token; }

@@ -11,6 +11,7 @@
 #include "core/profile.h"
 #include "core/devices.h"
 #include "core/streams.h"
+#include "storage/storage.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -59,6 +60,8 @@ typedef struct {
     int (*group_decline)(puddle_ctx *ctx, const char *gid, const char **code);
     int (*group_leave)(puddle_ctx *ctx, const char *gid, const char **code);
     int (*group_rename)(puddle_ctx *ctx, const char *gid, const char *name, const char **code);
+    int (*group_remove)(puddle_ctx *ctx, const char *gid, const char *member, const char **code);
+    int (*group_vote)(puddle_ctx *ctx, const char *gid, const char *member, const char **code);
     int (*group_send_event)(puddle_ctx *ctx, const char *gid, const char *event, size_t len, char id[65], int *sent, const char **code);
     int (*file_fetch)(puddle_ctx *ctx, const char *chat, const char *message, const char *file, const char **code);
     int (*file_request)(puddle_ctx *ctx, const char *chat, const char *message, const char *file, const char **code);
@@ -68,10 +71,13 @@ typedef struct {
     int (*pond_join)(puddle_ctx *ctx, const puddle_link *link, const char *profile_id, const char *answers, char out_id[PUDDLE_USER_ID_LEN + 1],
                      const char **code, char **detail);
     int (*pond_send)(puddle_ctx *ctx, const char *pond, int64_t channel, const char *text, const char *files, size_t files_len,
-                     const char **code);
+                     int64_t reply_to, const char **code);
     int (*pond_history)(puddle_ctx *ctx, const char *pond, int64_t channel, int64_t before, int limit, char **page, size_t *len,
                         const char **code);
     int (*pond_leave)(puddle_ctx *ctx, const char *pond, const char **code);
+    int (*pond_trust)(puddle_ctx *ctx, const char *pond, const char *check_code, const char **code);
+    int (*pond_unlock_setup)(puddle_ctx *ctx, const char *pond, const char **code);
+    int (*pond_unlock)(puddle_ctx *ctx, const char *pond, const char **code);
     int (*pond_fetch)(puddle_ctx *ctx, const char *pond, int64_t channel, int64_t message, const char *file, const char **code);
     int (*pond_admin)(puddle_ctx *ctx, const char *pond, const char *method, const char *target, const char *body, size_t len, int *status,
                       char **reply, size_t *reply_len, const char **code);
@@ -105,6 +111,7 @@ typedef struct {
 /* What handlers can reach. */
 struct puddle_ctx {
     const puddle_config *config;
+    puddle_storage *storage;               /* everything kept in the data folder goes through it (storage/storage.h); NULL in tests that keep nothing */
     puddle_identity *identity;
     puddle_store *store;
     puddle_profiles *profiles;              /* the owner's profiles (core/profile.h) */
@@ -131,6 +138,10 @@ struct puddle_ctx {
     /* a file sent from behind a Levee has been fetched whole from `sender`'s Levee: tell it (spec/06) */
     void (*levee_file_fetched)(struct puddle_ctx *ctx, const char *sender, const char *file);
     void *pond_dms_worker;                 /* what sends and fetches them (federation/pond_dms.h); NULL = none */
+    /* Pools (the wiki's protocol/pools): a puddle::pool::Peer (pool/peer.hpp); NULL = none */
+    void *pools;
+    void *pools_worker;                    /* what keeps them up to date (federation/pools.h); NULL = not running */
+    puddle_peer_key_fn pool_key;           /* POOL routes: the key of a member or node of a Pool we hold; `user` is the context */
     puddle_replay *replay;                 /* one nonce memory for the whole Puddle */
     puddle_bucket *anon_bucket;            /* work done for strangers before they are authenticated; NULL = unlimited */
     puddle_keyed *access_limit;            /* requests for a stream, per requester; NULL = unlimited */

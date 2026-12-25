@@ -12,6 +12,8 @@
  *   PAIR   a phone asking to be paired: signed by the key in the body, with the pairing secret (the route's chain_key
  *          checks both)
  *   PEER   a signed request from a Puddle we already have a stream with (its current key is looked up)
+ *   POOL   a signed request from a member or node of a Pool we hold (ctx->pool_key); POOL_JOIN proves itself by the chain
+ *          in the body, and is signed for only when it is let in
  *   CHAIN  a signed request proven by a key chain carried in the request itself: a stranger asking for a
  *          stream, or a peer pushing its new keys after a roll. The route says how to find the key. */
 
@@ -40,17 +42,18 @@ extern "C" {
  * Answers to PEER, and to CHAIN from someone whose chain we already hold, carry a signed receipt. */
 typedef enum {
     PUDDLE_AUTH_OWNER, PUDDLE_AUTH_PEER, PUDDLE_AUTH_CHAIN, PUDDLE_AUTH_CHAIN_OPEN, PUDDLE_AUTH_CHAIN_ANON,
-    PUDDLE_AUTH_LOCAL, PUDDLE_AUTH_DEVICE, PUDDLE_AUTH_PAIR
+    PUDDLE_AUTH_LOCAL, PUDDLE_AUTH_DEVICE, PUDDLE_AUTH_PAIR,
+    PUDDLE_AUTH_POOL, PUDDLE_AUTH_POOL_JOIN
 } puddle_auth_kind;
 
 /* An answer that is a file, not JSON: a handler fills this, with `data` (malloc'd; the router sends and frees it) or with an
- * open file (puddle_answer_file), which is sent as it is read and may be asked for in part (`Range`). */
+ * blob opened for reading (puddle_answer_file), which is sent as it is read and may be asked for in part (`Range`). */
 typedef struct {
     unsigned char *data;
     size_t len;
     char mime[80];
     int has_file;
-    int fd;
+    puddle_reader *reader;
     int64_t file_size;
     int immutable; /* the same path always answers the same bytes: it may be cached for good */
 } puddle_blob;
@@ -136,9 +139,10 @@ int puddle_fail(puddle_jw *w, int status, const char *code);
 int puddle_query_media_hash(const puddle_call *call, char out[PUDDLE_QUERY_VALUE_MAX]);
 int puddle_answer_media(const puddle_call *call, const char *hash);
 
-/* Answer with the file at `path`, read as it is sent, honouring one `Range` (206, or 416 past its end). `immutable`: its bytes
- * never change at this path (a file named by its hash). 1, or 0 if it cannot be opened (the handler says 404). */
-int puddle_answer_file(const puddle_call *call, const char *path, const char *mime, int immutable);
+/* Answer with what `reader` reads (storage/storage.h), as it is sent, honouring one `Range` (206, or 416 past its end). The
+ * answer owns the reader from here, and closes it. `immutable`: these bytes never change at this path (a file named by its
+ * hash). 1, or 0 if there is no reader (the handler says 404). */
+int puddle_answer_file(const puddle_call *call, puddle_reader *reader, const char *mime, int immutable);
 
 #ifdef __cplusplus
 }

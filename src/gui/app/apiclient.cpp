@@ -15,6 +15,7 @@
 #include "base/encoding.h"
 #include "base/seal.h"
 #include "http/reqsig.h"
+#include "service/locked.h"
 
 
 ApiClient::ApiClient(QObject *parent) : QObject(parent)
@@ -487,6 +488,51 @@ bool ApiClient::parsePairingLink(const QString &link, PairingLink *out)
     out->secret = secret;
     out->sealKey = QByteArray(reinterpret_cast<const char *>(sealKey), 32);
     return true;
+}
+
+/* Plain requests: nothing in them is secret but what is sealed inside, and the answer proves itself. */
+static QNetworkRequest unlockRequest(const QUrl &base, const QString &puddleId)
+{
+    QNetworkRequest req(QUrl(base.toString() + QStringLiteral("/unlock/v1?id=") + puddleId));
+    QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
+    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+    req.setSslConfiguration(ssl);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    req.setTransferTimeout(15000);
+    return req;
+}
+
+void ApiClient::lockedOffer(std::function<void(const QByteArray &)> done)
+{
+    if (!ready_ || !device_)
+        return done(QByteArray());
+    const QString id = puddleId_;
+    QNetworkReply *r = manager(true)->get(unlockRequest(base_, id));
+    connect(r, &QNetworkReply::finished, this, [r, id, done = std::move(done)] {
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray b = r->readAll();
+        r->deleteLater();
+        puddle_unlock_offer o;
+        done(status == 200 && puddle_unlock_offer_read(b.constData(), size_t(b.size()), id.toLatin1().constData(), &o) == 0 ? b : QByteArray());
+    });
+}
+
+void ApiClient::unlock(const QByteArray &offer, const QByteArray &key, std::function<void(bool)> done)
+{
+    puddle_unlock_offer o;
+    char body[600];
+    size_t n = 0;
+    if (key.size() == 32 && puddle_unlock_offer_read(offer.constData(), size_t(offer.size()), puddleId_.toLatin1().constData(), &o) == 0)
+        n = puddle_unlock_body(&o, "device", reinterpret_cast<const unsigned char *>(key.constData()), body, sizeof body);
+    if (!n)
+        return done(false);
+    QNetworkReply *r = manager(true)->post(unlockRequest(base_, puddleId_), QByteArray(body, qsizetype(n)));
+    connect(r, &QNetworkReply::finished, this, [r, done = std::move(done)] {
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        r->deleteLater();
+        done(status == 204);
+    });
 }
 
 QByteArray ApiClient::newDeviceSeed()

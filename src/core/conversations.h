@@ -2,10 +2,11 @@
 #define PUDDLE_CONVERSATIONS_H
 
 /* One summary per conversation (test_structure/model/records/conversation.yaml): its last message, sort time and
- * unread count, worked out from the end of its chat log, and when the owner last read it. Collection
- * "conversations", keyed by the conversation id (the other person's user id for a DM, the group id for a group).
+ * unread count, worked out from the end of its chat log, and when the owner last read it, keyed by the conversation id
+ * (the other person's user id for a DM, the group id for a group).
  *
- * The summary is derived and can always be rebuilt from the log; only `read_at` is the owner's own. A summary is
+ * The summary is derived and can always be rebuilt from the log, so it is kept in memory only; `read_at` is the owner's own,
+ * kept in the account log (core/account.h, kind "read"). A summary is
  * current only while nothing new has reached its chat: the chat log store tells this one of every append
  * (puddle_conversations_appended, wired by the service), and a summary built before the latest append is stale. After
  * a start every summary is stale until rebuilt once, so a summary can be out of date for at most one read. */
@@ -41,8 +42,8 @@ typedef struct {
 
 typedef struct puddle_conversations puddle_conversations;
 
-/* The first form keeps them as files under `data_dir` (<data_dir>/state/conversations/<id>.json); the second uses
- * `storage`, which must outlive the store. NULL with a message in `err`. */
+/* The first form keeps the read markers in the account log under `data_dir`; the second in `storage`'s, which must outlive
+ * the store. NULL with a message in `err`. */
 puddle_conversations *puddle_conversations_open(const char *data_dir, char *err, size_t errlen);
 puddle_conversations *puddle_conversations_open_with(puddle_storage *storage, char *err, size_t errlen);
 void puddle_conversations_close(puddle_conversations *c);

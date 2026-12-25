@@ -183,6 +183,45 @@ int puddle_json_array_next(puddle_span array, size_t *cursor, puddle_span *item)
     return 1;
 }
 
+int puddle_json_object_next(puddle_span object, size_t *cursor, puddle_span *key, puddle_span *val)
+{
+    const char *start = object.p, *end = object.p + object.len;
+    const char *p;
+    if (*cursor == 0) {
+        p = skip_ws(start, end);
+        if (p >= end || *p != '{')
+            return -1;
+        p = skip_ws(p + 1, end);
+        if (p < end && *p == '}') {
+            *cursor = (size_t)(p + 1 - start);
+            return 0;
+        }
+    } else {
+        p = skip_ws(start + *cursor, end);
+        if (p < end && *p == '}')
+            return 0;
+        if (p >= end || *p != ',')
+            return -1;
+        p = skip_ws(p + 1, end);
+    }
+    const char *ke = scan_string(p, end);
+    if (!ke)
+        return -1;
+    const char *c = skip_ws(ke, end);
+    if (c >= end || *c != ':')
+        return -1;
+    const char *vs = skip_ws(c + 1, end);
+    const char *ve = scan_value(vs, end, 1);
+    if (!ve)
+        return -1;
+    key->p = p;
+    key->len = (size_t)(ke - p);
+    val->p = vs;
+    val->len = (size_t)(ve - vs);
+    *cursor = (size_t)(ve - start);
+    return 1;
+}
+
 int puddle_json_valid_object(const char *json, size_t len)
 {
     const char *end = json + len;

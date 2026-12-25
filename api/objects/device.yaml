@@ -12,9 +12,11 @@ properties:
   name: { type: string, maxLength: 64, description: What the phone called itself when it asked }
   state: { type: string, enum: [pending, active], description: "`pending` until the owner accepts it" }
   check: { type: string, pattern: "^[0-9]{6}$", description: Six digits the phone shows too, so the owner knows which one they are letting in }
+  unlock: { type: string, enum: ["no", allowed, set], description: "May it unlock a locked Puddle: `allowed` until it has given its key" }
   created_at: { $ref: "../wire/ids.yaml#/$defs/Timestamp" }
   last_seen: { $ref: "../wire/ids.yaml#/$defs/Timestamp", description: "Its last request since the Puddle started" }
 x-methods:
   accept: POST /api/v1/devices/{device}/accept
   decline: POST /api/v1/devices/{device}/decline
+  unlock: POST /api/v1/devices/{device}/unlock
   revoke: POST /api/v1/devices/{device}/revoke

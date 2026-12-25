@@ -187,7 +187,7 @@ std::string peers_json(puddle_ctx *ctx)
             if (!sl[i].chain || sl[i].provisional || sl[i].state == PUDDLE_STREAM_CLOSED ||
                 puddle_streams_is_blocked((puddle_streams *)ctx->streams, sl[i].id))
                 continue;
-            size_t cap = sl[i].chain_len * 2 + 200;
+            size_t cap = sl[i].chain_len * 2 + 200 + PUDDLE_STREAM_MAX_ADDRS * (PUDDLE_ADDR_MAX + 8) + 300;
             std::string one(cap, '\0');
             puddle_jw w;
             puddle_jw_init(&w, one.data(), one.size());
@@ -195,6 +195,23 @@ std::string peers_json(puddle_ctx *ctx)
             puddle_jw_str(&w, "id", sl[i].id);
             puddle_jw_key(&w, "chain");
             puddle_jw_string_n(&w, sl[i].chain, sl[i].chain_len);
+            /* where they are and which Levee answers for them, from their newest address record: so our Levee can tell them
+             * it gave up on something of theirs, and take such a notice from their Levee (spec/06, "When the Levee gives up") */
+            puddle_jw_key(&w, "addresses");
+            puddle_jw_array(&w);
+            for (int a = 0; a < sl[i].naddr; a++)
+                puddle_jw_string(&w, sl[i].addresses[a]);
+            puddle_jw_end_array(&w);
+            unsigned char lk[32];
+            if (sl[i].levee_id[0] && strlen(sl[i].levee_key) == 64 && puddle_hex_decode(sl[i].levee_key, lk, 32) == 0) {
+                char k64[64];
+                puddle_base64_encode(lk, 32, k64, sizeof k64);
+                puddle_jw_key(&w, "levee");
+                puddle_jw_object(&w);
+                puddle_jw_str(&w, "id", sl[i].levee_id);
+                puddle_jw_str(&w, "key", k64);
+                puddle_jw_end_object(&w);
+            }
             puddle_jw_end_object(&w);
             size_t n = puddle_jw_finish(&w);
             if (!n)
@@ -234,14 +251,14 @@ bool collect_big(puddle_big *big, std::string &out)
     if (!big->has_file)
         return true;
     bool ok = true;
-    int64_t left = big->file_len;
+    int64_t left = big->file_len, at = big->file_off;
     if (left > (int64_t)RESPONSE_MAX * 8)
         ok = false;
     std::string piece(PUDDLE_SEAL_RECORD, '\0'), sealed(PUDDLE_SEAL_RECORD + PUDDLE_SEAL_TAG_LEN, '\0');
     for (uint64_t i = big->first_record; ok && left > 0; i++) {
         size_t want = left < (int64_t)PUDDLE_SEAL_RECORD ? (size_t)left : PUDDLE_SEAL_RECORD, got = 0;
         while (got < want) {
-            int64_t n = puddle_fd_read(big->fd, piece.data() + got, want - got);
+            int64_t n = puddle_reader_read(big->reader, at + (int64_t)got, piece.data() + got, want - got);
             if (n <= 0)
                 break;
             got += (size_t)n;
@@ -260,10 +277,11 @@ bool collect_big(puddle_big *big, std::string &out)
             out.append(piece.data(), want);
         }
         left -= (int64_t)want;
+        at += (int64_t)want;
         if (big->sealed && i == big->final_record)
             break;
     }
-    puddle_fd_close(big->fd);
+    puddle_reader_close(big->reader);
     big->has_file = 0;
     return ok;
 }
@@ -296,6 +314,17 @@ void handle_item(Worker *w, const puddle_levee_state &lv, const char *j, size_t 
         std::string file = json_str(hv.p, hv.len, "file"), by = json_str(hv.p, hv.len, "by");
         puddle_log(PUDDLE_LOG_DEBUG, "levee: %.12s… has fetched a file we left there", by.c_str());
         puddle_file_note_delivered(w->ctx, file.c_str(), by.c_str()); /* as if from us: asking again needs the owner's yes */
+        return;
+    }
+    if (puddle_json_member(j, n, "dropped", &hv) == 0) { /* our Levee gave up on it before we came back: tell the owner */
+        std::string from = json_str(hv.p, hv.len, "from"), target = json_str(hv.p, hv.len, "target");
+        int64_t at = 0;
+        if (puddle_json_member(hv.p, hv.len, "received", &v) == 0)
+            puddle_json_int64(v, &at);
+        if (puddle_id_valid(from.c_str())) {
+            puddle_log(PUDDLE_LOG_INFO, "levee: something %.12s… sent while we were away expired there before we came back", from.c_str());
+            puddle_levee_note_dropped(w->ctx->storage, from.c_str(), target.c_str(), at, puddle_ctx_now_ms(w->ctx));
+        }
         return;
     }
     bool live = puddle_json_member(j, n, "live", &v) == 0 && v.len == 4 && !memcmp(v.p, "true", 4);
@@ -341,7 +370,6 @@ void handle_item(Worker *w, const puddle_levee_state &lv, const char *j, size_t 
     int status = 0;
     puddle_big big;
     memset(&big, 0, sizeof big);
-    big.fd = -1;
     size_t len = puddle_router_handle_big(w->router, &req, 0, (const unsigned char *)body.data(), body.size(), out.data(), out.size(), &status, &big);
     if (!live) { /* answered already, by the Levee's custody receipt */
         std::string drop;
@@ -453,7 +481,7 @@ void run(Worker *w)
                 fresh.address = lv.address;
                 puddle_levee_state now;
                 if (puddle_levee_current(&now) && !strcmp(now.id, lv.id))
-                    puddle_levee_save(w->ctx->config->data_dir, &fresh);
+                    puddle_levee_save(w->ctx->storage, &fresh);
                 w->attached = true;
                 w->peers_sent.clear();
                 backoff = 1000;
@@ -525,7 +553,7 @@ void run(Worker *w)
             puddle_levee_state now;
             if (puddle_levee_current(&now) && !strcmp(now.id, lv.id)) {
                 now.after = last;
-                puddle_levee_save(w->ctx->config->data_dir, &now);
+                puddle_levee_save(w->ctx->storage, &now);
             }
         }
     }
@@ -543,7 +571,7 @@ int join(puddle_ctx *ctx, const char *link, char *err, size_t errlen)
         return -1;
     st.after = 0;
     st.joined_ms = puddle_ctx_now_ms(ctx);
-    if (puddle_levee_save(ctx->config->data_dir, &st) != 0) {
+    if (puddle_levee_save(ctx->storage, &st) != 0) {
         snprintf(err, errlen, "cannot save the Levee");
         return -1;
     }
@@ -574,7 +602,7 @@ int leave(puddle_ctx *ctx, char *err, size_t errlen)
     puddle_net_reply_free(&r);
     puddle_levee_state off;
     memset(&off, 0, sizeof off);
-    puddle_levee_save(ctx->config->data_dir, &off);
+    puddle_levee_save(ctx->storage, &off);
     if (w) {
         std::lock_guard<std::mutex> g(w->mu);
         w->attached = false;

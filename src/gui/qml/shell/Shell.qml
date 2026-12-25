@@ -163,6 +163,7 @@ Pane {
         function onCurrentChanged() { if (shell.page === "chat" && shell.chats.current === "") { shell.lastChat = ({}); shell.goHome() } }
         function onFailed(what) { toast.show(what) }
         function onGroupCreated(id) { shell.openChat(id, "group") }
+        function onGroupRemoved(name) { toast.show(qsTr("You were removed from “%1”.").arg(name)) }
         function onPondDmOpened(id) { shell.openChat(id, "pond_dm") }
     }
     Connections {
@@ -425,17 +426,31 @@ Pane {
                         }
                         // it cannot be reached, or no longer has us
                         Rectangle {
-                            visible: pondIcon.model.status === "unreachable" || pondIcon.model.status === "removed" || pondIcon.model.status === "not_proven"
+                            visible: pondIcon.model.status === "unreachable" || pondIcon.model.status === "removed" || pondIcon.model.status === "not_proven" || pondIcon.model.status === "locked"
                             anchors.right: parent.right; anchors.bottom: parent.bottom
                             anchors.rightMargin: -2; anchors.bottomMargin: -2
                             width: 14; height: 14; radius: 7
                             color: pondIcon.model.status === "removed" ? Theme.danger : Theme.warning
                             border.width: 3; border.color: Theme.card
                         }
+                        // messages that mention us, not yet seen (protocol 15)
+                        Rectangle {
+                            objectName: "pondMentions_" + pondIcon.model.name
+                            visible: (pondIcon.model.mentions || 0) > 0
+                            anchors.right: parent.right; anchors.bottom: parent.bottom
+                            anchors.rightMargin: -4; anchors.bottomMargin: -4
+                            border.width: 3; border.color: Theme.card
+                            implicitWidth: Math.max(18, mentionCount.implicitWidth + 10); implicitHeight: 18; width: implicitWidth; height: implicitHeight
+                            radius: 9
+                            color: Theme.danger
+                            Label { id: mentionCount; anchors.centerIn: parent; text: (pondIcon.model.mentions || 0) > 99 ? "99+" : (pondIcon.model.mentions || 0); color: "white"; font.pixelSize: 11; font.bold: true }
+                        }
                         HoverHandler { id: pondHover }
                         TapHandler { onTapped: shell.openPond(pondIcon.model.id) }
                         ToolTip.visible: pondHover.hovered
                         ToolTip.text: pondIcon.model.status === "unreachable" ? qsTr("%1 (can't be reached)").arg(pondIcon.model.name)
+                                      : pondIcon.model.status === "not_proven" ? qsTr("%1 (couldn't prove it's this Pond)").arg(pondIcon.model.name)
+                                      : pondIcon.model.status === "locked" ? qsTr("%1 (locked)").arg(pondIcon.model.name)
                                       : pondIcon.model.status === "removed" ? qsTr("%1 (no longer a member)").arg(pondIcon.model.name)
                                       : pondIcon.model.name
                     }
@@ -611,7 +626,15 @@ Pane {
     Shortcut { sequences: ["Ctrl+B"]; onActivated: shell.toggleSidebar() }
     Shortcut { sequences: ["Ctrl+U"]; enabled: shell.contextWanted; onActivated: shell.toggleContext() }
     // a way to get somewhere from outside (a notification was clicked)
-    function showPerson(id) { id === "" ? goHome() : openChat(id) }
+    function showPerson(id) {
+        if (id.startsWith("pond:")) { // a mention in a Pond's channel: "pond:<pond>/<channel>"
+            const [pond, channel] = id.slice(5).split("/")
+            openPond(pond)
+            ponds.openChannel(channel)
+            return
+        }
+        id === "" ? goHome() : openChat(id)
+    }
 
     // a short message at the bottom
     Rectangle {

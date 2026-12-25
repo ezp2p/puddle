@@ -2,6 +2,10 @@
 #
 #   1. Beside this file, a .env (copy .env.example) with at least PUDDLE_ADVERTISE: the address other people's Puddles
 #      reach you at, "home.example.org:8443", with that port (TCP and UDP) forwarded to this machine.
+#      And the secret that unlocks it: everything the Puddle keeps is encrypted, and a container has no terminal to type a
+#      passphrase in. Make it once, keep a copy somewhere safe, and keep it out of the volume and its backups:
+#        head -c 32 /dev/urandom | base64 > puddle-unlock.secret && chmod 600 puddle-unlock.secret
+#      (Lose it and your recovery phrase still unlocks your Puddle.)
 #   2. docker compose up -d
 #   3. docker compose exec puddle puddled --init    once: makes your identity and shows your recovery phrase (only in
 #                                                   that terminal, never in the logs). Write it down. Then it starts.
@@ -18,6 +22,9 @@ services:
       PUDDLE_ADVERTISE: ${PUDDLE_ADVERTISE:?set PUDDLE_ADVERTISE in .env, e.g. home.example.org:8443}
       PUDDLE_NAME: ${PUDDLE_NAME:-}          # if set, a first profile with this display name
       PUDDLE_PORT: ${PUDDLE_PORT:-8443}
+      PUDDLE_UNLOCK_SECRET_FILE: /run/secrets/puddle-unlock
+    secrets:
+      - puddle-unlock
     ports:
       - "${PUDDLE_PORT:-8443}:${PUDDLE_PORT:-8443}/tcp"
       - "${PUDDLE_PORT:-8443}:${PUDDLE_PORT:-8443}/udp"   # calls
@@ -26,3 +33,7 @@ services:
 
 volumes:
   puddle:
+
+secrets:
+  puddle-unlock:
+    file: ./puddle-unlock.secret

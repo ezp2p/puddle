@@ -25,9 +25,10 @@ int puddle_pond_join(puddle_ctx *ctx, const puddle_link *link, const char *profi
 /* Post `text` to a channel, with `files` (NULL, or the text of a "files" array as the owner's send gives it: files here whole,
  * each sent to the Pond first, docs/ponds.md "Files"). 0, or -1 with `code`: "no_pond", "no_channel", "bad_text", "slow_down",
  * "unreachable", "removed" (the Pond no longer has us), "no_file" (one is not here whole), "files_off" (the Pond takes none),
- * "too_large" (one is over what it takes), "muted" (an operator or administrator muted us), "failed". */
+ * "too_large" (one is over what it takes), "muted" (an operator or administrator muted us), "bad_reply" (`reply_to`, a message
+ * in the channel it answers, is not there: protocol 15; 0 for none), "failed". */
 int puddle_pond_send(puddle_ctx *ctx, const char *pond, int64_t channel, const char *text, const char *files, size_t files_len,
-                     const char **code);
+                     int64_t reply_to, const char **code);
 
 /* Messages older than what is kept, asked of the Pond: its answer (malloc'd, newest first; puddle_ponds_write_page writes it for
  * the owner), kept too if it joins onto what is. 0, or -1 with `code` as for sending. */
@@ -60,6 +61,16 @@ int puddle_pond_voice_call(puddle_ctx *ctx, const char *pond, const char *target
 
 /* Leave: tell the Pond (if it can be reached; we leave either way) and forget it, with what was kept of it. 0, or -1 "no_pond". */
 int puddle_pond_leave(puddle_ctx *ctx, const char *pond, const char **code);
+
+/* The owner checked a Pond that couldn't prove itself (pond#59): `check_code` is "<the Pond's id>-<its sealing key, base32>", from
+ * its operator (`pondctl key code`). 0, or -1 with `code`: "no_pond", "not_needed" (nothing is wrong with it), "bad_code",
+ * "other_pond" (the code is for a Pond with another id), "code_refused" (what is there can't answer to it), "unreachable". */
+/* Unlocking a locked Pond (pond#60; the wiki's protocol/unlock), for an operator its admin allowed. Setting up makes a key, gives
+ * it to the Pond and keeps it: "not_allowed" if the Pond won't have it. Unlocking seals it to what the locked Pond offers, once
+ * that is proven: "no_key" if there is none for the key the Pond has now, "not_locked" if it isn't waiting, "unlock_refused". */
+int puddle_pond_unlock_setup(puddle_ctx *ctx, const char *pond, const char **code);
+int puddle_pond_unlock(puddle_ctx *ctx, const char *pond, const char **code);
+int puddle_pond_trust(puddle_ctx *ctx, const char *pond, const char *check_code, const char **code);
 
 /* The profile chosen for "pond:<id>" changed: tell that Pond, soon (its follower carries it). 0, or -1 if we are not in it. */
 int puddle_pond_profile_push(puddle_ctx *ctx, const char *pond);

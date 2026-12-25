@@ -89,9 +89,7 @@ static int get_file(const puddle_call *c, puddle_jw *w)
  * application/octet-stream: what kind of file it is comes with the message, and it is never sniffed. */
 static int file_content(const puddle_call *c, puddle_jw *w)
 {
-    char path[1100];
-    if (!c->ctx->files || puddle_files_path(c->ctx->files, puddle_param(c, "file"), path, sizeof path) != 0 ||
-        !puddle_answer_file(c, path, "application/octet-stream", 1))
+    if (!c->ctx->files || !puddle_answer_file(c, puddle_files_reader(c->ctx->files, puddle_param(c, "file")), "application/octet-stream", 1))
         return puddle_fail(w, 404, "not_found");
     return 200;
 }
