@@ -42,6 +42,11 @@ QtObject {
     readonly property real selected: 0.14
     function tint(base, alpha) { return Qt.rgba(base.r, base.g, base.b, alpha) }
 
+    // ---- markdown in messages: opaque, because rich text takes no see-through colours
+    readonly property color codeBack: Qt.tint(system.window, tint(text, 0.09))
+    readonly property color quoteBar: Qt.tint(system.window, tint(text, 0.3))
+    readonly property color spoiler: Qt.tint(system.window, tint(text, 0.45))
+
     // ---- layout
     readonly property int wideBreakpoint: 720          // narrower than this the window shows one pane at a time
     readonly property int gap: pick("gap", 10)                         // between the cards, and between them and the window's edge

@@ -29,6 +29,9 @@ void puddle_federation_fetch(void *user, const char *peer, const char *path, siz
 
 /* A message from `sender` was just stored in `chat` as event `id`: fetch its files that come by themselves (up to
  * files.auto_download, and never past files.max_size). */
+/* A chat event copied from another of the owner's devices: note which files it carries (or takes back). Nothing is asked
+ * of anyone; the bytes come from that device (federation/own.cpp). */
+void puddle_files_copied(puddle_ctx *ctx, const char *chat, const char *event, size_t len, const char *id);
 void puddle_files_arrived(puddle_ctx *ctx, const char *chat, const char *sender, const char *event, size_t len, const char *id);
 
 /* The owner asked for file `file` of message `message` in `chat` (the courier's file_fetch). 0, or a status and a code:

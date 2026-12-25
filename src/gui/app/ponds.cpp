@@ -1,4 +1,5 @@
 #include "ponds.h"
+#include "markdown.h"
 
 #include <QDateTime>
 #include <QRegularExpression>
@@ -129,6 +130,7 @@ void Ponds::refresh()
             }
         }
     }
+    updateTyping(); // those who stopped drop out
     if (busyList_ || !api_->ready())
         return;
     busyList_ = true;
@@ -176,6 +178,14 @@ void Ponds::refresh()
                 in.insert(QString::number(qint64(c.toObject().value("id").toDouble())), ids);
             }
             voiceIn_.insert(po.value("id").toString(), in);
+            for (const QJsonValue &c : po.value("channels").toArray()) {
+                const QString key = po.value("id").toString() + "/" + QString::number(qint64(c.toObject().value("id").toDouble()));
+                QHash<QString, qint64> who;
+                for (const QJsonValue &t : c.toObject().value("typing").toArray())
+                    who.insert(t.toObject().value("member").toString(),
+                               QDateTime::currentMSecsSinceEpoch() + qint64(t.toObject().value("ms").toDouble()));
+                typing_.insert(key, who);
+            }
             pondNames_.insert(po.value("id").toString(), po.value("name").toString());
             rows.append({ { "id", po.value("id") }, { "name", po.value("name") }, { "status", po.value("status") }, { "address", po.value("address") },
                           { "icon", po.value("icon").toObject().value("hash").toString() }, { "mentions", here } });
@@ -189,6 +199,7 @@ void Ponds::refresh()
         emit listChanged();
         markSeen();
         updateVoicePeople();
+        updateTyping();
         if (!current_.isEmpty() && !stillThere) { // we left it (here or on another device)
             close();
             return;
@@ -452,7 +463,7 @@ void Ponds::rebuildMessages()
                        { "mentionsMe", mentionsMe },
                        { "replyTo", reply.isEmpty() ? QString() : QString::number(qint64(reply.value("id").toDouble())) },
                        { "replyName", replyAuthor.isEmpty() ? QString() : replyAuthor == me_ ? tr("You") : nameOf(replyAuthor) },
-                       { "replyText", render(reply.value("text").toString(), false) },
+                       { "replyText", markdown::toPlain(render(reply.value("text").toString(), false)) },
                        { "replyFiles", reply.value("files").toInt() },
                        { "replyDeleted", reply.value("deleted").toBool() },
                        { "reactions", reactions },
@@ -1174,6 +1185,44 @@ void Ponds::close()
     open(QString());
 }
 
+// ---- who is typing (protocol 15) ----
+
+QString Ponds::typingText() const
+{
+    return typingShown_;
+}
+
+void Ponds::updateTyping()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QStringList names;
+    const QHash<QString, qint64> who = typing_.value(current_ + "/" + channel_);
+    for (auto it = who.begin(); it != who.end(); ++it)
+        if (it.value() > now)
+            names << nameOf(it.key());
+    names.sort();
+    const QString text = names.isEmpty()      ? QString()
+                         : names.size() == 1  ? tr("%1 is typing…").arg(names.at(0))
+                         : names.size() == 2  ? tr("%1 and %2 are typing…").arg(names.at(0), names.at(1))
+                                              : tr("Several people are typing…");
+    if (text != typingShown_) {
+        typingShown_ = text;
+        emit typingChanged();
+    }
+}
+
+void Ponds::sayTyping()
+{
+    const QString where = current_ + "/" + channel_;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (current_.isEmpty() || channel_.isEmpty() || !feature("typing") || (where == typingIn_ && now - saidTyping_ < 4000))
+        return;
+    saidTyping_ = now;
+    typingIn_ = where;
+    api_->post(QStringLiteral("/api/v1/ponds/%1/channels/%2/typing").arg(current_, channel_), QJsonObject(),
+               [](int, const QJsonDocument &) {});
+}
+
 // ---- pages ----
 
 void Ponds::openPage(const QString &pageId)
@@ -1893,7 +1942,21 @@ void Ponds::markSeen()
     });
 }
 
-QString Ponds::render(const QString &text, bool html) const
+QString Ponds::formatted(const QString &text, const QString &code, const QString &bar, const QString &spoiler,
+                         const QVariantList &revealed) const
+{
+    QSet<int> open;
+    for (const QVariant &v : revealed)
+        open.insert(v.toInt());
+    /* each mention goes through the parser as one private use character, and its name is put back after */
+    QStringList mentions;
+    QString out = markdown::toHtml(render(text, false, &mentions), { code, bar, spoiler }, open);
+    for (int i = 0; i < mentions.size() && !out.isEmpty(); i++)
+        out.replace(QChar(char16_t(0xE100 + i)), mentions.at(i));
+    return out;
+}
+
+QString Ponds::render(const QString &text, bool html, QStringList *stand) const
 {
     static const QRegularExpression mention(QStringLiteral("<@(&?)([a-z2-7]{52}|[1-9][0-9]{0,17})>|@everyone\\b"));
     QString out;
@@ -1918,7 +1981,13 @@ QString Ponds::render(const QString &text, bool html) const
             name = "@" + (m.captured(2) == me_ ? people_.value(me_).value("name").toString(tr("you")) : nameOf(m.captured(2)));
         }
         out += plain(text.mid(at, m.capturedStart() - at));
-        out += html ? QStringLiteral("<span style=\"color:#5865f2;font-weight:600\">%1</span>").arg(name.toHtmlEscaped()) : name;
+        const QString marked = QStringLiteral("<span style=\"color:#5865f2;font-weight:600\">%1</span>").arg(name.toHtmlEscaped());
+        if (stand && stand->size() < 1024) {
+            out += QChar(char16_t(0xE100 + stand->size()));
+            *stand << marked;
+        } else {
+            out += html ? marked : name;
+        }
         at = m.capturedEnd();
     }
     out += plain(text.mid(at));

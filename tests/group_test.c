@@ -405,6 +405,30 @@ int main(void)
     }
     puddle_group_free(&grp);
 
+    /* ---- merging what another of our devices holds ---- */
+    {
+        puddle_group mine, theirs;
+        char mg[PUDDLE_USER_ID_LEN + 1];
+        make_four(&mine, mg);
+        make_four(&theirs, mg);
+        CHECK(puddle_group_merge(&mine, &theirs, A) == 0); /* the same: nothing changes */
+        make_four(&theirs, mg);
+        puddle_gmember *m = puddle_group_member(&theirs, C);
+        m->state = PUDDLE_GM_LEFT;
+        m->ts += 1000;
+        snprintf(theirs.name, sizeof theirs.name, "Newer");
+        theirs.name_ts += 1000;
+        CHECK(puddle_group_merge(&mine, &theirs, A) == 1 && puddle_group_member(&mine, C)->state == PUDDLE_GM_LEFT && !strcmp(mine.name, "Newer"));
+        make_four(&theirs, mg); /* older news does not undo it */
+        CHECK(puddle_group_merge(&mine, &theirs, A) == 0 && puddle_group_member(&mine, C)->state == PUDDLE_GM_LEFT && !strcmp(mine.name, "Newer"));
+        make_four(&theirs, mg); /* we were taken out, the other device heard */
+        m = puddle_group_member(&theirs, A);
+        m->state = PUDDLE_GM_LEFT;
+        m->ts += 1000;
+        CHECK(puddle_group_merge(&mine, &theirs, A) == 1 && mine.my == PUDDLE_GROUP_REMOVED);
+        puddle_group_free(&mine);
+    }
+
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     return failures ? 1 : 0;
 }

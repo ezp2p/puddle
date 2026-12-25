@@ -51,6 +51,7 @@ typedef struct {
     unsigned char pub[32];
     puddle_device_state state;
     int may_unlock;           /* the owner lets it unlock this Puddle (core/keyring.h, "device") */
+    int own;                  /* accepted to become a Puddle of the owner's own: it is handed the identity, once */
     int64_t created_ms;
     int64_t last_seen_ms;     /* its last request since the Puddle started; 0 if none (not kept on disk) */
 } puddle_device;
@@ -80,6 +81,9 @@ int puddle_devices_list(puddle_devices *d, puddle_device **out, size_t *count);
 
 /* Accept a pending device: 0, 1 no such device, 2 not pending, -1 could not save. */
 int puddle_devices_accept(puddle_devices *d, const char *id, char *err, size_t errlen);
+/* Accept a pending device as one of the owner's own Puddles: active, and `own`. It is never let into the owner API
+ * (puddle_devices_key): all it may do is fetch the identity. Returns as puddle_devices_accept. */
+int puddle_devices_accept_own(puddle_devices *d, const char *id, char *err, size_t errlen);
 /* Forget a device (decline, revoke). With `only_pending`, an accepted one is left alone and 2 is returned.
  * 0, 1 no such device, 2, -1 could not save. */
 int puddle_devices_remove(puddle_devices *d, const char *id, int only_pending, char *err, size_t errlen);

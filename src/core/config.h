@@ -36,7 +36,22 @@ typedef struct {
     /* unlock_secret_file: a file holding the container secret that unlocks this Puddle's history (core/keyring.h), resolved;
      * "" for none. PUDDLE_UNLOCK_SECRET_FILE, if set, wins (puddle_config_secret_file). */
     char unlock_secret_file[PUDDLE_PATH_MAX];
+    /* history: how many days of chats this device copies from the owner's other devices (core/devsync.h); 0 = all of them */
+    int history_days;
+    /* direct: can others connect to this device itself? 1 yes, -1 no (it needs a Levee), 0 = what the platform usually allows
+     * (puddle_needs_levee) */
+    int direct;
+    char file[PUDDLE_PATH_MAX]; /* the config file itself */
 } puddle_config;
+
+/* Can this device be a Puddle by itself, or does it need a Levee to be reached? 1: it needs one. A phone does (nothing can
+ * connect in to it, and it sleeps); a computer doesn't. `direct:` in the config overrides, for a phone that can. */
+int puddle_needs_levee(const puddle_config *c);
+
+/* Set `advertise:` in the config file (replacing what it said), and in `c`. 0, or -1 with `err`. */
+int puddle_config_set_advertise(puddle_config *c, const char *address, char *err, size_t errlen);
+/* Write `history:` to the config file: how many days this device keeps of what the owner's others hold; 0 = all. 0 or -1. */
+int puddle_config_set_history(puddle_config *c, int days, char *err, size_t errlen);
 
 /* The log level to use: PUDDLE_LOG from the environment if it names one, else `log:`. */
 int puddle_config_log_level(const puddle_config *c);

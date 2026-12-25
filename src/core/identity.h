@@ -51,6 +51,12 @@ puddle_identity *puddle_identity_create(const char *data_dir, char phrase_out[PU
 puddle_identity *puddle_identity_restore(const char *data_dir, const char *phrase, const char *chain_text,
                                          size_t chain_len, char *err, size_t errlen);
 
+/* For another of the owner's devices (federation/join.h): the daily keys as text (never the phrase or the roll key, which
+ * aren't kept), and, on the new device, an identity made of them and the chain that vouches for them. Export: 0, or -1.
+ * Adopt: 0, or -1 with `err` (nothing is made if anything is wrong, or if there is an identity already). */
+#define PUDDLE_IDENTITY_KEYS_MAX 400
+int puddle_identity_export_keys(puddle_identity *id, char out[PUDDLE_IDENTITY_KEYS_MAX]);
+int puddle_identity_adopt(const char *data_dir, const char *keys, const char *chain_text, size_t chain_len, char *err, size_t errlen);
 /* The encryption key pair a recovery phrase makes (what opens a backup, core/backup.h). 0, or -1 with `err` (not a phrase). */
 int puddle_identity_phrase_enc(const char *phrase, unsigned char sk[32], unsigned char pk[32], char *err, size_t errlen);
 

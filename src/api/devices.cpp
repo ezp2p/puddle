@@ -7,6 +7,7 @@
 #include "base/log.h"
 #include "core/devices.h"
 #include "core/keyring.h"
+#include "core/levee.h"
 #include "core/link.h"
 #include "core/ratelimit.h"
 
@@ -44,6 +45,8 @@ static void device_json(puddle_ctx *ctx, puddle_jw *w, const puddle_device *d)
     puddle_jw_str(w, "state", d->state == PUDDLE_DEVICE_ACTIVE ? "active" : "pending");
     puddle_jw_str(w, "check", check);
     puddle_jw_str(w, "unlock", unlock_state(ctx, d));
+    if (d->own)
+        puddle_jw_flag(w, "own", 1);
     puddle_jw_num(w, "created_at", d->created_ms);
     if (d->last_seen_ms)
         puddle_jw_num(w, "last_seen", d->last_seen_ms);
@@ -71,7 +74,7 @@ static int list_devices(const puddle_call *c, puddle_jw *w)
 
 static int start_pairing(const puddle_call *c, puddle_jw *w)
 {
-    char where[PUDDLE_ADDR_MAX], me[PUDDLE_USER_ID_LEN + 1], secret[PUDDLE_PAIR_SECRET_LEN + 1], link[400];
+    char where[PUDDLE_ADDR_MAX], me[PUDDLE_USER_ID_LEN + 1], secret[PUDDLE_PAIR_SECRET_LEN + 1], link[PUDDLE_ADDR_MAX + 200];
     if (!c->ctx->devices)
         return puddle_fail(w, 500, "internal");
     if (!c->ctx->config || !puddle_my_address(c->ctx->config, where, sizeof where))
@@ -84,7 +87,8 @@ static int start_pairing(const puddle_call *c, puddle_jw *w)
     char k[PUDDLE_LINK_KEY_LEN + 1];
     puddle_identity_public(c->ctx->identity, NULL, enc, NULL);
     puddle_base32_encode(enc, 32, k, sizeof k); /* what the pairing request is sealed to (spec/09, "First contact") */
-    snprintf(link, sizeof link, "puddle-pair://%s?id=%s&k=%s&secret=%s", where, me, k, secret);
+    snprintf(link, sizeof link, "puddle-pair://%s?id=%s&k=%s&secret=%s%s%s", where, me, k, secret,
+             c->ctx->device_id[0] ? "&d=" : "", c->ctx->device_id); /* which of our devices, for a Levee with several */
     puddle_jw_object(w);
     puddle_jw_str(w, "link", link);
     puddle_jw_num(w, "expires_at", until);
@@ -108,7 +112,15 @@ static int accept_device(const puddle_call *c, puddle_jw *w)
     char id[PUDDLE_DEVICE_ID_LEN + 1], err[300];
     if (device_ref(c, id) != 0)
         return puddle_fail(w, 400, "bad_request");
-    int rc = puddle_devices_accept(c->ctx->devices, id, err, sizeof err);
+    /* {"own": true}: not a phone client but a Puddle of the owner's, to be handed the identity */
+    puddle_span v;
+    int own = puddle_json_valid_object(body_text(c), body_size(c)) && puddle_json_member(body_text(c), body_size(c), "own", &v) == 0 &&
+              v.len == 4 && !memcmp(v.p, "true", 4);
+    puddle_levee_state lv;
+    if (own && !puddle_levee_current(&lv))
+        return puddle_fail(w, 409, "needs_levee"); /* more than one device needs one */
+    int rc = own ? puddle_devices_accept_own(c->ctx->devices, id, err, sizeof err)
+                 : puddle_devices_accept(c->ctx->devices, id, err, sizeof err);
     if (rc == 1)
         return puddle_fail(w, 404, "not_found");
     if (rc == 2)
@@ -118,7 +130,7 @@ static int accept_device(const puddle_call *c, puddle_jw *w)
     puddle_device d;
     if (puddle_devices_get(c->ctx->devices, id, &d) != 0)
         return puddle_fail(w, 500, "internal");
-    puddle_log(PUDDLE_LOG_INFO, "device '%s' may now use this Puddle", d.name);
+    puddle_log(PUDDLE_LOG_INFO, own ? "device '%s' is to be one of your Puddles" : "device '%s' may now use this Puddle", d.name);
     device_json(c->ctx, w, &d);
     return 200;
 }
@@ -310,10 +322,51 @@ static int status_get(const puddle_call *c, puddle_jw *w)
     puddle_jw_object(w);
     puddle_jw_str(w, "state", d.state == PUDDLE_DEVICE_ACTIVE ? "active" : "pending");
     puddle_jw_str(w, "unlock", unlock_state(c->ctx, &d));
+    if (d.own)
+        puddle_jw_flag(w, "own", 1);
     puddle_jw_key(w, "chain");
     puddle_jw_string_n(w, chain, cl);
     puddle_jw_end_object(w);
     free(chain);
+    return 200;
+}
+
+/* The identity, for a device the owner accepted as their own: once, and it is off the list. Sealed to the request like
+ * every device request, so whatever carries it (a Levee) reads nothing. */
+static int identity_post(const puddle_call *c, puddle_jw *w)
+{
+    puddle_device d;
+    char keys[PUDDLE_IDENTITY_KEYS_MAX], err[300];
+    if (puddle_devices_get(c->ctx->devices, c->sender, &d) != 0 || d.state != PUDDLE_DEVICE_ACTIVE || !d.own)
+        return puddle_fail(w, 404, "not_found");
+    size_t cl = 0;
+    char *chain = puddle_identity_chain(c->ctx->identity, &cl);
+    size_t cap = cl * 2 + sizeof keys * 2 + 64;
+    char *out = chain ? (char *)malloc(cap) : NULL;
+    if (!out || puddle_identity_export_keys(c->ctx->identity, keys) != 0 ||
+        puddle_devices_remove(c->ctx->devices, d.id, 0, err, sizeof err) != 0) {
+        free(chain);
+        free(out);
+        return puddle_fail(w, 500, "internal");
+    }
+    puddle_jw j;
+    puddle_jw_init(&j, out, cap);
+    puddle_jw_object(&j);
+    puddle_jw_str(&j, "keys", keys);
+    puddle_jw_key(&j, "chain");
+    puddle_jw_string_n(&j, chain, cl);
+    puddle_jw_end_object(&j);
+    size_t n = puddle_jw_finish(&j);
+    OPENSSL_cleanse(keys, sizeof keys);
+    free(chain);
+    if (!n) {
+        free(out);
+        return puddle_fail(w, 500, "internal");
+    }
+    puddle_log(PUDDLE_LOG_INFO, "device '%s' has been given your identity", d.name);
+    c->blob->data = (unsigned char *)out;
+    c->blob->len = n;
+    snprintf(c->blob->mime, sizeof c->blob->mime, "application/json");
     return 200;
 }
 
@@ -326,6 +379,7 @@ const puddle_route puddle_device_routes[] = {
     { "POST", "/api/v1/devices/{device:id}/unlock",  PUDDLE_AUTH_LOCAL,  64,   allow_unlock,   NULL },
     { "POST", "/device/v1/unlock",       PUDDLE_AUTH_DEVICE, 256,  unlock_key_post, NULL },
     { "POST", "/device/v1/pair",         PUDDLE_AUTH_PAIR,   4096, pair_post,      pair_key },
+    { "POST", "/device/v1/identity",     PUDDLE_AUTH_DEVICE, 64,   identity_post,  NULL },
     { "GET",  "/device/v1/status",       PUDDLE_AUTH_DEVICE, 0,    status_get,     NULL },
 };
 const size_t puddle_device_routes_count = sizeof puddle_device_routes / sizeof puddle_device_routes[0];
