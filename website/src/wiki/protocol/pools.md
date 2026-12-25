@@ -16,7 +16,7 @@ them, much as BitTorrent peers share a file.
 | **Auth Puddle** | A member who administers the Pool. The creator is the first | only if it seeds |
 | **Seeder** | A member who opted in: keeps the Pool's content, serves it and passes new events on | shown to members |
 | **Member** | Anyone else in it. Calls out to seeders, is never called | never shown to other members |
-| **Pool node** | A daemon that only seeds, so that members' own Puddles are spared | shown to members |
+| **Pool node** | A daemon that only seeds, so that members' own Puddles are spared. It holds no Pool keys | shown to members |
 
 Seeding is always opt-in. A seeder sees the network address of whoever connects to it.
 
@@ -41,40 +41,83 @@ signature, outside them, is `<kid>:<base64>`: Ed25519 over `puddle-pool-event-v1
 
 | Type | Log | Fields | Who it counts from |
 |---|---|---|---|
-| `pool.create` | admin | `name`, `nonce`, `chain` | the creator |
+| `pool.create` | admin | `k`, `enc` (the name), `nonce`, `chain` | the creator |
 | `member.join` | admin | `chain`, `invite`, `invite_sig` | the joiner |
 | `member.keys` | admin | `chain` | a member, after rolling their keys |
 | `member.leave` | admin | | that member |
 | `seeder.on`, `seeder.off` | admin | `address` (on) | that member |
 | `member.remove`, `member.ban`, `member.unban` | admin | `member` | an Auth Puddle |
 | `auth.add`, `auth.remove` | admin | `member` | an Auth Puddle |
-| `pool.rename` | admin | `name` | an Auth Puddle |
-| `channel.create`, `channel.rename`, `channel.delete` | admin | `channel`, `name`, `nonce` (create) | an Auth Puddle |
+| `pool.rename` | admin | `k`, `enc` | an Auth Puddle |
+| `channel.create`, `channel.rename`, `channel.delete` | admin | `channel`, `k`, `enc` (the name), `nonce` (create) | an Auth Puddle |
 | `node.add`, `node.remove` | admin | `node`, `key`, `seal`, `address` (add) | an Auth Puddle |
-| `message` | channel | `body` (at most 16,000 bytes), `ref` | a member |
+| `key.new` | admin | `k`, `prev` | an Auth Puddle |
+| `key.grant` | admin | `k`, `to` | an Auth Puddle |
+| `message` | channel | `k`, `enc`, `blobs` | a member |
 | `redact` | channel | `ref` | the message's author, or an Auth Puddle |
 
-Keys come with the Pool: a member's chain (part 01) is in their `member.join`, so any peer can check any event without
-asking anyone. An event signed by any key in its author's chain verifies.
+Keys for signing come with the Pool: a member's chain (part 01) is in their `member.join`, so any peer can check any event
+without asking anyone. An event signed by any key in its author's chain verifies.
+
+Every admin event but `pool.create` also has `seen`: the ids of the newest admin events its author had, those nothing
+else had followed yet (at most 64). A peer keeps an event only once it has everything in its `seen`. A `member.join`'s
+`seen` is the invite's.
 
 ## State
 
-Everyone folds the admin log in (`ts`, `id`) order, and each event counts only if its sender could do it at that point.
-The same events therefore give the same members, roles, channels and nodes everywhere. The last Auth Puddle can't leave,
-be removed or step down.
+Everyone folds the admin log in the same order, each event after those it says it has seen, and otherwise by (`ts`, `id`).
+Each counts only if its sender could do it at that point. The same events therefore give the same members, roles, channels
+and nodes everywhere. The last Auth Puddle can't leave, be removed or step down.
 
-A new event is stamped later than the newest admin event its author has seen, so a join sorts after the invite it used
-whatever the two clocks say. A peer refuses an event stamped more than five minutes ahead.
+A new event is stamped later than the newest admin event its author has seen. A peer refuses an event stamped more than
+five minutes ahead.
+
+### Who is above whom
+
+The **creator** is above everyone: nobody else can remove, ban or demote them, and they can't demote themselves (they can
+leave). Every other Auth Puddle is below whoever appointed them, and below those appointed before by the same one. An Auth
+Puddle removes, bans or demotes another only from above, and lifts a ban only if they are as high as whoever set it.
+
+### Removals and dates
+
+A removed Auth Puddle still holds its signing key, and can date an event however it likes. So when an Auth Puddle is
+removed, banned or demoted, everything they did as one that the removal **had not seen** (not in its `seen`, directly or
+through others, and not itself following the removal) is undone, along with joins their invites let in. What they did that
+the remover had already received stands. The cost: something honest they did in the moment before, not yet received, is
+undone too. The same applies to an Auth Puddle who leaves.
+
+## Encryption
+
+Names, message words and files are encrypted end to end: a seeder keeps and passes them on, and only members can read
+them. **A pool node holds no key.**
+
+- A **Pool key** is 32 random bytes. Its id `k` is HKDF-SHA256 of it (salt `puddle-pool-key-id`), in hex.
+- An event's `enc` is a frame of ChaCha20-Poly1305 (as part 10 seals stored files), base64, under HKDF-SHA256 of the Pool
+  key (salt `puddle-pool-content-v1`, info `<pool>\n<log>\n<sender>\n<ts>`), so it can't be moved elsewhere. For names it
+  holds the name; for a message, `{body, ref, files}`. The body is at most 16,000 bytes.
+- `pool.create` announces the first key. `key.new` announces the next, and `prev` (`[{k, enc}]`) holds the keys before it
+  sealed under it (info `<pool>\nprev\n<new k>`), so whoever has the newest reads everything older.
+- `key.grant` gives a key to members: `to` is `[{id, seq, box}]`, at most 100, `box` being the key sealed with HPKE to the
+  member's encryption key (info `puddle-pool-key-v1\n<pool>\n<k>`), `seq` the length of the chain that key came from.
+  An online Auth Puddle grants the current key to whoever lacks it, and again after they roll their keys.
+- When someone is removed, banned or leaves, an online Auth Puddle makes a new key with `key.new`. What is written after
+  that is closed to them.
+
+An invite link carries the current key, so a newcomer can read with no Auth Puddle online. **A link is therefore as
+secret as the Pool's content.**
+
+Still visible to anyone holding the events, pool nodes included: who is a member, who wrote when and in which channel,
+sizes, and seeders' addresses.
 
 ## Invites and joining
 
 An invite is a JSON object signed by an Auth Puddle over `puddle-pool-invite-v1\n` and its bytes:
 
-    {"pool":..,"by":<id>,"ts":<ms>,"expires":<ms or 0>,"uses":<count or 0>,"nonce":..}
+    {"pool":..,"by":<id>,"ts":<ms>,"expires":<ms or 0>,"uses":<count or 0>,"nonce":..,"seen":[..]}
 
 The link names one seeder, by address, signing key and sealing key (both base32):
 
-    pool://<address>?pool=<id>&seed=<id>&key=<key>&k=<key>&invite=<base32 of "<sig>\n<invite>">
+    pool://<address>?pool=<id>&seed=<id>&key=<key>&k=<key>&invite=<base32 of "<sig>\n<invite>">&c=<the Pool key, base32>
 
 The joiner sends `{chain, event, sig}` with its `member.join` to `POST /pool/v1/<pool>/join`. **Any** seeder can admit
 them: the Auth Puddle need not be online.
@@ -91,6 +134,10 @@ seeders answer. Anyone who is not a member or a listed node gets `404`, the remo
 | `GET /pool/v1/{pool}/logs/{log}` | `{days: [{day, hash}]}`; `day` is `ts / 86400000` |
 | `POST /pool/v1/{pool}/events/pull` | `{log, day, have}` to `{events, more, want}`; `have` and `want` are the first 16 hex of ids |
 | `POST /pool/v1/{pool}/events/push` | `{events: [{event, sig}]}`, at most 100 |
+| `GET /pool/v1/{pool}/files/{blob}` | a file's manifest |
+| `GET /pool/v1/{pool}/files/{blob}/{n}` | one sealed chunk, `application/octet-stream` |
+| `POST /pool/v1/{pool}/files/{blob}` | offer a file (the manifest), answered by `{want: [n]}` |
+| `POST /pool/v1/{pool}/files/{blob}/{n}` | hand over a wanted chunk |
 
 A day's hash is the SHA-256 of its event ids, sorted, each followed by `\n`. A log's hash is the SHA-256 of
 `<day> <hash>\n` for its days in order.
@@ -111,10 +158,29 @@ Every admin event, and in each channel the messages of those who were members wh
 back. A banned member gets nothing more from anyone, and a deleted message goes no further. Nothing can take back what
 a peer already holds.
 
+## Files
+
+A file has a random key of its own. It is cut into 256 KiB chunks, chunk `n` sealed as piece `n` of part 06's files
+(status 0). The **manifest** is `{"size":<sealed bytes>,"chunks":["<SHA-256 of each sealed chunk>",..]}`, and the **blob
+id** is the SHA-256 of the manifest's bytes. So anyone can keep and check a file without reading it. A file is at most
+2 GiB sealed, a message carries at most 10.
+
+The message lists them in the clear as `blobs: [{id, size}]`; name, type, size and key are in its sealed `files`:
+`[{blob, key, name, mime, size}]`.
+
+- **Who keeps what.** Auth Puddles and pool nodes fetch every file. An Auth Puddle can turn that off (with a node doing
+  it, say). Everyone else fetches a file when they open it, and can choose to keep them all.
+- **Fetching.** Chunks come from up to 3 seeders at once, each checked against the manifest.
+- **A sender who doesn't seed** hands the file to a seeder (pool nodes first) once the message has reached it.
+- **Serving.** A seeder serves and accepts only files of messages it passes on, so a deleted message's file goes no
+  further, and peers drop their copy.
+
 ## Not yet
 
-- **Content is not encrypted end to end.** Sealing protects it on the wire, but every seeder, pool nodes included, can
-  read it ([ezp2p/puddle#41](https://github.com/ezp2p/puddle/issues/41)).
-- **Backdating.** A removed Auth Puddle still holds its key, and can sign an admin event stamped before its removal.
-- Files, pictures and profiles; voice; roles and permissions; partial history and a disk cap; rate limits; seeding from
-  behind a Levee; upgrades between versions.
+- Profiles; voice; roles and permissions; partial history and a disk cap; rate limits; seeding from behind a Levee;
+  upgrades between versions.
+- No forward secrecy within a key: whoever gets a Pool key reads all it covers, and everything older.
+- A key changes only once an Auth Puddle is online after a removal. Until then messages use the old one, which the removed
+  member holds (though no seeder will serve them).
+- If an Auth Puddle's new key is undone by a removal, messages already written under it can be read only by those it
+  reached.

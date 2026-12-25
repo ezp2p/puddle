@@ -33,7 +33,6 @@ questions" and "Not decided" sections of the design documents. The live list is
 ## Puddle
 
 - [Encrypt data at rest](https://github.com/ezp2p/puddle/issues/42) (ezp2p/puddle#42)
-- [Pools: voice channels for more than 8](https://github.com/ezp2p/puddle/issues/66) (ezp2p/puddle#66)
 - [Allow SVG for display pictures and banners?](https://github.com/ezp2p/puddle/issues/75) (ezp2p/puddle#75)
 - [Limits on pictures that arrive from other Puddles](https://github.com/ezp2p/puddle/issues/81) (ezp2p/puddle#81)
 - [Detect forked key chains after an old phrase leaks](https://github.com/ezp2p/puddle/issues/83) (ezp2p/puddle#83)
