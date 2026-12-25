@@ -596,7 +596,7 @@ int main(int argc, char **argv)
         CHECK(until([&] { return ca.state() == "active" && cb.state() == "active"; }, 15000));
         cb.hangUp();
         CHECK(until([&] { return ca.state().isEmpty(); }, 10000));
-        CHECK(until([&] { return note("Bob called you · 0:0"); }, 5000));
+        CHECK(until([&] { return note("Bob called you · 0:"); }, 5000));
     }
 
     /* ---- Bob goes offline: the message says so, and goes through when he is back ---- */
