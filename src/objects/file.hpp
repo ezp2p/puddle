@@ -40,6 +40,7 @@ private:
     std::string id_;
     puddle_file_ref ref_{};
     bool described_ = false; // the name, type and preview are known (from a message)
+    bool thumbed_ = false;   // a Pond picture whose thumbnail is here
     State state_ = State::Waiting;
     int64_t have_ = 0;
     std::string reason_; // why a download is waiting or failed

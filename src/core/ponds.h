@@ -30,6 +30,7 @@ extern "C" {
 #define PUDDLE_POND_TEXT_MAX 4000
 #define PUDDLE_POND_FILES_MAX 10   /* files a message carries */
 #define PUDDLE_POND_FILE_ID_LEN 64 /* hex, the same id a file has in a Puddle (storage/files.h) */
+#define PUDDLE_POND_THUMB_MAX (256 * 1024) /* bytes: the most a picture's thumbnail is (protocol 17) */
 #define PUDDLE_POND_PICTURE_MAX (1 << 20) /* the largest picture a Pond keeps (its docs/design.md, "Pictures") */
 
 typedef struct puddle_ponds puddle_ponds;
@@ -143,8 +144,10 @@ uint64_t puddle_ponds_version(puddle_ponds *p);
 /* The largest file the Pond takes, as its /info says: 0 if it has turned files off, -1 if it says nothing (it takes none). */
 int64_t puddle_ponds_files_max(puddle_ponds *p, const char *id);
 
-/* Every file the kept messages carry, newest message first: `fn` per file until it returns nonzero. 0, or -1 no such Pond. */
-typedef int (*puddle_pond_file_fn)(void *user, int64_t channel, int64_t message, const char *file, int64_t size);
+/* Every file the kept messages carry, newest message first: `fn` per file until it returns nonzero. 0, or -1 no such Pond.
+ * A picture's thumbnail is a file of its own, given before it, as PUDDLE_POND_THUMB; the picture is then PUDDLE_POND_STOOD_IN. */
+enum { PUDDLE_POND_PLAIN, PUDDLE_POND_THUMB, PUDDLE_POND_STOOD_IN };
+typedef int (*puddle_pond_file_fn)(void *user, int64_t channel, int64_t message, const char *file, int64_t size, int kind);
 int puddle_ponds_files(puddle_ponds *p, const char *id, puddle_pond_file_fn fn, void *user);
 
 /* Does kept message `message` of `channel` carry `file`? 0 with its size, 1 not kept or not carried, -1 no such channel. */

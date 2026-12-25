@@ -30,6 +30,15 @@ Popup {
         function onFileProgress(id, p) { if (viewer.f && id === viewer.f.id) viewer.progress = p }
     }
     readonly property string local: rev >= 0 && f !== null && visible ? chats.fileUrl(f.id, f.name) : ""
+    // a Pond picture still on its way from the Pond: its thumbnail until then
+    readonly property string standIn: rev >= 0 && local === "" && f !== null && visible && f.thumb !== undefined
+        ? chats.fileUrl(f.thumb, "thumbnail.jpg") : ""
+    Timer { // the list shown is as it was when opened: look again until the Puddle has the whole picture
+        interval: 1000
+        repeat: true
+        running: viewer.visible && viewer.f !== null && viewer.f.thumb !== undefined && viewer.local === ""
+        onTriggered: viewer.rev++
+    }
 
     objectName: "mediaViewer"
     parent: Overlay.overlay
@@ -64,7 +73,7 @@ Popup {
                 objectName: "viewerImage"
                 width: flick.contentWidth
                 height: flick.contentHeight
-                source: viewer.video ? "" : viewer.local
+                source: viewer.video ? "" : (viewer.local !== "" ? viewer.local : viewer.standIn)
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 autoTransform: true

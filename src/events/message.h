@@ -76,6 +76,7 @@ typedef struct {
     int64_t duration_ms;                  /* 0 if not said */
     char preview[1400];                   /* base64 of a tiny image, at most PUDDLE_FILE_PREVIEW_MAX bytes; "" if none */
     char key[48];                         /* the key it waits at the sender's Levee under, base64; "" if none */
+    char thumb[65];                       /* a picture in a Pond only: the id of a smaller copy, a file of its own; "" if none */
 } puddle_file_ref;
 
 /* Does `f` keep the rules above? 1 or 0. */

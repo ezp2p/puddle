@@ -13,6 +13,7 @@
 #include <QMediaPlayer>
 #include <QMimeData>
 #include <QMimeDatabase>
+#include <QPainter>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
@@ -125,6 +126,31 @@ QString Composer::previewOf(const QImage &img, int max)
         }
     }
     return {};
+}
+
+bool Composer::makeThumbnail(const QString &path, const QString &to)
+{
+    const qint64 size = QFileInfo(path).size();
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    if (size <= kThumbOver || reader.imageCount() > 1) // an animation is not stood in for by one frame
+        return false;
+    const QSize full = reader.size();
+    if (full.isValid() && qMax(full.width(), full.height()) > kThumbSide)
+        reader.setScaledSize(full.scaled(kThumbSide, kThumbSide, Qt::KeepAspectRatio));
+    const QImage img = reader.read();
+    if (img.isNull())
+        return false;
+    QImage flat(img.size(), QImage::Format_RGB32); // a JPEG has no see-through: white behind
+    flat.fill(Qt::white);
+    QPainter(&flat).drawImage(0, 0, img);
+    if (qMax(flat.width(), flat.height()) > kThumbSide)
+        flat = flat.scaled(kThumbSide, kThumbSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (!flat.save(to, "JPEG", 75) || QFileInfo(to).size() * 2 > size || QFileInfo(to).size() > 256 * 1024) {
+        QFile::remove(to);
+        return false;
+    }
+    return true;
 }
 
 // ---- adding ----
@@ -308,6 +334,9 @@ void Composer::clear()
         p->deleteLater();
     }
     players_.clear();
+    for (const QString &f : std::as_const(made_))
+        QFile::remove(f);
+    made_.clear();
     extra_.clear();
     items_.clear();
     emit changed();
@@ -336,6 +365,14 @@ bool Composer::sendAll(const QString &text, const QString &replyTo, const QVaria
         f.insert("name", o.value("name").toString());
         f.insert("mime", o.value("mime").toString());
         files << f;
+        if (thumbnails_ && !target_.isEmpty() && o.value("kind").toString() == QLatin1String("image")) {
+            QDir().mkpath(tempDir_);
+            const QString to = tempDir_ + QStringLiteral("/thumb-%1-%2.jpg").arg(QCoreApplication::applicationPid()).arg(key);
+            if (makeThumbnail(f.value("path").toString(), to)) { // right after its picture: Chats puts the two together
+                files << QVariantMap{ { "key", key }, { "name", o.value("name").toString() }, { "path", to }, { "thumbnail", true } };
+                made_ << to;
+            }
+        }
         o.insert("state", "uploading");
         o.insert("progress", 0.0);
     }

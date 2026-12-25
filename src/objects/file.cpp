@@ -31,6 +31,7 @@ File File::of(puddle_ctx *ctx, const puddle_file_ref &ref, const std::string &ch
     int64_t size = 0, have = 0;
     puddle_file_state st = ctx->files ? puddle_files_state(ctx->files, ref.id, &size, &have) : PUDDLE_FILE_ABSENT;
     f.have_ = have;
+    f.thumbed_ = ref.thumb[0] && ctx->files && puddle_files_state(ctx->files, ref.thumb, nullptr, nullptr) == PUDDLE_FILE_WHOLE;
     char why[200] = "";
     puddle_tr_state tr = ctx->transfers ? puddle_transfers_state(ctx->transfers, ref.id, why) : PUDDLE_TR_NONE;
     f.reason_ = why;
@@ -126,6 +127,8 @@ void File::write(puddle_jw *w) const
         puddle_jw_num(w, "duration_ms", ref_.duration_ms);
     if (ref_.preview[0])
         puddle_jw_str(w, "preview", ref_.preview);
+    if (thumbed_)
+        puddle_jw_str(w, "thumb", ref_.thumb);
     puddle_jw_str(w, "state", stateName(state_));
     if (!reason_.empty() && state_ != State::Available)
         puddle_jw_str(w, "reason", reason_.c_str());

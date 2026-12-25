@@ -49,6 +49,7 @@ class Ponds : public QObject {
     // replies, reactions and mentions (protocol 15; docs/ponds.md, "Replies, reactions and mentions"): whether the open Pond has
     // them; whether we may react in the open channel, and mention everyone and roles there
     Q_PROPERTY(bool canReply READ canReply NOTIFY currentInfoChanged)
+    Q_PROPERTY(bool canThumbnail READ canThumbnail NOTIFY currentInfoChanged)
     Q_PROPERTY(bool canMention READ canMention NOTIFY currentInfoChanged)
     Q_PROPERTY(bool canReactHere READ canReactHere NOTIFY channelChanged)
     Q_PROPERTY(bool canMentionEveryoneHere READ canMentionEveryoneHere NOTIFY channelChanged)
@@ -152,6 +153,7 @@ public:
     bool canViewLogHere() const { return canEditMessages() && mayIn(channel_, QStringLiteral("view_message_log")); }
     bool canPurgeHere() const { return canDeleteAnyHere() && canViewLogHere(); }
     bool canReply() const { return feature("replies"); }
+    bool canThumbnail() const { return feature("thumbnails"); }
     bool canMention() const { return feature("mentions"); }
     bool canReactHere() const { return feature("reactions") && mayIn(channel_, QStringLiteral("add_reactions")); }
     bool canMentionEveryoneHere() const { return feature("mentions") && mayIn(channel_, QStringLiteral("mention_everyone")); }
