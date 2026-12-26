@@ -8,6 +8,8 @@
 #include <QStringListModel>
 #include <array>
 #include <memory>
+#include <atomic>
+#include <memory>
 #include <thread>
 
 #include "callaudio.h"
@@ -49,12 +51,18 @@ class Backend : public QObject {
     Q_PROPERTY(QString migrationBackup READ migrationBackup NOTIFY startingChanged)
     // An earlier setup showed a phrase but was never confirmed; it will be started again.
     Q_PROPERTY(bool setupRedo READ setupRedo NOTIFY needsSetupChanged)
+    Q_PROPERTY(bool joining READ joining NOTIFY joinChanged)
+    Q_PROPERTY(QString joinCheck READ joinCheck NOTIFY joinChanged)
+    Q_PROPERTY(QString joinError READ joinError NOTIFY joinChanged)
+    Q_PROPERTY(bool needsAddress READ needsAddress NOTIFY needsSetupChanged) // no public address known yet
+    Q_PROPERTY(bool needsLevee READ needsLevee NOTIFY needsSetupChanged)     // this device can't be reached by itself
     // True once the app has been asked to quit (Cmd+Q, session end, ...), so the
     // window knows to really close instead of hiding to the tray.
     Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
     // The owner's restyling: the `key: value` lines of theme.yaml beside puddle.yaml (empty if there is none). Read again when the file changes.
     Q_PROPERTY(QVariantMap themeValues READ themeValues NOTIFY themeChanged)
-    // The app on a phone (Android, or PUDDLE_PHONE=1 to try it on a desktop): no Puddle of its own, a thin client of the owner's
+    // The thin phone client (PUDDLE_PHONE=1 or --phone): no Puddle of its own. A phone otherwise runs a whole one, as any device does.
+    // It is a thin client of the owner's
     // (docs/identity.md, "Devices"). `phoneLink` is the pairing; `running` means paired and let in.
     Q_PROPERTY(bool phone READ phone NOTIFY modeChanged)
     Q_PROPERTY(QObject *phoneLink READ phoneLink NOTIFY modeChanged)
@@ -122,6 +130,10 @@ public:
     double startProgress() const { return startProgress_; }
     QString migrationBackup() const { return migrationBackup_; }
     bool setupRedo() const { return setupRedo_; }
+    bool needsAddress() const;
+    bool needsLevee() const;
+    // Save the public address friends reach this Puddle at: "" or what is wrong with it.
+    Q_INVOKABLE QString setPublicAddress(const QString &address);
     bool quitting() const { return quitting_; }
     QVariantMap themeValues() const { return theme_; }
     // Parse the lines of a theme file: `key: value`, `#` starts a comment, quotes around a value are dropped. (A subset of YAML; colours
@@ -133,6 +145,14 @@ public:
     // Make the identity and return its recovery phrase (empty on failure, with `error` set). The phrase
     // is returned once and kept nowhere. An earlier unfinished identity is thrown away first.
     Q_INVOKABLE QString createIdentity();
+
+    // Add this computer or phone as another of the owner's Puddles (federation/join.h): ask with the pairing link, show
+    // `joinCheck` until the owner allows it on the other, then start, keeping `historyDays` of chats (0 = all).
+    Q_INVOKABLE void joinPuddle(const QString &link, int historyDays);
+    Q_INVOKABLE void cancelJoin();
+    bool joining() const { return joining_; }
+    QString joinCheck() const { return joinCheck_; }
+    QString joinError() const { return joinError_; }
 
     // The owner has written the phrase down: confirm the identity and start the Puddle.
     Q_INVOKABLE bool finishSetup();
@@ -186,6 +206,7 @@ signals:
     void startedChanged();
     void errorChanged();
     void needsSetupChanged();
+    void joinChanged();
     void unlockChanged();
     void startingChanged();
     void modeChanged();
@@ -200,6 +221,11 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    void joined(const QString &address, const QString &error); // the other Puddle answered, one way or the other
+    bool joining_ = false;
+    QString joinCheck_, joinError_;
+    std::shared_ptr<std::atomic<bool>> joinStop_;
+
     Phone *phone_ = nullptr;
     void startServer();                        // unlocks the data folder first, or asks to (unlockState)
     void launchServer(const unsigned char *hk); // the Puddle itself, with the history key, made off the window's thread

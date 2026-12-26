@@ -228,6 +228,8 @@ std::string format_link(const Link &l)
                     "&k=" + key32(l.seeder.seal);
     if (!l.invite.empty())
         s += "&invite=" + b32(l.invite_sig + "\n" + l.invite);
+    if (l.has_key)
+        s += "&c=" + key32(l.content);
     return s;
 }
 
@@ -268,6 +270,10 @@ bool parse_link(const std::string &text, Link *out)
                 return false;
             l.invite_sig = plain.substr(0, nl);
             l.invite = plain.substr(nl + 1);
+        } else if (name == "c") {
+            l.has_key = unkey32(value, &l.content);
+            if (!l.has_key)
+                return false;
         } else
             return false;
     }

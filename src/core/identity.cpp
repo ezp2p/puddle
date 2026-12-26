@@ -931,6 +931,38 @@ out:
     return id;
 }
 
+/* ------------------------------------------------------------ another device */
+
+int puddle_identity_export_keys(puddle_identity *id, char out[PUDDLE_IDENTITY_KEYS_MAX])
+{
+    std::lock_guard<std::mutex> hold(id->mu);
+    return format_keys(out, PUDDLE_IDENTITY_KEYS_MAX, id->id, &id->sign, &id->enc) < 0 ? -1 : 0;
+}
+
+int puddle_identity_adopt(const char *data_dir, const char *keys, const char *chain_text, size_t chain_len, char *err, size_t errlen)
+{
+    puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);
+    if (!st)
+        return -1;
+    char file_id[PUDDLE_USER_ID_LEN + 1], why[200];
+    keypair sign, enc;
+    puddle_chain_head h;
+    int rc = -1;
+    if (puddle_identity_exists_with(st))
+        seterr(err, errlen, "there is an identity in this data folder already; it is not overwritten");
+    else if (parse_keys_text(keys, file_id, &sign, &enc) != 0)
+        seterr(err, errlen, "those keys can't be read");
+    else if (puddle_chain_verify(chain_text, chain_len, file_id, &h, why, sizeof why) != 0 || memcmp(h.sign_pub, sign.pub, 32) != 0 ||
+             memcmp(h.enc_pub, enc.pub, 32) != 0)
+        seterr(err, errlen, "those keys aren't the ones the chain vouches for");
+    else
+        rc = install_identity(st, file_id, &sign, &enc, chain_text, chain_len, 0, err, errlen);
+    memset(&sign, 0, sizeof sign);
+    memset(&enc, 0, sizeof enc);
+    puddle_storage_close(st);
+    return rc;
+}
+
 /* -------------------------------------------------------------------- open */
 
 puddle_identity *puddle_identity_open_with(puddle_storage *st, char *err, size_t errlen)

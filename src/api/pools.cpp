@@ -2,7 +2,9 @@
 #include "api/request.hpp"
 #include "core/link.h"
 #include "pool/peer.hpp"
+#include "storage/files.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -52,12 +54,13 @@ static void did(bool ok)
         throw Error(409, "refused"); /* not ours to do, or it would change nothing */
 }
 
-static std::string summary(Replica &r, const std::string &self)
+static std::string summary(Peer &p, Replica &r)
 {
+    const std::string &self = p.self();
     const pool::State &s = r.state();
     auto me = s.members.find(self);
     bool in = me != s.members.end() && me->second.in;
-    return "{\"id\":\"" + r.id() + "\",\"name\":" + pool::json_str(s.name) + ",\"member\":" + flag(in) +
+    return "{\"id\":\"" + r.id() + "\",\"name\":" + pool::json_str(p.name(r.id(), s.name)) + ",\"member\":" + flag(in) +
            ",\"auth\":" + flag(in && me->second.auth) + ",\"seeding\":" + flag(in && !me->second.address.empty()) + "}";
 }
 
@@ -66,7 +69,7 @@ static int list_pools(const puddle_call *c, puddle_jw *)
     Peer &p = peer(c);
     std::string out;
     for (const std::string &id : p.pools())
-        p.with(id, [&](Replica &r) { out += (out.empty() ? "" : ",") + summary(r, p.self()); });
+        p.with(id, [&](Replica &r) { out += (out.empty() ? "" : ",") + summary(p, r); });
     return answer(c, "{\"pools\":[" + out + "]}");
 }
 
@@ -77,25 +80,46 @@ static int get_pool(const puddle_call *c, puddle_jw *)
         const pool::State &s = r.state();
         std::string channels, members, nodes;
         for (const auto &[id, name] : s.channels)
-            channels += (channels.empty() ? "" : ",") + ("{\"id\":\"" + id + "\",\"name\":" + pool::json_str(name) + "}");
+            channels += (channels.empty() ? "" : ",") +
+                        ("{\"id\":\"" + id + "\",\"name\":" + pool::json_str(peer(c).name(r.id(), name)) + "}");
         for (const auto &[id, m] : s.members)
             if (m.in || m.banned) /* never an address: only seeders have one, and the app has no use for it */
                 members += (members.empty() ? "" : ",") +
-                           ("{\"id\":\"" + id + "\",\"auth\":" + flag(m.auth) + ",\"banned\":" + flag(m.banned) +
+                           ("{\"id\":\"" + id + "\",\"founder\":" + flag(m.founder) + ",\"auth\":" + flag(m.auth) + ",\"banned\":" + flag(m.banned) +
                             ",\"seeding\":" + flag(!m.address.empty()) + "}");
         for (const auto &[id, n] : s.nodes)
             nodes += (nodes.empty() ? "" : ",") + ("{\"id\":\"" + id + "\",\"address\":" + pool::json_str(n.address) + "}");
-        out = summary(r, peer(c).self());
+        out = summary(peer(c), r);
         out.pop_back();
+        out += std::string(",\"keep_files\":") + flag(peer(c).keeps_files(r.id()));
+        std::string founders;
+        for (const std::string &id : s.founders)
+            founders += (founders.empty() ? "\"" : ",\"") + id + "\"";
+        out += ",\"founders\":[" + founders + "]";
         out += ",\"channels\":[" + channels + "],\"members\":[" + members + "],\"nodes\":[" + nodes + "]}";
     });
     return answer(c, out);
 }
 
+/* {"name", "founders": [user ids] of those making it with the owner} */
 static int create_pool(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
-    std::string id = peer(c).create(b.string("name", pool::NAME_MAX_BYTES));
+    std::vector<std::string> founders;
+    if (b.has("founders")) {
+        puddle_span list = b.raw("founders"), item;
+        size_t cur = 0;
+        int rc;
+        while ((rc = puddle_json_array_next(list, &cur, &item)) == 1) {
+            char who[PUDDLE_USER_ID_LEN + 1];
+            if (puddle_json_string(item, who, sizeof who) != 0 || !pp_id_valid(who))
+                throw Error::badRequest("bad_founders");
+            founders.push_back(who);
+        }
+        if (rc < 0)
+            throw Error::badRequest("bad_founders");
+    }
+    std::string id = peer(c).create(b.string("name", pool::NAME_MAX_BYTES), founders);
     did(!id.empty());
     return answer(c, "{\"id\":\"" + id + "\"}");
 }
@@ -156,8 +180,20 @@ static int seed(const puddle_call *c, puddle_jw *)
 
 static int leave(const puddle_call *c, puddle_jw *)
 {
-    std::string id = puddle_param(c, "pool");
-    look(c, [](Replica &) {});
+    std::string id = puddle_param(c, "pool"), self = peer(c).self();
+    bool last = false;
+    look(c, [&](Replica &r) {
+        int founders = 0, members = 0;
+        bool mine = false;
+        for (const auto &[who, m] : r.state().members) {
+            founders += m.founder;
+            members += m.in;
+            mine = mine || (who == self && m.founder);
+        }
+        last = mine && founders == 1 && members > 1;
+    });
+    if (last)
+        throw Error(409, "last_founder"); /* add another first: a Pool with members in it keeps one */
     peer(c).act(id, "member.leave", "");
     peer(c).tick(); /* tell the seeders before letting go */
     peer(c).forget(id);
@@ -172,11 +208,12 @@ static int create_channel(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
-/* the newest 100 */
+/* the newest 100. One we hold no key for (sealed before we were given it) is "locked": it has no words. */
 static int messages(const puddle_call *c, puddle_jw *)
 {
     std::string channel = puddle_param(c, "channel"), out;
     bool found = false;
+    Peer &p = peer(c);
     look(c, [&](Replica &r) {
         found = r.state().channels.count(channel) != 0;
         std::vector<const pool::Event *> log = r.log(channel);
@@ -186,10 +223,21 @@ static int messages(const puddle_call *c, puddle_jw *)
                 shown.push_back(e);
         for (size_t i = shown.size() > 100 ? shown.size() - 100 : 0; i < shown.size(); i++) {
             const pool::Event *e = shown[i];
-            std::string ref = e->get("ref");
-            out += (out.empty() ? "" : ",") + ("{\"id\":\"" + e->id + "\",\"sender\":\"" + e->sender + "\",\"ts\":" +
-                                               std::to_string(e->ts) + ",\"body\":" + pool::json_str(e->get("body")) +
-                                               (ref.empty() ? "" : ",\"ref\":" + pool::json_str(ref)) + "}");
+            out += (out.empty() ? "" : ",") +
+                   ("{\"id\":\"" + e->id + "\",\"sender\":\"" + e->sender + "\",\"ts\":" + std::to_string(e->ts));
+            pool::Content m;
+            if (!p.read(r.id(), *e, &m)) {
+                out += ",\"locked\":true}";
+                continue;
+            }
+            std::string files;
+            for (const pool::FileRef &f : m.files)
+                files += (files.empty() ? "" : ",") +
+                         ("{\"blob\":\"" + f.blob + "\",\"name\":" + pool::json_str(f.name) + ",\"mime\":" +
+                          pool::json_str(f.mime) + ",\"size\":" + std::to_string(f.size) + ",\"here\":" +
+                          flag(p.have_file(r.id(), f.blob)) + "}");
+            out += ",\"body\":" + pool::json_str(m.body) + (m.ref.empty() ? "" : ",\"ref\":" + pool::json_str(m.ref)) +
+                   (files.empty() ? "" : ",\"files\":[" + files + "]") + "}";
         }
     });
     if (!found)
@@ -197,13 +245,109 @@ static int messages(const puddle_call *c, puddle_jw *)
     return answer(c, "{\"messages\":[" + out + "]}");
 }
 
+/* A file the owner uploaded, sealed into the Pool. */
+static pool::FileRef seal_upload(const puddle_call *c, const puddle_file_ref &ref)
+{
+    puddle_reader *in = c->ctx->files ? puddle_files_reader(c->ctx->files, ref.id) : NULL;
+    if (!in)
+        throw Error(404, "no_file");
+    pool::FileRef f;
+    f.name = ref.name;
+    f.mime = ref.mime;
+    int64_t at = 0;
+    bool ok = puddle_reader_size(in) <= pool::FILE_MAX - pool::FILE_MAX / 1024 && /* what sealing adds */
+              peer(c).add_file(
+                  puddle_param(c, "pool"), [in, &at](void *buf, size_t n) {
+                      long got = (long)puddle_reader_read(in, at, buf, n);
+                      at += got > 0 ? got : 0;
+                      return got;
+                  }, &f);
+    puddle_reader_close(in);
+    if (!ok)
+        throw Error(409, "bad_file");
+    return f;
+}
+
 static int send(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
-    std::string body = b.messageBody(), ref = b.optString("ref", 64).value_or(""), id;
+    std::vector<puddle_file_ref> uploads;
+    if (b.has("files"))
+        uploads = filesOf(b.raw("files"));
+    std::string body = uploads.empty() || b.has("body") ? b.messageBody() : std::string();
+    std::string ref = b.optString("ref", 64).value_or(""), id;
     look(c, [](Replica &) {});
-    did(peer(c).message(puddle_param(c, "pool"), puddle_param(c, "channel"), body, ref, &id));
+    std::vector<pool::FileRef> files;
+    for (const puddle_file_ref &u : uploads)
+        files.push_back(seal_upload(c, u));
+    did(peer(c).message(puddle_param(c, "pool"), puddle_param(c, "channel"), body, ref, &id, files));
     return answer(c, "{\"id\":\"" + id + "\"}");
+}
+
+/* {"message": id, "blob": id}: fetch a file and put it with our own, to be read from /api/v1/files/<file>/content.
+ * {"state":"fetching"} while it is still coming: ask again. */
+static int fetch_file(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    std::string message = b.string("message", 64), blob = b.string("blob", 64), id = puddle_param(c, "pool");
+    Peer &p = peer(c);
+    pool::FileRef f;
+    look(c, [&](Replica &r) {
+        const pool::Event *e = r.event(message);
+        pool::Content m;
+        if (e && r.blobs().count(blob) && p.read(id, *e, &m))
+            for (const pool::FileRef &x : m.files)
+                if (x.blob == blob)
+                    f = x;
+    });
+    if (f.blob.empty() || !c->ctx->files)
+        throw Error(404, "no_file");
+    if (!p.have_file(id, blob)) {
+        p.want_file(id, blob);
+        return answer(c, "{\"state\":\"fetching\"}");
+    }
+    char token[PUDDLE_UPLOAD_TOKEN_LEN + 1], file[PUDDLE_FILE_ID_LEN + 1];
+    if (f.size <= 0 || f.size > pool::FILE_MAX || puddle_files_upload_create(c->ctx->files, f.size, token) != 0)
+        throw Error::internal();
+    std::string piece, plain;
+    uint32_t n = 0;
+    bool ok = true;
+    for (size_t i = 0; ok && i * pool::CHUNK_PLAIN < (size_t)f.size; i++) {
+        ok = pool::open_chunk(c->ctx->storage, id, blob, i, f.key, &piece);
+        plain += piece;
+        while (ok && (plain.size() >= PUDDLE_FILE_CHUNK || (i + 1) * pool::CHUNK_PLAIN >= (size_t)f.size) && !plain.empty()) {
+            size_t len = std::min(plain.size(), (size_t)PUDDLE_FILE_CHUNK);
+            ok = puddle_files_upload_put(c->ctx->files, token, n++, (const unsigned char *)plain.data(), len) == 0;
+            plain.erase(0, len);
+        }
+    }
+    if (!ok || puddle_files_upload_finish(c->ctx->files, token, file) != 0) {
+        puddle_files_upload_cancel(c->ctx->files, token);
+        throw Error(409, "bad_file");
+    }
+    return answer(c, "{\"state\":\"here\",\"file\":\"" + std::string(file) + "\"}");
+}
+
+/* {"on": true|false}: keep every file of this Pool, not only those opened */
+static int keep_files(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    puddle_span on = b.raw("on");
+    bool yes = on.len == 4 && !memcmp(on.p, "true", 4);
+    if (!yes && (on.len != 5 || memcmp(on.p, "false", 5)))
+        throw Error::badRequest("bad_request");
+    look(c, [](Replica &) {});
+    peer(c).keep_files(puddle_param(c, "pool"), yes);
+    return 204;
+}
+
+static int rename_pool(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    std::string name = b.string("name", pool::NAME_MAX_BYTES), channel = b.has("channel") ? b.id("channel") : "";
+    look(c, [](Replica &) {});
+    did(peer(c).rename(puddle_param(c, "pool"), channel, name));
+    return 204;
 }
 
 static int delete_message(const puddle_call *c, puddle_jw *)
@@ -227,6 +371,13 @@ static int ban_member(const puddle_call *c, puddle_jw *) { return member_act(c, 
 static int unban_member(const puddle_call *c, puddle_jw *) { return member_act(c, "member.unban"); }
 static int add_auth(const puddle_call *c, puddle_jw *) { return member_act(c, "auth.add"); }
 static int remove_auth(const puddle_call *c, puddle_jw *) { return member_act(c, "auth.remove"); }
+
+static int add_founder(const puddle_call *c, puddle_jw *)
+{
+    look(c, [](Replica &) {});
+    did(peer(c).add_founder(puddle_param(c, "pool"), puddle_param(c, "member")));
+    return 204;
+}
 
 /* {"key": base64, "seal": base64, "address": "host:port"}: a dedicated pool node, as it prints itself */
 static int add_node(const puddle_call *c, puddle_jw *)
@@ -254,11 +405,14 @@ static int remove_node(const puddle_call *c, puddle_jw *)
 #define POOL "/api/v1/pools/{pool:id}"
 extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "GET", "/api/v1/pools", PUDDLE_AUTH_OWNER, 0, list_pools, NULL },
-    { "POST", "/api/v1/pools/create", PUDDLE_AUTH_OWNER, 4096, create_pool, NULL },
+    { "POST", "/api/v1/pools/create", PUDDLE_AUTH_OWNER, 1024 * 1024, create_pool, NULL },
     { "POST", "/api/v1/pools/join", PUDDLE_AUTH_OWNER, 16384, join_pool, NULL },
     { "GET", POOL, PUDDLE_AUTH_OWNER, 0, get_pool, NULL },
     { "POST", POOL "/invite", PUDDLE_AUTH_OWNER, 1024, invite, NULL },
     { "POST", POOL "/seed", PUDDLE_AUTH_OWNER, 1024, seed, NULL },
+    { "POST", POOL "/rename", PUDDLE_AUTH_OWNER, 4096, rename_pool, NULL },
+    { "POST", POOL "/keep_files", PUDDLE_AUTH_OWNER, 1024, keep_files, NULL },
+    { "POST", POOL "/files/fetch", PUDDLE_AUTH_OWNER, 1024, fetch_file, NULL },
     { "POST", POOL "/leave", PUDDLE_AUTH_OWNER, 1024, leave, NULL },
     { "POST", POOL "/channels/create", PUDDLE_AUTH_OWNER, 4096, create_channel, NULL },
     { "GET", POOL "/channels/{channel:id}/messages", PUDDLE_AUTH_OWNER, 0, messages, NULL },
@@ -269,6 +423,7 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", POOL "/members/{member:id}/unban", PUDDLE_AUTH_OWNER, 1024, unban_member, NULL },
     { "POST", POOL "/members/{member:id}/add_auth", PUDDLE_AUTH_OWNER, 1024, add_auth, NULL },
     { "POST", POOL "/members/{member:id}/remove_auth", PUDDLE_AUTH_OWNER, 1024, remove_auth, NULL },
+    { "POST", POOL "/members/{member:id}/add_founder", PUDDLE_AUTH_OWNER, 1024, add_founder, NULL },
     { "POST", POOL "/nodes/add", PUDDLE_AUTH_OWNER, 1024, add_node, NULL },
     { "POST", POOL "/nodes/remove", PUDDLE_AUTH_OWNER, 1024, remove_node, NULL },
 };

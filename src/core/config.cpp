@@ -1,3 +1,9 @@
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#include <string>
+#include "core/link.h"
+#include "platform/fsutil.h"
 #include "core/config.h"
 
 #include "core/yamltree.h"
@@ -31,6 +37,10 @@ static const char DEFAULT_CONFIG[] =
     "# address and port.\n"
     "# advertise: 203.0.113.7:8443\n"
     "\n"
+    "# Can others connect to this device itself? Left out, a computer can and a phone can't (it needs a Levee). Set \"yes\"\n"
+    "# on a phone that can take connections.\n"
+    "# direct: yes\n"
+    "\n"
     "# Where chats, keys and pictures are stored. Uncomment to change the platform default.\n"
     "# (Your profiles are files beside this one, in the profiles folder, one each: docs/profiles.md.)\n"
     "# data_dir: /path/to/puddle-data\n"
@@ -39,6 +49,10 @@ static const char DEFAULT_CONFIG[] =
     "# unlock with a secret kept in a file apart from the data folder: a Docker or Kubernetes secret, say. Give it to\n"
     "# `puddled --add-secret` once; PUDDLE_UNLOCK_SECRET_FILE, if set, is used instead of this.\n"
     "# unlock_secret_file: /run/secrets/puddle-unlock\n"
+    "\n"
+    "# With more than one of your own devices (each a whole Puddle), how much of your chats this one copies from the\n"
+    "# others: \"full\", or the last so many days. At least one of your devices has to keep full history.\n"
+    "# history: 7 days\n"
     "\n"
     "# Files sent in chats (docs/files.md): the largest this Puddle sends or fetches, and the largest it fetches by\n"
     "# itself (bigger ones wait until you ask; \"never\" waits for every one).\n"
@@ -145,6 +159,7 @@ int puddle_config_load(puddle_config *cfg, const char *path, char *err, size_t e
     memset(cfg, 0, sizeof *cfg);
     cfg->log_level = PUDDLE_LOG_INFO;
     snprintf(cfg->address, sizeof cfg->address, "%s", DEFAULT_ADDRESS);
+    snprintf(cfg->file, sizeof cfg->file, "%s", path);
     cfg->port = DEFAULT_PORT;
     if (puddle_config_default_data_dir(cfg->data_dir, sizeof cfg->data_dir) != 0) {
         seterr(err, errlen, "cannot determine data directory (HOME/LOCALAPPDATA unset)");
@@ -273,6 +288,28 @@ int puddle_config_load(puddle_config *cfg, const char *path, char *err, size_t e
                 bad(err, errlen, path, v, "unlock_secret_file must be a file path");
                 goto fail;
             }
+        } else if (strcmp(key, "direct") == 0) {
+            const char *s = ynode_scalar(v);
+            if (s && (!strcmp(s, "yes") || !strcmp(s, "true"))) {
+                cfg->direct = 1;
+            } else if (s && (!strcmp(s, "no") || !strcmp(s, "false"))) {
+                cfg->direct = -1;
+            } else {
+                bad(err, errlen, path, v, "direct must be yes or no");
+                goto fail;
+            }
+        } else if (strcmp(key, "history") == 0) {
+            const char *s = ynode_scalar(v);
+            char *end = NULL;
+            long days = s ? strtol(s, &end, 10) : 0;
+            if (s && !strcmp(s, "full")) {
+                cfg->history_days = 0;
+            } else if (s && end != s && days >= 1 && days <= 36500 && (!strcmp(end, "d") || !strcmp(end, " days"))) {
+                cfg->history_days = (int)days;
+            } else {
+                bad(err, errlen, path, v, "history must be \"full\" or a number of days, e.g. \"7 days\"");
+                goto fail;
+            }
         } else if (strcmp(key, "log") == 0) {
             if (ynode_is_null(v))
                 continue;
@@ -363,4 +400,77 @@ int puddle_config_log_level(const puddle_config *c)
     if (env && *env && puddle_log_level_parse(env, &lv) == 0)
         return (int)lv;
     return c->log_level;
+}
+
+int puddle_needs_levee(const puddle_config *c)
+{
+    if (c && c->direct)
+        return c->direct < 0;
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* `key: value` in the config file, in place of any line that set it before */
+static int set_line(const puddle_config *c, const char *key, const std::string &value, char *err, size_t errlen)
+{
+    FILE *f = fopen(c->file, "rb");
+    if (!f) {
+        seterr(err, errlen, "cannot read the config file");
+        return -1;
+    }
+    std::string text, line, start = std::string(key) + ":";
+    for (int ch; (ch = fgetc(f)) != EOF;) {
+        line += (char)ch;
+        if (ch == '\n') {
+            if (line.compare(0, start.size(), start) != 0)
+                text += line;
+            line.clear();
+        }
+    }
+    fclose(f);
+    if (!line.empty() && line.compare(0, start.size(), start) != 0)
+        text += line + "\n";
+    text += start + " " + value + "\n";
+    if (puddle_write_file_atomic(c->dir, c->file, text.data(), text.size()) != 0) {
+        seterr(err, errlen, "cannot write the config file");
+        return -1;
+    }
+    return 0;
+}
+
+int puddle_config_set_history(puddle_config *c, int days, char *err, size_t errlen)
+{
+    if (days < 0 || days > 36500) {
+        seterr(err, errlen, "history must be \"full\" or a number of days");
+        return -1;
+    }
+    if (set_line(c, "history", days ? std::to_string(days) + " days" : "full", err, errlen) != 0)
+        return -1;
+    c->history_days = days;
+    return 0;
+}
+
+int puddle_config_set_advertise(puddle_config *c, const char *address, char *err, size_t errlen)
+{
+    puddle_address a;
+    if (!address || puddle_address_parse(address, &a) != 0 || strlen(a.address) >= sizeof c->advertise) {
+        seterr(err, errlen, "that isn't an address: give an IP address or a host name, with \":port\" if it isn't 443");
+        return -1;
+    }
+    /* a port left out means the one we listen on, which is what people forward */
+    char with_port[PUDDLE_ADDR_MAX];
+    const char *colon = strrchr(address, ':'), *bracket = strrchr(address, ']');
+    int has_port = colon && (bracket ? colon > bracket : strchr(address, ':') == colon);
+    if (!has_port)
+        snprintf(with_port, sizeof with_port, strchr(a.host, ':') ? "[%s]:%u" : "%s:%u", a.host, c->port);
+    else
+        snprintf(with_port, sizeof with_port, "%s", a.address);
+
+    if (set_line(c, "advertise", "\"" + std::string(with_port) + "\"", err, errlen) != 0)
+        return -1;
+    snprintf(c->advertise, sizeof c->advertise, "%s", with_port);
+    return 0;
 }

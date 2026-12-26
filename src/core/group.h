@@ -91,6 +91,14 @@ int puddle_group_has_voted(const puddle_group *g, const char *voter, const char 
 /* Take out everyone the votes against have reached, and forget the votes that no longer count. Returns how many were taken out. */
 size_t puddle_group_settle_votes(puddle_group *g);
 
+/* Take into `g` what another of the owner's devices holds of the same group (`theirs`, emptied as it is used): per member and
+ * per vote the newer change wins (the same moment: leaving beats joining beats being invited), likewise the name, and where
+ * we stand from whichever record changed last. 1 if `g` changed, 0 if not, -1 out of memory. */
+int puddle_group_merge(puddle_group *g, puddle_group *theirs, const char *me);
+/* The record as JSON (malloc'd), as stored and as one device hands it to another; and read back, expecting group `id`. */
+char *puddle_group_encode(const puddle_group *g, size_t *len);
+int puddle_group_decode(const char *json, size_t len, const char *id, puddle_group *g); /* 0 or -1 */
+
 /* ---- the store ---- */
 
 typedef struct puddle_groups puddle_groups;

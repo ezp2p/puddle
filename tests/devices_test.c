@@ -429,6 +429,44 @@ int main(void)
         }
     }
 
+    /* ---- one of the owner's own: it may fetch the identity and nothing else, and the keys make the same identity ---- */
+    {
+        char dir[1200], secret[PUDDLE_PAIR_SECRET_LEN + 1], kid[65], keys[PUDDLE_IDENTITY_KEYS_MAX], mine[PUDDLE_USER_ID_LEN + 1], theirs[PUDDLE_USER_ID_LEN + 1];
+        unsigned char pub[32];
+        int64_t until;
+        snprintf(dir, sizeof dir, "%s/own", root);
+        mkdir(dir, 0700);
+        puddle_devices *own = puddle_devices_open(dir, err, sizeof err);
+        puddle_devkey k;
+        puddle_device d;
+        CHECK(own && puddle_devkey_generate(&k) == 0 && puddle_devices_new_secret(own, 1000, secret, &until) == 0);
+        CHECK(puddle_devices_pair(own, secret, k.pub, "laptop", 1001, &d, err, sizeof err) == 0 && !d.own);
+        CHECK(puddle_devices_accept_own(own, k.id, err, sizeof err) == 0);
+        puddle_devices_close(own);
+        own = puddle_devices_open(dir, err, sizeof err); /* it is remembered */
+        CHECK(own && puddle_devices_get(own, k.id, &d) == 0 && d.own && d.state == PUDDLE_DEVICE_ACTIVE);
+        puddle_key_id(k.pub, kid);
+        CHECK(!puddle_devices_key(own, k.id, kid, pub) && puddle_devices_key_any(own, k.id, kid, pub) && !puddle_devices_is_active(own, k.id));
+        puddle_devices_close(own);
+
+        char copy[1200];
+        snprintf(copy, sizeof copy, "%s/copy", root);
+        mkdir(copy, 0700);
+        size_t cl = 0;
+        char *chain = puddle_identity_chain(me, &cl);
+        CHECK(puddle_identity_export_keys(me, keys) == 0);
+        CHECK(puddle_identity_adopt(copy, "nonsense", chain, cl, err, sizeof err) == -1 && !puddle_identity_exists(copy));
+        CHECK(puddle_identity_adopt(copy, keys, chain, cl, err, sizeof err) == 0);
+        CHECK(puddle_identity_adopt(copy, keys, chain, cl, err, sizeof err) == -1); /* never over another */
+        puddle_identity *other = puddle_identity_open(copy, err, sizeof err);
+        CHECK(other != NULL);
+        puddle_identity_id(me, mine);
+        puddle_identity_id(other, theirs);
+        CHECK(!strcmp(mine, theirs));
+        puddle_identity_close(other);
+        free(chain);
+    }
+
     puddle_replay_free(ctx.replay);
     puddle_identity_close(me);
     nftw(root, rm_cb, 16, FTW_DEPTH | FTW_PHYS);

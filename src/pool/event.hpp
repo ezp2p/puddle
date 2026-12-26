@@ -17,6 +17,11 @@ namespace puddle::pool {
 constexpr size_t EVENT_MAX = 32 * 1024;
 constexpr size_t NAME_MAX_BYTES = 400;
 constexpr size_t BODY_MAX_BYTES = 16000;
+constexpr size_t SEEN_MAX = 64;    /* admin events one admin event says it follows */
+constexpr size_t GRANT_MAX = 100;  /* members one key.grant seals a key to */
+constexpr size_t PREV_MAX = 100;   /* older keys one key.new seals */
+constexpr size_t FILES_MAX = 10;   /* a message's */
+constexpr int64_t FILE_MAX = 2LL << 30; /* bytes of one file, sealed */
 
 using Key = std::array<unsigned char, 32>;
 
@@ -27,6 +32,8 @@ struct Signer {
     std::function<bool(const std::string &data, unsigned char sig[64])> sign;
     /* a member's key chain, sent with what needs it; empty for a node */
     std::function<std::string()> chain;
+    /* Open a key sealed to our encryption key (HPKE with `info`); unset for a node, which holds no Pool keys. */
+    std::function<bool(const std::string &info, const unsigned char enc[32], const unsigned char ct[48], Key *out)> unseal;
 };
 
 std::string json_str(const std::string &s);                                  /* quoted and escaped */
@@ -58,6 +65,7 @@ bool chain_keys(const std::string &chain, const std::string &id, std::vector<Key
 struct Event {
     std::string id, log, pool, sender, type, text, sig;
     int64_t ts = 0;
+    std::vector<std::string> seen; /* an admin event's: those it follows */
     std::string get(const char *key) const
     {
         std::string v;
@@ -81,11 +89,14 @@ struct Remote {
     bool node = false;
 };
 
-/* pool://<address>?pool=&seed=&key=&k=[&invite=] ; `invite` is base32 of "<sig>\n<invite json>" */
+/* pool://<address>?pool=&seed=&key=&k=[&invite=][&c=] ; `invite` is base32 of "<sig>\n<invite json>", `c` the Pool's current
+ * key, so a newcomer can read without waiting for an Auth Puddle to be there */
 struct Link {
     std::string pool;
     Remote seeder;
     std::string invite, invite_sig; /* both "" in a link for a node, which is listed rather than invited */
+    bool has_key = false;
+    Key content{};
 };
 std::string format_link(const Link &l);
 bool parse_link(const std::string &text, Link *out);

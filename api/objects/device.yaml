@@ -13,6 +13,7 @@ properties:
   state: { type: string, enum: [pending, active], description: "`pending` until the owner accepts it" }
   check: { type: string, pattern: "^[0-9]{6}$", description: Six digits the phone shows too, so the owner knows which one they are letting in }
   unlock: { type: string, enum: ["no", allowed, set], description: "May it unlock a locked Puddle: `allowed` until it has given its key" }
+  own: { type: boolean, description: "Accepted as one of the owner's own Puddles: it is being handed the identity, and is never let into the owner API" }
   created_at: { $ref: "../wire/ids.yaml#/$defs/Timestamp" }
   last_seen: { $ref: "../wire/ids.yaml#/$defs/Timestamp", description: "Its last request since the Puddle started" }
 x-methods:

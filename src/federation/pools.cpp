@@ -1,5 +1,6 @@
 #include "federation/pools.h"
 
+#include "base/seal.h"
 #include "http/client.h"
 #include "pool/peer.hpp"
 
@@ -109,7 +110,7 @@ int serve(const puddle_call *call, puddle_jw *)
     memcpy(data, a.body.data(), a.body.size());
     call->blob->data = data;
     call->blob->len = a.body.size();
-    snprintf(call->blob->mime, sizeof call->blob->mime, "application/json");
+    snprintf(call->blob->mime, sizeof call->blob->mime, "%s", a.binary ? "application/octet-stream" : "application/json");
     return 200;
 }
 
@@ -145,6 +146,10 @@ extern "C" const puddle_route puddle_pool_routes[] = {
     { "GET", "/pool/v1/{pool:id}/logs/{log:id}", PUDDLE_AUTH_POOL, 0, serve, NULL },
     { "POST", "/pool/v1/{pool:id}/events/pull", PUDDLE_AUTH_POOL, 64 * 1024, serve, NULL },
     { "POST", "/pool/v1/{pool:id}/events/push", PUDDLE_AUTH_POOL, 256 * 1024, serve, NULL },
+    { "GET", "/pool/v1/{pool:id}/files/{blob:event}", PUDDLE_AUTH_POOL, 0, serve, NULL },
+    { "GET", "/pool/v1/{pool:id}/files/{blob:event}/{n:index}", PUDDLE_AUTH_POOL, 0, serve, NULL },
+    { "POST", "/pool/v1/{pool:id}/files/{blob:event}", PUDDLE_AUTH_POOL, 640 * 1024, serve, NULL },
+    { "POST", "/pool/v1/{pool:id}/files/{blob:event}/{n:index}", PUDDLE_AUTH_POOL, 384 * 1024, serve, NULL },
 };
 extern "C" const size_t puddle_pool_routes_count = sizeof puddle_pool_routes / sizeof puddle_pool_routes[0];
 
@@ -167,6 +172,11 @@ extern "C" void puddle_pools_open(puddle_ctx *ctx)
         std::string out(text ? text : "", text ? len : 0);
         free(text);
         return out;
+    };
+    me.unseal = [identity](const std::string &info, const unsigned char enc[32], const unsigned char ct[48], Key *out) {
+        puddle_hpke h;
+        return puddle_identity_open_seal(identity, enc, info.data(), info.size(), &h) == 0 &&
+               puddle_hpke_open(&h, NULL, 0, ct, 48, out->data()) == 0;
     };
     p->peer = std::make_unique<Peer>(me, p->net, ctx->store, ctx->storage);
     ctx->pools = p->peer.get();
