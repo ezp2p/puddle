@@ -17,7 +17,6 @@ namespace puddle::pool {
 constexpr size_t EVENT_MAX = 32 * 1024;
 constexpr size_t NAME_MAX_BYTES = 400;
 constexpr size_t BODY_MAX_BYTES = 16000;
-constexpr size_t FOUNDERS_MAX = 32; /* named besides the creator */
 constexpr size_t SEEN_MAX = 64;    /* admin events one admin event says it follows */
 constexpr size_t GRANT_MAX = 100;  /* members one key.grant seals a key to */
 constexpr size_t PREV_MAX = 100;   /* older keys one key.new seals */

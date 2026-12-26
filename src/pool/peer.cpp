@@ -245,18 +245,11 @@ std::string Peer::create(const std::string &name, const std::vector<std::string>
     Lock hold(mu_);
     if (name.empty() || name.size() > NAME_MAX_BYTES || !me_.chain)
         return "";
-    std::string named;
     std::set<std::string> others(founders.begin(), founders.end());
     others.erase(me_.id);
-    if (others.size() > FOUNDERS_MAX)
-        return "";
-    for (const std::string &f : others) {
+    for (const std::string &f : others)
         if (!pp_id_valid(f.c_str()))
             return "";
-        named += (named.empty() ? ",\"founders\":[\"" : ",\"") + f + "\"";
-    }
-    if (!named.empty())
-        named += "]";
     int64_t ts = stamp();
     std::string nonce = random_hex(16), pool = pool_id(me_.id, ts, nonce);
     Key key;
@@ -267,11 +260,13 @@ std::string Peer::create(const std::string &name, const std::vector<std::string>
     h.replica = std::make_unique<Replica>(pool, store_);
     h.keys[key_id(key)] = key;
     if (sealed.empty() || !publish(h, pool, "pool.create",
-                                   sealed + named + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
+                                   sealed + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
         return "";
     pools_.emplace(pool, std::move(h));
     save(pool);
     add_channel(pool, first_channel);
+    for (const std::string &f : others)
+        add_founder(pool, f);
     return pool;
 }
 
@@ -500,46 +495,17 @@ bool Peer::add_channel(const std::string &pool, const std::string &name)
                    ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\"" + sealed, ts, nullptr);
 }
 
-bool Peer::offer_founder(const std::string &pool, const std::string &member)
+bool Peer::add_founder(const std::string &pool, const std::string &who)
 {
     Lock hold(mu_);
     Held *h = held(pool);
-    if (!h)
+    if (!h || !pp_id_valid(who.c_str()))
         return false;
     const State &s = h->replica->state();
-    auto me = s.members.find(me_.id), them = s.members.find(member);
-    if (me == s.members.end() || !me->second.founder || them == s.members.end() || !them->second.in || them->second.founder)
+    auto me = s.members.find(me_.id), them = s.members.find(who);
+    if (me == s.members.end() || !me->second.founder || (them != s.members.end() && them->second.founder))
         return false;
-    return publish(*h, pool, "founder.offer", ",\"member\":" + json_str(member), stamp(h->replica->latest_admin()), nullptr);
-}
-
-bool Peer::withdraw_founder(const std::string &pool)
-{
-    Lock hold(mu_);
-    Held *h = held(pool);
-    if (!h)
-        return false;
-    const State &s = h->replica->state();
-    auto open = s.offers.find(me_.id);
-    if (open == s.offers.end())
-        return false;
-    return publish(*h, pool, "founder.withdraw", ",\"offer\":\"" + open->second.event + "\"",
-                   stamp(h->replica->latest_admin()), nullptr);
-}
-
-bool Peer::accept_founder(const std::string &pool)
-{
-    Lock hold(mu_);
-    Held *h = held(pool);
-    if (!h)
-        return false;
-    for (const auto &[from, o] : h->replica->state().offers)
-        if (o.to == me_.id) {
-            std::string offer = o.event; /* publishing works the state out again */
-            return publish(*h, pool, "founder.accept", ",\"offer\":\"" + offer + "\"", stamp(h->replica->latest_admin()),
-                           nullptr);
-        }
-    return false;
+    return publish(*h, pool, "founder.add", ",\"member\":" + json_str(who), stamp(h->replica->latest_admin()), nullptr);
 }
 
 bool Peer::add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address)

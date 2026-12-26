@@ -21,11 +21,6 @@ struct Sealed {
     int64_t ts = 0;
 };
 
-/* A founder's place held out to a member, until they take it up. */
-struct Offer {
-    std::string event, from, to;
-};
-
 /* A Pool key as it was announced: its name, and the keys before it sealed under it. */
 struct Epoch {
     std::string event, kid;
@@ -52,10 +47,9 @@ struct Member {
 
 struct State {
     std::string creator;
-    std::set<std::string> founders; /* the creator and those named with them, joined yet or not */
+    std::set<std::string> founders; /* the creator and those a founder has added, joined yet or not */
     Sealed name;
     std::map<std::string, Member> members;
-    std::map<std::string, Offer> offers; /* by the founder who made it: their latest, not withdrawn or taken */
     std::map<std::string, Sealed> channels; /* id -> name; deleted ones are not here */
     std::map<std::string, Remote> nodes;
     std::vector<Epoch> keys; /* oldest first: the last is the one to write with */

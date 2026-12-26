@@ -78,10 +78,8 @@ public:
     bool add_channel(const std::string &pool, const std::string &name);
     /* The Pool's name (`channel` "") or a channel's. */
     bool rename(const std::string &pool, const std::string &channel, const std::string &name);
-    /* A founder's place: offer ours to a member, take the offer back, or take up one made to us. It moves when they do. */
-    bool offer_founder(const std::string &pool, const std::string &member);
-    bool withdraw_founder(const std::string &pool);
-    bool accept_founder(const std::string &pool);
+    /* A founder makes another, a member already or not yet. There is no taking it back. */
+    bool add_founder(const std::string &pool, const std::string &who);
     bool add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address);
 
     /* ---- reading: what is sealed can be read by those who hold the key it names ---- */

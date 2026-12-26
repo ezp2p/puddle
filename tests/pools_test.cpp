@@ -407,6 +407,20 @@ static void founders(void)
     std::string pool = a->peer->create("Together", { b->signer.id, c->signer.id, a->signer.id }), why, got;
     CHECK(!pool.empty());
     CHECK(a->peer->create("Bad", { "nobody" }).empty());
+    {
+        std::vector<std::string> crowd;
+        for (int i = 0; i < 700; i++) {
+            unsigned char raw[32];
+            char id[PP_ID_LEN + 1];
+            RAND_bytes(raw, 32);
+            pp_user_id(raw, raw, id);
+            crowd.push_back(id);
+        }
+        std::string big = a->peer->create("Crowd", crowd);
+        size_t n = 0;
+        a->peer->with(big, [&](Replica &r) { n = r.state().founders.size(); });
+        CHECK(n == 701);
+    }
     std::string general = channel_of(*a, pool);
     CHECK(a->peer->seed(pool, a->address));
     CHECK(a->peer->message(pool, general, "m-first", ""));
@@ -455,14 +469,14 @@ static void founders(void)
     }
 }
 
-/* a founder's place handed to someone who came later */
-static void hand_over(void)
+/* founders added later, as many as there are, and never none */
+static void more_founders(void)
 {
     Net net;
     std::vector<std::unique_ptr<End>> ends;
-    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends), d = sim(net, ends);
     std::vector<Sim *> all{ a.get(), b.get(), c.get() };
-    std::string pool = a->peer->create("Handed on"), why, got;
+    std::string pool = a->peer->create("Later"), why, got;
     CHECK(a->peer->seed(pool, a->address));
     for (Sim *s : { b.get(), c.get() }) {
         CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
@@ -474,44 +488,34 @@ static void hand_over(void)
         at.peer->with(pool, [&](Replica &r) { yes = r.state().members.at(who.signer.id).founder; });
         return yes;
     };
-    CHECK(!b->peer->offer_founder(pool, c->signer.id)); /* not theirs to offer */
-    CHECK(!b->peer->accept_founder(pool));
-
-    /* offered and taken back: nothing to accept */
-    CHECK(a->peer->offer_founder(pool, b->signer.id));
+    a->peer->act(pool, "member.leave", ""); /* the only founder: stays */
+    CHECK(founder(*a, *a));
+    CHECK(!b->peer->add_founder(pool, c->signer.id)); /* not theirs to give */
+    CHECK(a->peer->add_founder(pool, b->signer.id));
     run(all, 3);
-    CHECK(a->peer->withdraw_founder(pool));
+    CHECK(b->peer->add_founder(pool, d->signer.id)); /* before they join */
     run(all, 3);
-    CHECK(!b->peer->accept_founder(pool));
-
-    /* offered to B, then to C instead: only C can */
-    CHECK(a->peer->offer_founder(pool, b->signer.id));
-    CHECK(a->peer->offer_founder(pool, c->signer.id));
-    run(all, 3);
-    CHECK(!b->peer->accept_founder(pool));
-    CHECK(founder(*a, *a) && !founder(*a, *c)); /* nothing moves until it is taken up */
-
-    /* C takes it while A is away; what A does not knowing, or dating it back, is undone */
-    a->up = false;
-    CHECK(c->peer->accept_founder(pool));
-    CHECK(a->peer->act(pool, "auth.add", member(*b)));
-    CHECK(a->peer->offer_founder(pool, b->signer.id));
-    a->up = true;
-    run(all, 5);
+    CHECK(d->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    all.push_back(d.get());
+    run(all, 4);
     for (Sim *s : all) {
-        CHECK(founder(*s, *c) && !founder(*s, *a) && !founder(*s, *b));
-        CHECK(is_auth(*s, pool, *a) && !is_auth(*s, pool, *b));
+        CHECK(founder(*s, *a) && founder(*s, *b) && founder(*s, *d) && !founder(*s, *c));
         CHECK(digest(*s, pool) == digest(*a, pool));
     }
-    CHECK(!b->peer->accept_founder(pool));
 
-    /* the old founder is an Auth Puddle like any other now */
-    CHECK(c->peer->act(pool, "auth.remove", member(*a)));
+    /* with others to hold it, the first may go; what they add without the others knowing they left is undone */
+    b->up = false;
+    CHECK(a->peer->act(pool, "member.leave", ""));
     run(all, 3);
-    CHECK(!is_auth(*a, pool, *a) && founder(*b, *c));
+    b->up = true;
+    run(all, 5);
+    for (Sim *s : { b.get(), c.get(), d.get() }) {
+        CHECK(!in(*s, pool, a->signer.id));
+        CHECK(founder(*s, *b) && founder(*s, *d));
+    }
 }
 
-/* sealed: only members read, and one who has gone reads nothing written after */
+/* sealed: only members read/* sealed: only members read, and one who has gone reads nothing written after */
 static void sealed(void)
 {
     Net net;
@@ -943,7 +947,7 @@ int main(void)
     friends_pool();
     admins();
     founders();
-    hand_over();
+    more_founders();
     sealed();
     files();
     any_order();
