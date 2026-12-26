@@ -21,7 +21,8 @@ own computer when a node does it.
 founder is an administrator. No later role or permission can affect them. A removed administrator can't backdate a change.
 
 **Built so far:** the founders are named when the Pool is created. No one can remove or demote a founder, another founder
-included; a founder can only leave. Each administrator is above those they appoint. Roles and named permissions, copying
+included; a founder can only leave, or hand the place on: they offer it to a member, who may have joined later, and it
+moves when that member accepts. The old founder stays an administrator below the founders. Each administrator is above those they appoint. Roles and named permissions, copying
 Pond roles, come later.
 
 ## How does a Pool look in the app?

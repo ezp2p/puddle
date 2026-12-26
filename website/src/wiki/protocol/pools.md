@@ -54,6 +54,9 @@ signature, outside them, is `<kid>:<base64>`: Ed25519 over `puddle-pool-event-v1
 | `node.add`, `node.remove` | admin | `node`, `key`, `seal`, `address` (add) | an Auth Puddle |
 | `key.new` | admin | `k`, `prev` | an Auth Puddle |
 | `key.grant` | admin | `k`, `to` | an Auth Puddle |
+| `founder.offer` | admin | `member` | a founder |
+| `founder.withdraw` | admin | `offer` (the offer's event id) | the founder who made it |
+| `founder.accept` | admin | `offer` | the member it was made to |
 | `message` | channel | `k`, `enc`, `blobs` | a member |
 | `redact` | channel | `ref` | the message's author, or an Auth Puddle |
 
@@ -77,10 +80,16 @@ five minutes ahead.
 
 **Founders** are above everyone. They are the creator and the members `pool.create` names in `founders` (at most 32 ids,
 left out when there are none). A named founder is one from the moment they first join, by an ordinary invite: an Auth
-Puddle, above every appointed one. The list can't be added to later.
+Puddle, above every appointed one. Nothing adds a founder's place later; a place can be handed on.
 
 Nobody can remove, ban or demote a founder, another founder included, and a founder can't demote themselves. A founder
 can leave, and gives it up: joining again, they are an ordinary member.
+
+**Handing on.** A founder offers their place to any member who is not one (`founder.offer`), including someone who joined
+long after. Nothing moves until that member answers with `founder.accept`. Then they are a founder, and the one who
+offered stays an Auth Puddle below the founders. An accept counts unless its author had already seen the offer withdrawn
+(`founder.withdraw`) or a newer offer made by the same founder. What the old founder did as an Auth Puddle that the accept
+had not seen is undone, as for a removal. An offer lapses if either of them leaves.
 
 Every other Auth Puddle is below whoever appointed them, and below those appointed before by the same one. An Auth Puddle
 removes, bans or demotes another only from above, and lifts a ban only if they are as high as whoever set it.
@@ -184,6 +193,10 @@ The message lists them in the clear as `blobs: [{id, size}]`; name, type, size a
 
 ## Not yet
 
+- **A hand-over can't be made final against forgery.** A founder who handed their place on, and is still in the Pool,
+  could sign a second offer and have another account of theirs accept it, both dated to look earlier. Likewise a member
+  whose offer was withdrawn can accept as if they hadn't seen that. With no one server to say what came first, this can't
+  be ruled out.
 - Profiles; voice; roles and permissions; partial history and a disk cap; rate limits; seeding from behind a Levee;
   upgrades between versions.
 - No forward secrecy within a key: whoever gets a Pool key reads all it covers, and everything older.
