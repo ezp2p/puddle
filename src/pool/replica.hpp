@@ -11,8 +11,8 @@
 
 namespace puddle::pool {
 
-/* Where an Auth Puddle stands among them: the path of appointments that led to it. The creator's is empty, above all others;
- * an appointee is below whoever appointed them. One Auth Puddle acts on another only from above. */
+/* Where an Auth Puddle stands among them: the path of appointments that led to it. A founder's is empty, above all others;
+ * an appointee is below whoever appointed them. One Auth Puddle acts on another only from above, and on a founder never. */
 using Rank = std::vector<uint32_t>;
 
 /* Words sealed under a Pool key (pool/crypt.hpp), and where: what is needed to open them. */
@@ -37,6 +37,7 @@ struct Grant {
 
 struct Member {
     bool in = false, auth = false, banned = false;
+    bool founder = false; /* one of those the Pool was made by: an Auth Puddle no one can touch, while they stay */
     Rank rank;    /* while auth */
     Rank ban_rank; /* who banned them: only one as high lifts it */
     std::string holds;   /* the id of the Pool key the link they joined with carried */
@@ -46,6 +47,7 @@ struct Member {
 
 struct State {
     std::string creator;
+    std::set<std::string> founders; /* the creator and those named with them, joined yet or not */
     Sealed name;
     std::map<std::string, Member> members;
     std::map<std::string, Sealed> channels; /* id -> name; deleted ones are not here */

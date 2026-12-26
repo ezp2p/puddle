@@ -85,22 +85,41 @@ static int get_pool(const puddle_call *c, puddle_jw *)
         for (const auto &[id, m] : s.members)
             if (m.in || m.banned) /* never an address: only seeders have one, and the app has no use for it */
                 members += (members.empty() ? "" : ",") +
-                           ("{\"id\":\"" + id + "\",\"auth\":" + flag(m.auth) + ",\"banned\":" + flag(m.banned) +
+                           ("{\"id\":\"" + id + "\",\"founder\":" + flag(m.founder) + ",\"auth\":" + flag(m.auth) + ",\"banned\":" + flag(m.banned) +
                             ",\"seeding\":" + flag(!m.address.empty()) + "}");
         for (const auto &[id, n] : s.nodes)
             nodes += (nodes.empty() ? "" : ",") + ("{\"id\":\"" + id + "\",\"address\":" + pool::json_str(n.address) + "}");
         out = summary(peer(c), r);
         out.pop_back();
         out += std::string(",\"keep_files\":") + flag(peer(c).keeps_files(r.id()));
+        std::string founders;
+        for (const std::string &id : s.founders)
+            founders += (founders.empty() ? "\"" : ",\"") + id + "\"";
+        out += ",\"founders\":[" + founders + "]";
         out += ",\"channels\":[" + channels + "],\"members\":[" + members + "],\"nodes\":[" + nodes + "]}";
     });
     return answer(c, out);
 }
 
+/* {"name", "founders": [user ids] of those making it with the owner} */
 static int create_pool(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
-    std::string id = peer(c).create(b.string("name", pool::NAME_MAX_BYTES));
+    std::vector<std::string> founders;
+    if (b.has("founders")) {
+        puddle_span list = b.raw("founders"), item;
+        size_t cur = 0;
+        int rc;
+        while ((rc = puddle_json_array_next(list, &cur, &item)) == 1) {
+            char who[PUDDLE_USER_ID_LEN + 1];
+            if (founders.size() == pool::FOUNDERS_MAX || puddle_json_string(item, who, sizeof who) != 0 || !pp_id_valid(who))
+                throw Error::badRequest("bad_founders");
+            founders.push_back(who);
+        }
+        if (rc < 0)
+            throw Error::badRequest("bad_founders");
+    }
+    std::string id = peer(c).create(b.string("name", pool::NAME_MAX_BYTES), founders);
     did(!id.empty());
     return answer(c, "{\"id\":\"" + id + "\"}");
 }

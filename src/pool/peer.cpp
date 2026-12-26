@@ -240,11 +240,23 @@ bool Peer::publish(Held &h, const std::string &log, const std::string &type, con
     return true;
 }
 
-std::string Peer::create(const std::string &name, const std::string &first_channel)
+std::string Peer::create(const std::string &name, const std::vector<std::string> &founders, const std::string &first_channel)
 {
     Lock hold(mu_);
     if (name.empty() || name.size() > NAME_MAX_BYTES || !me_.chain)
         return "";
+    std::string named;
+    std::set<std::string> others(founders.begin(), founders.end());
+    others.erase(me_.id);
+    if (others.size() > FOUNDERS_MAX)
+        return "";
+    for (const std::string &f : others) {
+        if (!pp_id_valid(f.c_str()))
+            return "";
+        named += (named.empty() ? ",\"founders\":[\"" : ",\"") + f + "\"";
+    }
+    if (!named.empty())
+        named += "]";
     int64_t ts = stamp();
     std::string nonce = random_hex(16), pool = pool_id(me_.id, ts, nonce);
     Key key;
@@ -255,7 +267,7 @@ std::string Peer::create(const std::string &name, const std::string &first_chann
     h.replica = std::make_unique<Replica>(pool, store_);
     h.keys[key_id(key)] = key;
     if (sealed.empty() || !publish(h, pool, "pool.create",
-                                   sealed + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
+                                   sealed + named + ",\"nonce\":\"" + nonce + "\",\"chain\":" + json_str(me_.chain()), ts, nullptr))
         return "";
     pools_.emplace(pool, std::move(h));
     save(pool);

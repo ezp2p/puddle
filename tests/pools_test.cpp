@@ -397,6 +397,64 @@ static void admins(void)
     CHECK(is_auth(*a, pool, *a));
 }
 
+/* made by several: each is a founder, above every Auth Puddle, and none can touch another */
+static void founders(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends), d = sim(net, ends), e = sim(net, ends);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get(), d.get(), e.get() };
+    std::string pool = a->peer->create("Together", { b->signer.id, c->signer.id, a->signer.id }), why, got;
+    CHECK(!pool.empty());
+    CHECK(a->peer->create("Bad", { "nobody" }).empty());
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(a->peer->message(pool, general, "m-first", ""));
+    for (Sim *s : { b.get(), c.get(), d.get(), e.get() }) {
+        CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+        CHECK(s->peer->seed(pool, s->address));
+        run(all, 2);
+    }
+    auto founder = [&](Sim &at, const Sim &who) {
+        bool yes = false;
+        at.peer->with(pool, [&](Replica &r) { yes = r.state().members.at(who.signer.id).founder; });
+        return yes;
+    };
+    for (Sim *s : all) {
+        CHECK(founder(*s, *a) && founder(*s, *b) && founder(*s, *c) && !founder(*s, *d));
+        CHECK(is_auth(*s, pool, *b) && is_auth(*s, pool, *c) && !is_auth(*s, pool, *d));
+    }
+    CHECK(bodies(*b, pool, general) == std::vector<std::string>{ "m-first" });
+
+    /* b makes d an admin, c makes e one: neither touches a founder, and each founder is above both */
+    CHECK(b->peer->act(pool, "auth.add", member(*d)));
+    run(all, 3);
+    CHECK(c->peer->act(pool, "auth.add", member(*e)));
+    run(all, 3);
+    for (Sim *by : { a.get(), c.get(), d.get() }) {
+        by->peer->act(pool, "auth.remove", member(*b));
+        by->peer->act(pool, "member.remove", member(*b));
+        by->peer->act(pool, "member.ban", member(*b));
+    }
+    b->peer->act(pool, "auth.remove", member(*b));
+    run(all, 3);
+    for (Sim *s : all)
+        CHECK(in(*s, pool, b->signer.id) && founder(*s, *b) && is_auth(*s, pool, *b));
+    CHECK(c->peer->act(pool, "auth.remove", member(*d)));
+    run(all, 3);
+    CHECK(!is_auth(*a, pool, *d) && is_auth(*a, pool, *e));
+
+    /* leaving gives it up: back again they are a member like any other */
+    CHECK(c->peer->act(pool, "member.leave", ""));
+    run(all, 3);
+    CHECK(c->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    run(all, 3);
+    for (Sim *s : all) {
+        CHECK(in(*s, pool, c->signer.id) && !founder(*s, *c) && !is_auth(*s, pool, *c));
+        CHECK(digest(*s, pool) == digest(*a, pool));
+    }
+}
+
 /* sealed: only members read, and one who has gone reads nothing written after */
 static void sealed(void)
 {
@@ -737,6 +795,18 @@ static void real_puddles(void)
         Real a, b, c;
         CHECK(a.make("a") && b.make("b") && c.make("c"));
         std::string out, pool, link, channel;
+        CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"X\",\"founders\":[\"nobody\"]}") == 400);
+        {
+            char other[PUDDLE_USER_ID_LEN + 1];
+            puddle_identity_id(puddle_server_identity(b.srv), other);
+            std::string made, id;
+            CHECK(a.api("POST", "/api/v1/pools/create", std::string("{\"name\":\"Two\",\"founders\":[\"") + other + "\"]}", &made) == 200);
+            CHECK(json_get(made, "id", &id));
+            CHECK(a.api("GET", "/api/v1/pools/" + id, "", &made) == 200);
+            std::string list;
+            CHECK(json_get_raw(made, "founders", &list) && json_items(list).size() == 2 && list.find(other) != std::string::npos);
+            CHECK(made.find("\"founder\":true") != std::string::npos);
+        }
         CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Real\"}", &out) == 200);
         CHECK(json_get(out, "id", &pool));
         std::string p = "/api/v1/pools/" + pool;
@@ -816,6 +886,7 @@ int main(void)
 {
     friends_pool();
     admins();
+    founders();
     sealed();
     files();
     any_order();

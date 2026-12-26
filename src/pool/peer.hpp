@@ -58,7 +58,9 @@ public:
     Peer(Signer me, Transport &net, puddle_store *store, puddle_storage *storage, Options opt = {});
 
     /* ---- the owner's ---- */
-    std::string create(const std::string &name, const std::string &first_channel = "general"); /* the pool id, or "" */
+    /* `founders`: who makes it with us. Each is one, above every Auth Puddle, once they join. The pool id, or "". */
+    std::string create(const std::string &name, const std::vector<std::string> &founders = {},
+                       const std::string &first_channel = "general");
     /* A link that invites, through this peer (which must be seeding). "" if we are not an Auth Puddle or don't seed. */
     std::string invite(const std::string &pool, int64_t lifetime_ms, int uses);
     /* Join through the link's seeder. 0, or -1 with why. */

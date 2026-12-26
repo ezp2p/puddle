@@ -148,8 +148,17 @@ Took Replica::judge(Event &e)
                 return Took::Refused;
         }
         if (e.type == "pool.create") {
+            std::string founders;
             if (pool_id(e.sender, e.ts, e.get("nonce")) != pool_ || !sealed(e))
                 return Took::Refused;
+            if (json_get_raw(e.text, "founders", &founders)) {
+                std::vector<std::string> items = json_items(founders);
+                if (items.size() > FOUNDERS_MAX)
+                    return Took::Refused;
+                for (const std::string &f : items)
+                    if (f.size() != PP_ID_LEN + 2 || !pp_id_valid(f.substr(1, PP_ID_LEN).c_str()))
+                        return Took::Refused;
+            }
         } else if (e.type == "member.join") {
             std::string invite, by, pool, sig = e.get("invite_sig");
             if (!json_get_raw(e.text, "invite", &invite) || !json_get(invite, "by", &by) || !json_get(invite, "pool", &pool) ||
@@ -298,6 +307,7 @@ void Replica::fold()
         std::vector<Removal> removals;
         std::vector<std::string> exits;
         std::map<std::string, int> invite_used;
+        std::set<std::string> seated; /* founders who have joined: leaving gives it up */
         uint32_t appointed = 0;
         auto find = [&](const std::string &id) -> Member * {
             auto it = s.members.find(id);
@@ -314,7 +324,7 @@ void Replica::fold()
                 m.spans.back().second = e.ts;
                 exits.push_back(e.id);
             }
-            m.in = m.auth = false;
+            m.in = m.auth = m.founder = false;
             m.address.clear();
         };
         auto auths = [&] {
@@ -334,7 +344,14 @@ void Replica::fold()
                     continue;
                 s.creator = e.sender;
                 s.name = words(e);
-                enter(e.sender, e.ts).auth = true;
+                Member &creator = enter(e.sender, e.ts);
+                creator.auth = creator.founder = true;
+                s.founders.insert(e.sender);
+                seated.insert(e.sender);
+                std::string founders;
+                if (json_get_raw(e.text, "founders", &founders))
+                    for (const std::string &f : json_items(founders))
+                        s.founders.insert(f.substr(1, f.size() - 2));
                 s.keys.push_back({ e.id, e.get("k"), {}, e.sender, e.ts });
                 continue;
             }
@@ -357,14 +374,18 @@ void Replica::fold()
                 Member &joined = enter(e.sender, e.ts);
                 joined.holds.clear();
                 json_get(invite, "k", &joined.holds);
+                if (s.founders.count(e.sender) && seated.insert(e.sender).second) {
+                    joined.auth = joined.founder = true;
+                    joined.rank.clear();
+                }
                 continue;
             }
             if (!me || !me->in || (auth_only(t) && !me->auth))
                 continue;
             std::string who = e.get("member");
             Member *target = who.empty() ? nullptr : find(who);
-            /* over an Auth Puddle only from above; nobody is above the creator */
-            bool over = target && who != e.sender && who != s.creator && (!target->auth || me->rank < target->rank);
+            /* over an Auth Puddle only from above; nobody is above a founder */
+            bool over = target && who != e.sender && !target->founder && (!target->auth || me->rank < target->rank);
             if (t == "member.leave") {
                 if (!me->auth || auths() > 1) { /* the last Auth Puddle stays */
                     if (me->auth)
@@ -394,13 +415,10 @@ void Replica::fold()
                 if (target && target->in && !target->auth) {
                     target->auth = true;
                     target->rank = me->rank;
-                    if (who != s.creator)
-                        target->rank.push_back(++appointed);
-                    else
-                        target->rank.clear();
+                    target->rank.push_back(++appointed);
                 }
             } else if (t == "auth.remove") {
-                if (target && target->auth && auths() > 1 && (over || (who == e.sender && who != s.creator))) {
+                if (target && target->auth && auths() > 1 && (over || (who == e.sender && !target->founder))) {
                     target->auth = false;
                     removals.push_back({ e.id, who, who != e.sender });
                 }

@@ -126,7 +126,7 @@ paths:
   /api/v1/pools/create:
     post:
       tags: [pools]
-      summary: Make a Pool; the owner is its first Auth Puddle
+      summary: Make a Pool; the owner and anyone named with them are its founders
       requestBody:
         content:
           application/json:
@@ -135,6 +135,10 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                founders:
+                  type: array
+                  items: { type: string }
+                  description: "User ids (at most 32). Each is a founder once they join; this can't be added to later"
       responses:
         "200": { description: "{id}" }
   /api/v1/pools/join:
@@ -156,7 +160,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: channels, members, pool nodes (never a member's address)"
+      summary: "One Pool: founders, channels, members (founder, auth), pool nodes (never a member's address)"
       responses:
         "200": { description: OK }
   /api/v1/pools/{pool}/invite:
