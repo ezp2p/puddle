@@ -17,11 +17,12 @@ own computer when a node does it.
 
 ## Who is in charge?
 
-**Decided:** the people who created the Pool keep a global administrator permission that no later role or permission can
-affect. A removed administrator can't backdate a change.
+**Decided:** **founders**, a level above administrator. Everyone who makes a Pool together is a founder, and every
+founder is an administrator. No later role or permission can affect them. A removed administrator can't backdate a change.
 
-**Built so far:** the creator is above every Auth Puddle, and each Auth Puddle above those they appoint. Roles and named
-permissions, copying Pond roles, come later.
+**Built so far:** the founders are named when the Pool is created. No one can remove or demote a founder, another founder
+included; a founder can only leave. Each administrator is above those they appoint. Roles and named permissions, copying
+Pond roles, come later.
 
 ## How does a Pool look in the app?
 

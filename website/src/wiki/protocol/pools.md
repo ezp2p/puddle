@@ -13,7 +13,8 @@ them, much as BitTorrent peers share a file.
 
 | | What it is | Its address |
 |---|---|---|
-| **Auth Puddle** | A member who administers the Pool. The creator is the first | only if it seeds |
+| **Founder** | One of those who made the Pool: an Auth Puddle above all the others | only if it seeds |
+| **Auth Puddle** | A member who administers the Pool | only if it seeds |
 | **Seeder** | A member who opted in: keeps the Pool's content, serves it and passes new events on | shown to members |
 | **Member** | Anyone else in it. Calls out to seeders, is never called | never shown to other members |
 | **Pool node** | A daemon that only seeds, so that members' own Puddles are spared. It holds no Pool keys | shown to members |
@@ -41,7 +42,7 @@ signature, outside them, is `<kid>:<base64>`: Ed25519 over `puddle-pool-event-v1
 
 | Type | Log | Fields | Who it counts from |
 |---|---|---|---|
-| `pool.create` | admin | `k`, `enc` (the name), `nonce`, `chain` | the creator |
+| `pool.create` | admin | `k`, `enc` (the name), `founders`, `nonce`, `chain` | the creator |
 | `member.join` | admin | `chain`, `invite`, `invite_sig` | the joiner |
 | `member.keys` | admin | `chain` | a member, after rolling their keys |
 | `member.leave` | admin | | that member |
@@ -74,9 +75,15 @@ five minutes ahead.
 
 ### Who is above whom
 
-The **creator** is above everyone: nobody else can remove, ban or demote them, and they can't demote themselves (they can
-leave). Every other Auth Puddle is below whoever appointed them, and below those appointed before by the same one. An Auth
-Puddle removes, bans or demotes another only from above, and lifts a ban only if they are as high as whoever set it.
+**Founders** are above everyone. They are the creator and the members `pool.create` names in `founders` (at most 32 ids,
+left out when there are none). A named founder is one from the moment they first join, by an ordinary invite: an Auth
+Puddle, above every appointed one. The list can't be added to later.
+
+Nobody can remove, ban or demote a founder, another founder included, and a founder can't demote themselves. A founder
+can leave, and gives it up: joining again, they are an ordinary member.
+
+Every other Auth Puddle is below whoever appointed them, and below those appointed before by the same one. An Auth Puddle
+removes, bans or demotes another only from above, and lifts a ban only if they are as high as whoever set it.
 
 ### Removals and dates
 
