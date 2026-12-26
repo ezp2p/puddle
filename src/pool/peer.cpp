@@ -500,6 +500,48 @@ bool Peer::add_channel(const std::string &pool, const std::string &name)
                    ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\"" + sealed, ts, nullptr);
 }
 
+bool Peer::offer_founder(const std::string &pool, const std::string &member)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto me = s.members.find(me_.id), them = s.members.find(member);
+    if (me == s.members.end() || !me->second.founder || them == s.members.end() || !them->second.in || them->second.founder)
+        return false;
+    return publish(*h, pool, "founder.offer", ",\"member\":" + json_str(member), stamp(h->replica->latest_admin()), nullptr);
+}
+
+bool Peer::withdraw_founder(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto open = s.offers.find(me_.id);
+    if (open == s.offers.end())
+        return false;
+    return publish(*h, pool, "founder.withdraw", ",\"offer\":\"" + open->second.event + "\"",
+                   stamp(h->replica->latest_admin()), nullptr);
+}
+
+bool Peer::accept_founder(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    for (const auto &[from, o] : h->replica->state().offers)
+        if (o.to == me_.id) {
+            std::string offer = o.event; /* publishing works the state out again */
+            return publish(*h, pool, "founder.accept", ",\"offer\":\"" + offer + "\"", stamp(h->replica->latest_admin()),
+                           nullptr);
+        }
+    return false;
+}
+
 bool Peer::add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address)
 {
     return act(pool, "node.add",

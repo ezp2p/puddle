@@ -96,6 +96,10 @@ static int get_pool(const puddle_call *c, puddle_jw *)
         for (const std::string &id : s.founders)
             founders += (founders.empty() ? "\"" : ",\"") + id + "\"";
         out += ",\"founders\":[" + founders + "]";
+        std::string offers;
+        for (const auto &[from, o] : s.offers)
+            offers += (offers.empty() ? "" : ",") + ("{\"from\":\"" + from + "\",\"to\":\"" + o.to + "\"}");
+        out += ",\"founder_offers\":[" + offers + "]";
         out += ",\"channels\":[" + channels + "],\"members\":[" + members + "],\"nodes\":[" + nodes + "]}";
     });
     return answer(c, out);
@@ -360,6 +364,26 @@ static int unban_member(const puddle_call *c, puddle_jw *) { return member_act(c
 static int add_auth(const puddle_call *c, puddle_jw *) { return member_act(c, "auth.add"); }
 static int remove_auth(const puddle_call *c, puddle_jw *) { return member_act(c, "auth.remove"); }
 
+/* a founder's place: offered to a member, and theirs once they accept */
+static int offer_founder(const puddle_call *c, puddle_jw *)
+{
+    look(c, [](Replica &) {});
+    did(peer(c).offer_founder(puddle_param(c, "pool"), puddle_param(c, "member")));
+    return 204;
+}
+static int withdraw_founder(const puddle_call *c, puddle_jw *)
+{
+    look(c, [](Replica &) {});
+    did(peer(c).withdraw_founder(puddle_param(c, "pool")));
+    return 204;
+}
+static int accept_founder(const puddle_call *c, puddle_jw *)
+{
+    look(c, [](Replica &) {});
+    did(peer(c).accept_founder(puddle_param(c, "pool")));
+    return 204;
+}
+
 /* {"key": base64, "seal": base64, "address": "host:port"}: a dedicated pool node, as it prints itself */
 static int add_node(const puddle_call *c, puddle_jw *)
 {
@@ -404,6 +428,9 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", POOL "/members/{member:id}/unban", PUDDLE_AUTH_OWNER, 1024, unban_member, NULL },
     { "POST", POOL "/members/{member:id}/add_auth", PUDDLE_AUTH_OWNER, 1024, add_auth, NULL },
     { "POST", POOL "/members/{member:id}/remove_auth", PUDDLE_AUTH_OWNER, 1024, remove_auth, NULL },
+    { "POST", POOL "/members/{member:id}/offer_founder", PUDDLE_AUTH_OWNER, 1024, offer_founder, NULL },
+    { "POST", POOL "/founder/withdraw", PUDDLE_AUTH_OWNER, 1024, withdraw_founder, NULL },
+    { "POST", POOL "/founder/accept", PUDDLE_AUTH_OWNER, 1024, accept_founder, NULL },
     { "POST", POOL "/nodes/add", PUDDLE_AUTH_OWNER, 1024, add_node, NULL },
     { "POST", POOL "/nodes/remove", PUDDLE_AUTH_OWNER, 1024, remove_node, NULL },
 };

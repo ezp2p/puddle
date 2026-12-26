@@ -160,7 +160,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: founders, channels, members (founder, auth), pool nodes (never a member's address)"
+      summary: "One Pool: founders, founder_offers ({from, to}), channels, members (founder, auth), pool nodes (never a member's address)"
       responses:
         "200": { description: OK }
   /api/v1/pools/{pool}/invite:
@@ -179,6 +179,31 @@ paths:
                 uses: { type: integer, description: "0 or absent: any number" }
       responses:
         "200": { description: "{link}" }
+  /api/v1/pools/{pool}/members/{member}/offer_founder:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Founder: offer your place to a member. Theirs once they accept"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/founder/withdraw:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Founder: take your offer back"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/founder/accept:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Take up a founder's place offered to you"
+      responses:
+        "204": { description: Done }
   /api/v1/pools/{pool}/rename:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }

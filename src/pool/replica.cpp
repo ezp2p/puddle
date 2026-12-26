@@ -122,7 +122,8 @@ Took Replica::judge(Event &e)
         static const char *const kinds[] = { "pool.create",  "pool.rename",    "member.join",    "member.keys",    "member.leave",
                                              "member.remove", "member.ban",    "member.unban",   "auth.add",       "auth.remove",
                                              "channel.create", "channel.rename", "channel.delete", "seeder.on",    "seeder.off",
-                                             "node.add",      "node.remove",    "key.new",        "key.grant" };
+                                             "node.add",      "node.remove",    "key.new",        "key.grant",
+                                             "founder.offer", "founder.withdraw", "founder.accept" };
         if (std::none_of(std::begin(kinds), std::end(kinds), [&](const char *k) { return e.type == k; }))
             return Took::Refused;
         /* what it follows has to be here first */
@@ -175,6 +176,11 @@ Took Replica::judge(Event &e)
         } else if (e.type == "pool.rename" || e.type == "channel.rename") {
             if (!sealed(e))
                 return Took::Refused;
+        } else if (e.type == "founder.withdraw" || e.type == "founder.accept") {
+            if (!hex64(e.get("offer")))
+                return Took::Refused;
+            if (!events_.count(e.get("offer")))
+                return Took::Later;
         } else if (e.type == "key.new") {
             std::string prev;
             if (!hex64(e.get("k")) || (json_get_raw(e.text, "prev", &prev) && json_items(prev).size() > PREV_MAX))
@@ -261,7 +267,7 @@ std::set<std::string> Replica::ancestors(const std::string &event_id) const
 static bool auth_only(const std::string &type)
 {
     return type != "pool.create" && type != "member.join" && type != "member.leave" && type != "member.keys" &&
-           type != "seeder.on" && type != "seeder.off";
+           type != "seeder.on" && type != "seeder.off" && type != "founder.accept";
 }
 
 /* The admin log, folded so that every event comes after those it follows, and otherwise in (ts, id) order: an event counts
@@ -308,6 +314,8 @@ void Replica::fold()
         std::vector<std::string> exits;
         std::map<std::string, int> invite_used;
         std::set<std::string> seated; /* founders who have joined: leaving gives it up */
+        std::map<std::string, Offer> offered; /* every offer that counted, by its event */
+        std::map<std::string, std::vector<std::string>> closers; /* founder -> their offers and withdrawals */
         uint32_t appointed = 0;
         auto find = [&](const std::string &id) -> Member * {
             auto it = s.members.find(id);
@@ -382,6 +390,33 @@ void Replica::fold()
             }
             if (!me || !me->in || (auth_only(t) && !me->auth))
                 continue;
+            if (t == "founder.accept") {
+                /* it stands unless whoever takes it up had seen it withdrawn, or another offer made in its place. So the old
+                 * founder can't take it back by dating something earlier: that is undone below, as for a removal */
+                auto o = offered.find(e.get("offer"));
+                if (o == offered.end() || o->second.to != e.sender || me->founder)
+                    continue;
+                Member *from = find(o->second.from);
+                if (!from || !from->founder)
+                    continue;
+                std::set<std::string> knew = ancestors(e.id);
+                const std::vector<std::string> &later = closers[o->second.from];
+                if (!knew.count(o->first) || std::any_of(later.begin(), later.end(), [&](const std::string &x) {
+                        return x != o->first && knew.count(x) && ancestors(x).count(o->first);
+                    }))
+                    continue;
+                from->founder = false; /* still an Auth Puddle, now below the founders */
+                from->rank = { ++appointed };
+                me->founder = me->auth = true;
+                me->rank.clear();
+                s.founders.erase(o->second.from);
+                s.founders.insert(e.sender);
+                seated.insert(e.sender);
+                s.offers.erase(o->second.from);
+                s.offers.erase(e.sender);
+                removals.push_back({ e.id, o->second.from, false });
+                continue;
+            }
             std::string who = e.get("member");
             Member *target = who.empty() ? nullptr : find(who);
             /* over an Auth Puddle only from above; nobody is above a founder */
@@ -391,6 +426,19 @@ void Replica::fold()
                     if (me->auth)
                         removals.push_back({ e.id, e.sender, false });
                     exit_pool(*me, e);
+                }
+            } else if (t == "founder.offer") {
+                if (me->founder && target && target->in && !target->founder) {
+                    offered[e.id] = { e.id, e.sender, who };
+                    closers[e.sender].push_back(e.id);
+                    s.offers[e.sender] = offered[e.id];
+                }
+            } else if (t == "founder.withdraw") {
+                if (me->founder) {
+                    closers[e.sender].push_back(e.id);
+                    auto open = s.offers.find(e.sender);
+                    if (open != s.offers.end() && open->second.event == e.get("offer"))
+                        s.offers.erase(open);
                 }
             } else if (t == "seeder.on") {
                 me->address = e.get("address");
@@ -458,6 +506,12 @@ void Replica::fold()
                         s.grants.push_back(std::move(gr));
                 }
             }
+        }
+
+        for (auto it = s.offers.begin(); it != s.offers.end();) {
+            auto from = s.members.find(it->second.from), to = s.members.find(it->second.to);
+            bool live = from != s.members.end() && from->second.founder && to != s.members.end() && to->second.in;
+            it = live ? std::next(it) : s.offers.erase(it);
         }
 
         std::set<std::string> undo;

@@ -455,6 +455,62 @@ static void founders(void)
     }
 }
 
+/* a founder's place handed to someone who came later */
+static void hand_over(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get() };
+    std::string pool = a->peer->create("Handed on"), why, got;
+    CHECK(a->peer->seed(pool, a->address));
+    for (Sim *s : { b.get(), c.get() }) {
+        CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+        CHECK(s->peer->seed(pool, s->address));
+        run(all, 2);
+    }
+    auto founder = [&](Sim &at, const Sim &who) {
+        bool yes = false;
+        at.peer->with(pool, [&](Replica &r) { yes = r.state().members.at(who.signer.id).founder; });
+        return yes;
+    };
+    CHECK(!b->peer->offer_founder(pool, c->signer.id)); /* not theirs to offer */
+    CHECK(!b->peer->accept_founder(pool));
+
+    /* offered and taken back: nothing to accept */
+    CHECK(a->peer->offer_founder(pool, b->signer.id));
+    run(all, 3);
+    CHECK(a->peer->withdraw_founder(pool));
+    run(all, 3);
+    CHECK(!b->peer->accept_founder(pool));
+
+    /* offered to B, then to C instead: only C can */
+    CHECK(a->peer->offer_founder(pool, b->signer.id));
+    CHECK(a->peer->offer_founder(pool, c->signer.id));
+    run(all, 3);
+    CHECK(!b->peer->accept_founder(pool));
+    CHECK(founder(*a, *a) && !founder(*a, *c)); /* nothing moves until it is taken up */
+
+    /* C takes it while A is away; what A does not knowing, or dating it back, is undone */
+    a->up = false;
+    CHECK(c->peer->accept_founder(pool));
+    CHECK(a->peer->act(pool, "auth.add", member(*b)));
+    CHECK(a->peer->offer_founder(pool, b->signer.id));
+    a->up = true;
+    run(all, 5);
+    for (Sim *s : all) {
+        CHECK(founder(*s, *c) && !founder(*s, *a) && !founder(*s, *b));
+        CHECK(is_auth(*s, pool, *a) && !is_auth(*s, pool, *b));
+        CHECK(digest(*s, pool) == digest(*a, pool));
+    }
+    CHECK(!b->peer->accept_founder(pool));
+
+    /* the old founder is an Auth Puddle like any other now */
+    CHECK(c->peer->act(pool, "auth.remove", member(*a)));
+    run(all, 3);
+    CHECK(!is_auth(*a, pool, *a) && founder(*b, *c));
+}
+
 /* sealed: only members read, and one who has gone reads nothing written after */
 static void sealed(void)
 {
@@ -887,6 +943,7 @@ int main(void)
     friends_pool();
     admins();
     founders();
+    hand_over();
     sealed();
     files();
     any_order();
