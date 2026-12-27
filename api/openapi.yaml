@@ -160,7 +160,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: founders, channels, members (founder, auth), pool nodes (never a member's address)"
+      summary: "One Pool: me (our id), founders, channels, members (founder, auth), pool nodes (never a member's address)"
       responses:
         "200": { description: OK }
   /api/v1/pools/{pool}/invite:
@@ -288,6 +288,16 @@ paths:
       summary: The newest 100 messages
       responses:
         "200": { description: "{messages: [{id, sender, ts, body, ref, files: [{blob, name, mime, size, here}]}]}; {locked: true} in place of the words for one we hold no key for" }
+  /api/v1/pools/{pool}/channels/{channel}/messages/before/{message}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+      - { name: message, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: The 100 messages before one
+      responses:
+        "200": { description: "As .../messages; empty when there are none, or that message isn't in the channel" }
   /api/v1/pools/{pool}/channels/{channel}/send:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }

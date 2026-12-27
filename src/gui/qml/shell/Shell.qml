@@ -75,8 +75,9 @@ Pane {
         }
     }
     readonly property var ponds: chats.ponds
+    readonly property var pools: chats.pools
     readonly property bool wide: width >= Theme.wideBreakpoint
-    // "home" (nothing open), "chat", "pond" (a Pond's channel) or "log" (the settings, for now)
+    // "home" (nothing open), "chat", "pond" (a Pond's channel), "pool" (a Pool's) or "log" (the settings, for now)
     property string page: "home"
     // the side panel (members, or the person's profile): beside the conversation when the window is wide enough, a drawer over it when not
     property bool showContext: true
@@ -89,7 +90,7 @@ Pane {
         else contextDrawer.open()
     }
     // the side panel: a friend's profile or a group's members, or a Pond's members; none beside a conversation through a Pond (its banner says what there is to say)
-    readonly property bool contextWanted: (page === "chat" && chats.current !== "" && !chats.currentIsPondDm) || (page === "pond" && ponds.current !== "")
+    readonly property bool contextWanted: (page === "chat" && chats.current !== "" && !chats.currentIsPondDm) || (page === "pond" && ponds.current !== "") || (page === "pool" && pools.current !== "")
     // the conversations: beside the page when wide, a drawer over it when narrow
     readonly property bool sidebarOpen: wide ? showSidebar : sidebarDrawer.opened
     function toggleSidebar() {
@@ -111,6 +112,7 @@ Pane {
     function showCard(item, id) { profileCard.showFor(item, cardFor(id)) }
     function personMenuAt(item, x, y, id) { personMenu.anchor = item; personMenu.popup(item, x, y, cardFor(id)) }
     function openPond(id) { sidebarDrawer.close(); chats.close(); ponds.open(id); page = "pond" }
+    function openPool(id) { sidebarDrawer.close(); chats.close(); pools.open(id); page = "pool" }
     function joinPond() { sidebarDrawer.close(); joinPondDialog.show() }
 
     // theme.yaml: the owner's colours and sizes
@@ -165,6 +167,14 @@ Pane {
         function onGroupCreated(id) { shell.openChat(id, "group") }
         function onGroupRemoved(name) { toast.show(qsTr("You were removed from “%1”.").arg(name)) }
         function onPondDmOpened(id) { shell.openChat(id, "pond_dm") }
+    }
+    Connections {
+        target: shell.pools
+        function onFailed(what) { toast.show(what) }
+        function onJoined(id) { shell.openPool(id) }
+        function onInviteMade(link) { poolDialogs.showInvite(link) }
+        function onNeedAddress() { poolDialogs.askAddress() }
+        function onCurrentChanged() { if (shell.page === "pool" && shell.pools.current === "") shell.goHome() }
     }
     Connections {
         target: shell.ponds
@@ -273,6 +283,15 @@ Pane {
                 onToggleSidebar: shell.toggleSidebar()
                 onToggleContext: shell.toggleContext()
             }
+            PoolPage {
+                anchors.fill: parent
+                visible: shell.page === "pool"
+                chats: shell.chats
+                sidebarShown: shell.sidebarOpen
+                contextShown: shell.contextVisible
+                onToggleSidebar: shell.toggleSidebar()
+                onToggleContext: shell.toggleContext()
+            }
             ChatPage {
                 people: shell
                 video: shell.backend.video
@@ -327,7 +346,7 @@ Pane {
     Component {
         id: sidebarPanel
         Card {
-            function step(delta) { if (shell.page === "pond") pondSidebar.step(delta); else sidebar.step(delta) }
+            function step(delta) { if (shell.page === "pond") pondSidebar.step(delta); else if (shell.page === "pool") poolSidebar.step(delta); else sidebar.step(delta) }
 
             Rectangle { x: Theme.railWidth; width: 1; height: parent.height; color: Theme.hairline }
 
@@ -342,7 +361,7 @@ Pane {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 44
                     height: 44
-                    readonly property bool active: shell.page !== "chat" && shell.page !== "pond"   // the empty page, or the settings
+                    readonly property bool active: shell.page !== "chat" && shell.page !== "pond" && shell.page !== "pool" // the empty page, or the settings
                     radius: active ? 16 : 22
                     color: active || homeHover.hovered ? Theme.accent : Theme.tint(Theme.text, Theme.selected)
                     Behavior on radius { NumberAnimation { duration: 120 } }
@@ -455,6 +474,44 @@ Pane {
                                       : pondIcon.model.name
                     }
                 }
+                // the Pools we are in, which look as Ponds do
+                Repeater {
+                    model: shell.pools.list
+                    delegate: Rectangle {
+                        id: poolIcon
+                        required property var model
+                        readonly property bool open: shell.page === "pool" && shell.pools.current === model.id
+                        objectName: "pool_" + model.name
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 44
+                        height: 44
+                        radius: open || poolHover.hovered ? 16 : 22
+                        Behavior on radius { NumberAnimation { duration: 120 } }
+                        color: open || poolHover.hovered ? Theme.accent : Theme.tint(Theme.text, Theme.selected)
+                        opacity: model.member ? 1 : 0.5
+                        Accessible.role: Accessible.Button
+                        Accessible.name: model.name
+                        Accessible.onPressAction: shell.openPool(model.id)
+                        Label {
+                            anchors.centerIn: parent
+                            text: String(poolIcon.model.name).split(/\s+/).filter(w => w.length).slice(0, 3).map(w => w.charAt(0)).join("")
+                            font.bold: true
+                            font.pixelSize: 15
+                            color: poolIcon.open || poolHover.hovered ? "white" : Theme.text
+                        }
+                        Rectangle {
+                            visible: poolIcon.open
+                            x: -10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 4; height: 32; radius: 2
+                            color: Theme.text
+                        }
+                        HoverHandler { id: poolHover }
+                        TapHandler { onTapped: shell.openPool(poolIcon.model.id) }
+                        ToolTip.visible: poolHover.hovered
+                        ToolTip.text: poolIcon.model.member ? poolIcon.model.name : qsTr("%1 (no longer a member)").arg(poolIcon.model.name)
+                    }
+                }
                 Rectangle {
                     objectName: "joinPondRailButton"
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -464,13 +521,13 @@ Pane {
                     Behavior on radius { NumberAnimation { duration: 120 } }
                     color: joinHover.hovered ? Theme.primary : Theme.tint(Theme.text, Theme.hover)
                     Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Join a Pond")
+                    Accessible.name: qsTr("Join a Pond or Pool")
                     Accessible.onPressAction: shell.joinPond()
                     Icon { anchors.centerIn: parent; glyph: "plus"; size: 22; color: joinHover.hovered ? "white" : Theme.primary }
                     HoverHandler { id: joinHover }
                     TapHandler { onTapped: shell.joinPond() }
                     ToolTip.visible: joinHover.hovered
-                    ToolTip.text: qsTr("Join a Pond")
+                    ToolTip.text: qsTr("Join a Pond or Pool")
                 }
             }
 
@@ -494,12 +551,29 @@ Pane {
                                                    qsTr("You will need a new invite to join again. What your Puddle kept of it is forgotten."),
                                                    qsTr("Leave Pond"), () => shell.ponds.leave(shell.ponds.current))
             }
+            PoolSidebar {
+                id: poolSidebar
+                visible: shell.page === "pool"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.railWidth + 1
+                anchors.right: parent.right
+                chats: shell.chats
+                onInviteRequested: shell.pools.invite()
+                onNewChannelRequested: poolDialogs.newChannel()
+                onRenameRequested: poolDialogs.rename()
+                onAboutRequested: poolDialogs.about()
+                onLeaveRequested: leaveConfirm.ask(qsTr("Leave %1?").arg(shell.pools.currentName),
+                                                   qsTr("You will need a new invite to join again. What your Puddle kept of it is forgotten."),
+                                                   qsTr("Leave Pool"), () => shell.pools.leave())
+            }
             Sidebar {
                 id: sidebar
                 video: shell.backend.video
                 view: videoView
                 onVoiceOpenRequested: shell.goToVoiceOrCall()
-                visible: shell.page !== "pond"
+                visible: shell.page !== "pond" && shell.page !== "pool"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
@@ -541,7 +615,16 @@ Pane {
         id: contextPanel
         Loader {
             anchors.fill: parent
-            sourceComponent: shell.page === "pond" ? pondMembers : conversationContext
+            sourceComponent: shell.page === "pond" ? pondMembers : shell.page === "pool" ? poolMembers : conversationContext
+        }
+    }
+    Component {
+        id: poolMembers
+        PoolMembers {
+            pools: shell.pools
+            chats: shell.chats
+            closable: !shell.contextInline
+            onCloseRequested: contextDrawer.close()
         }
     }
     Component {
@@ -590,6 +673,7 @@ Pane {
     ConfirmDialog { id: leaveConfirm }
     JoinPondDialog { id: joinPondDialog; chats: shell.chats }
     PondSettings { id: pondSettings; chats: shell.chats }
+    PoolDialogs { id: poolDialogs; chats: shell.chats }
 
     ProfileCard {
         id: profileCard

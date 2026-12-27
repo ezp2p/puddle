@@ -46,6 +46,18 @@ or looks like it conflicts with this list, ask rather than guess.
   else, with the verb in the path (`dm/delete`, `user/unblock`). No PUT, PATCH, DELETE or HEAD in
   the specs.
 
+## Upgrades
+
+Nobody recreates a Pool or a Pond to update. Every release, dev builds included, opens what the one before it wrote and
+goes on working in the same Pools and Ponds as those still on it (the wiki's `puddle/design/upgrades`).
+
+- Changing a format (the data folder, a Pool's record or events, the Pool routes, the Pond database or protocol) means: a
+  way up from every earlier version, and a line in the table on that wiki page.
+- The data folder: `storage/migrate.h`. Pools: `tests/fixtures/pools/` holds data earlier builds wrote, which `pools_test`
+  must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its `db.cpp`.
+- Events and Pool records are never rewritten (they are signed): new code reads old ones, and an event of a kind a build
+  doesn't know is kept and passed on.
+
 ## Where things are
 
 - The Puddle is C++20 (C-callable headers), in layers under `src/`; every include names its folder (`"core/identity.h"`).

@@ -12,6 +12,7 @@
 #include "jsonlistmodel.h"
 #include "callmodel.h"
 #include "ponds.h"
+#include "pools.h"
 
 // What the window shows, kept fresh from the owner API of our own Puddle: the people (friends and requests), the
 // conversations with their unread counts, and the messages of the chat that is open. All of it is read over the
@@ -65,6 +66,7 @@ class Chats : public QObject {
     Q_PROPERTY(qint64 pairingExpires READ pairingExpires NOTIFY pairingChanged)  // UTC ms
     Q_PROPERTY(QString problem READ problem NOTIFY connectedChanged)             // a phone: why the Puddle's answers are not believed, "" if they are
     Q_PROPERTY(QObject *ponds READ ponds CONSTANT)                  // the Ponds we are in, and the one that is open (ponds.h)
+    Q_PROPERTY(QObject *pools READ pools CONSTANT)                  // the Pools we are in, and the one that is open (pools.h)
     Q_PROPERTY(QObject *calls READ calls CONSTANT)                  // the call going on (callmodel.h)
 public:
     explicit Chats(QObject *parent = nullptr);
@@ -154,6 +156,7 @@ public:
     bool connected() const { return connected_; }
     ApiClient *api() { return &api_; }
     QObject *ponds() { return &ponds_; }
+    QObject *pools() { return &pools_; }
     Ponds *pondList() { return &ponds_; }
     QObject *calls() { return &calls_; }
     Calls *callModel() { return &calls_; }
@@ -165,8 +168,8 @@ public:
     void setInterval(int ms) { timer_.setInterval(ms); }
     // Ask the Puddle nothing more (the app is going away), or start asking again. A phone's call ends with it: its Puddle
     // ends a call whose phone has gone quiet.
-    void pause() { timer_.stop(); ponds_.stop(); calls_.stop(); }
-    void resume() { timer_.start(); ponds_.start(); calls_.start(); }
+    void pause() { timer_.stop(); ponds_.stop(); pools_.stop(); calls_.stop(); }
+    void resume() { timer_.start(); ponds_.start(); pools_.start(); calls_.start(); }
     bool peopleLoaded() const { return peopleLoaded_; } // the first list has come: requests after this are new
     void setPageSize(int n) { pageSize_ = n; } // how many of a list to ask for at a time (for tests; the Puddle caps it at 100 or 200)
 
@@ -337,6 +340,7 @@ private:
 
     ApiClient api_;
     Ponds ponds_{ &api_ };
+    Pools pools_{ &api_ };
     Calls calls_{ &api_ };
     QTimer timer_;
     JsonListModel people_, conversations_, messages_, blocked_, dmBlocks_, profiles_, invites_, members_, sidebar_, devices_;

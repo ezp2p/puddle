@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -942,8 +943,141 @@ static void real_puddles(void)
     std::filesystem::remove_all(root);
 }
 
-int main(void)
+/* ---- upgrades: a Pool written by an earlier build still opens (the wiki's puddle/design/upgrades) ----
+ *
+ * tests/fixtures/pools/<name> is a data folder as some build left it, with expected.txt: what that build saw in it. Every one
+ * of them has to read the same with this build. They are never rewritten: a change of format adds one, made with
+ * `pools_test --write-fixture tests/fixtures/pools/<name>`. */
+
+static std::string seen_in(Peer &p, const std::string &pool)
 {
+    std::string out;
+    p.with(pool, [&](Replica &r) {
+        out += "name " + p.name(pool, r.state().name) + "\n";
+        out += "members " + std::to_string(r.state().members.size()) + " founders " + std::to_string(r.state().founders.size()) + "\n";
+        for (const auto &[id, sealed_name] : r.state().channels) {
+            out += "channel " + p.name(pool, sealed_name) + "\n";
+            for (const Event *e : r.log(id)) {
+                Content m;
+                if (e->type != "message")
+                    continue;
+                out += "  " + (p.read(pool, *e, &m) ? m.body : std::string("(locked)"));
+                for (const FileRef &f : m.files)
+                    out += " [" + f.name + " " + std::to_string(f.size) + (p.have_file(pool, f.blob) ? " here]" : " away]");
+                out += "\n";
+            }
+        }
+        for (const std::string &log : r.logs())
+            out += "hash " + r.log_hash(log) + "\n";
+    });
+    return out;
+}
+
+static void write_fixture(const std::string &dir)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    std::filesystem::create_directories(dir);
+    char err[200] = "";
+    puddle_storage *st = puddle_storage_open_files(dir.c_str(), err, sizeof err);
+    puddle_store *store = puddle_store_open_with(st, dir.c_str(), err, sizeof err);
+    auto a = sim(net, ends), b = sim(net, ends);
+    Options o;
+    o.now_ms = [] { return clock_ms; };
+    a->peer = std::make_unique<Peer>(a->signer, *ends[0], store, st, o);
+    std::string pool = a->peer->create("Kept"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(a->peer->add_channel(pool, "plans"));
+    std::vector<Sim *> all{ a.get(), b.get() };
+    run(all, 3);
+    CHECK(b->peer->message(pool, general, "from a member", "", nullptr, {}));
+    FileRef f;
+    f.name = "note.txt";
+    f.mime = "text/plain";
+    bool done = false;
+    CHECK(a->peer->add_file(pool, [&](void *buf, size_t) {
+        if (done)
+            return 0L;
+        done = true;
+        memcpy(buf, "keep me\n", 8);
+        return 8L;
+    }, &f));
+    CHECK(a->peer->message(pool, general, "with a file", "", nullptr, { f }));
+    run(all, 3);
+    std::string expected = a->signer.id + "\n" + pool + "\n" + seen_in(*a->peer, pool);
+    a->peer.reset();
+    FILE *out = fopen((dir + "/expected.txt").c_str(), "w");
+    fwrite(expected.data(), 1, expected.size(), out);
+    fclose(out);
+    puddle_store_close(store);
+    puddle_storage_close(st);
+}
+
+static void upgrades(void)
+{
+    int found = 0;
+    for (const auto &entry : std::filesystem::directory_iterator(PUDDLE_POOL_FIXTURES)) {
+        char tmp[] = "/tmp/puddle-pool-old-XXXXXX";
+        std::string dir = mkdtemp(tmp), expected, me, pool;
+        std::filesystem::copy(entry.path(), dir, std::filesystem::copy_options::recursive);
+        std::ifstream in(dir + "/expected.txt");
+        std::getline(in, me);
+        std::getline(in, pool);
+        expected.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        char err[200] = "";
+        puddle_storage *st = puddle_storage_open_files(dir.c_str(), err, sizeof err);
+        puddle_store *store = puddle_store_open_with(st, dir.c_str(), err, sizeof err);
+        {
+            Net net;
+            End end;
+            Signer who;
+            who.id = me;
+            Peer p(who, end, store, st, Options());
+            std::string seen = seen_in(p, pool);
+            CHECK(seen == expected);
+            if (seen != expected)
+                fprintf(stderr, "%s reads as:\n%s", entry.path().c_str(), seen.c_str());
+        }
+        puddle_store_close(store);
+        puddle_storage_close(st);
+        std::filesystem::remove_all(dir);
+        found++;
+    }
+    CHECK(found > 0);
+}
+
+/* a kind of event from a newer build is kept and followed, and changes nothing */
+static void newer_events(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends);
+    std::string pool = a->peer->create("Later");
+    std::string general = channel_of(*a, pool);
+    a->peer->with(pool, [&](Replica &r) {
+        std::string head;
+        for (const Event *e : r.log(pool))
+            head = e->id;
+        std::string before = r.state().channels.begin()->first;
+        std::string text = build_event("colour.set", pool, pool, a->signer.id, clock_ms + 1, ",\"seen\":[\"" + head + "\"]");
+        CHECK(r.add(text, sign_text(a->signer, EVENT_DOMAIN, text)) == Took::New);
+        text = build_event("poll", pool, general, a->signer.id, clock_ms + 2, "");
+        CHECK(r.add(text, sign_text(a->signer, EVENT_DOMAIN, text)) == Took::New);
+        CHECK(r.state().channels.begin()->first == before);
+    });
+    CHECK(bodies(*a, pool, general).empty());
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && std::string(argv[1]) == "--write-fixture") {
+        write_fixture(argv[2]);
+        return failures != 0;
+    }
+    newer_events();
+    upgrades();
     friends_pool();
     admins();
     founders();

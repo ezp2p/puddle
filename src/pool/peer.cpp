@@ -15,6 +15,9 @@ static constexpr int64_t AHEAD_MS = 5 * 60 * 1000; /* how far in the future an e
 static constexpr size_t HAVE_PREFIX = 16;          /* hex digits of an id that stand for it in a pull */
 static constexpr size_t PUSH_MAX = 100;
 static const char *const COLLECTION = "pools";
+/* The version of a Pool's record, below. Raise it when the record changes shape, read every older one (the wiki's
+ * puddle/design/upgrades), and add a fixture to tests/fixtures/pools. */
+static const int64_t RECORD_VERSION = 1;
 
 using Lock = std::lock_guard<std::recursive_mutex>;
 
@@ -73,6 +76,12 @@ Peer::Peer(Signer me, Transport &net, puddle_store *store, puddle_storage *stora
             std::string rec(data, len), boot;
             if (!pp_id_valid(key))
                 return 0;
+            int64_t v = 1; /* records from before there was a number are version 1 */
+            json_get_int(rec, "v", &v);
+            if (v > RECORD_VERSION) { /* left as it is, for the newer Puddle that wrote it */
+                puddle_log(PUDDLE_LOG_WARN, "pool %.12s: kept by a newer Puddle than this one; update to see it", key);
+                return 0;
+            }
             Held &h = p->pools_[key];
             h.replica = std::make_unique<Replica>(key, p->store_);
             if (json_get_raw(rec, "seeders", &boot))
@@ -105,7 +114,7 @@ void Peer::save(const std::string &pool)
     Held *h = held(pool);
     if (!h || !storage_)
         return;
-    std::string rec = "{\"seeders\":[";
+    std::string rec = "{\"v\":" + std::to_string(RECORD_VERSION) + ",\"seeders\":[";
     for (size_t i = 0; i < h->boot.size(); i++)
         rec += (i ? "," : "") + remote_json(h->boot[i]);
     rec += "],\"keys\":[";

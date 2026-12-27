@@ -1,0 +1,118 @@
+#pragma once
+
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMap>
+#include <QObject>
+#include <QSet>
+#include <QTimer>
+#include <functional>
+
+#include "apiclient.h"
+#include "jsonlistmodel.h"
+
+// The Pools the owner is in (ezp2p/puddle#64), for the rail, and the one that is open: its channels and members, and the
+// messages of the open channel. Read from the owner API (/api/v1/pools), which answers from what our Puddle holds of each
+// Pool. It has no version number to ask after, so what is open is read again every second and a half.
+class Pools : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QObject *list READ list CONSTANT)         // the rail: id, name, member, auth, seeding
+    Q_PROPERTY(QObject *channels READ channels CONSTANT) // of the open Pool: id, name
+    Q_PROPERTY(QObject *members READ members CONSTANT)   // of the open Pool: id, name, isMe, founder, auth, banned, seeding, group
+    // the open channel, oldest first: id, author, name, avatar, text, files, ts, mine, locked, grouped, dayStart
+    Q_PROPERTY(QObject *messages READ messages CONSTANT)
+    Q_PROPERTY(QString current READ current NOTIFY currentChanged) // the open Pool's id, "" for none
+    Q_PROPERTY(QString currentName READ currentName NOTIFY infoChanged)
+    Q_PROPERTY(QString myId READ myId NOTIFY infoChanged)
+    Q_PROPERTY(bool isMember READ isMember NOTIFY infoChanged)
+    Q_PROPERTY(bool isAuth READ isAuth NOTIFY infoChanged)       // we administer it
+    Q_PROPERTY(bool isFounder READ isFounder NOTIFY infoChanged)
+    Q_PROPERTY(bool seeding READ seeding NOTIFY infoChanged)
+    Q_PROPERTY(bool keepFiles READ keepFiles NOTIFY infoChanged)
+    Q_PROPERTY(QString channel READ channel NOTIFY channelChanged)
+    Q_PROPERTY(QString channelName READ channelName NOTIFY channelChanged)
+    Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY hasOlderChanged)
+    Q_PROPERTY(bool joining READ joining NOTIFY joiningChanged)
+public:
+    explicit Pools(ApiClient *api, QObject *parent = nullptr);
+
+    QObject *list() { return &list_; }
+    QObject *channels() { return &channels_; }
+    QObject *members() { return &members_; }
+    QObject *messages() { return &messages_; }
+    QString current() const { return current_; }
+    QString currentName() const { return info_.value("name").toString(); }
+    QString myId() const { return info_.value("me").toString(); }
+    bool isMember() const { return info_.value("member").toBool(); }
+    bool isAuth() const { return info_.value("auth").toBool(); }
+    bool isFounder() const { return info_.value("founders").toArray().contains(myId()); }
+    bool seeding() const { return info_.value("seeding").toBool(); }
+    bool keepFiles() const { return info_.value("keep_files").toBool(); }
+    QString channel() const { return channel_; }
+    QString channelName() const { return channelName_; }
+    bool hasOlder() const { return hasOlder_; }
+    bool joining() const { return joining_; }
+
+    // how someone is named: what the owner's chats know them as (a Pool itself carries no profiles)
+    void setNameOf(std::function<QString(const QString &)> f) { nameOf_ = std::move(f); }
+    void start() { timer_.start(); refresh(); }
+    void stop() { timer_.stop(); }
+    void setInterval(int ms) { timer_.setInterval(ms); }
+
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void open(const QString &poolId);
+    Q_INVOKABLE void openChannel(const QString &channelId);
+    Q_INVOKABLE void close();
+    Q_INVOKABLE void create(const QString &name); // joined(id) once made
+    Q_INVOKABLE void join(const QString &link);   // joined(id), or joinFailed(why)
+    Q_INVOKABLE void leave();
+    Q_INVOKABLE void invite();                    // inviteMade(link); needs us to seed
+    Q_INVOKABLE void setSeeding(bool on, const QString &address = QString()); // needAddress() when we have none to give
+    Q_INVOKABLE void setKeepFiles(bool on);
+    Q_INVOKABLE void createChannel(const QString &name);
+    Q_INVOKABLE void rename(const QString &name);
+    // `what`: remove, ban, unban, add_auth, remove_auth, add_founder
+    Q_INVOKABLE void memberAct(const QString &memberId, const QString &what);
+    Q_INVOKABLE void send(const QString &text);
+    Q_INVOKABLE QString sendPath() const; // the open channel's send route (for sending files)
+    Q_INVOKABLE void deleteMessage(const QString &messageId);
+    Q_INVOKABLE void loadOlder();
+    Q_INVOKABLE void fetchFile(const QString &messageId, const QString &blob);
+    Q_INVOKABLE QString nameOf(const QString &memberId) const;
+
+signals:
+    void currentChanged();
+    void infoChanged();
+    void channelChanged();
+    void hasOlderChanged();
+    void joiningChanged();
+    void joined(const QString &poolId);
+    void joinFailed(const QString &why);
+    void inviteMade(const QString &link);
+    void needAddress();
+    void failed(const QString &what);
+
+private:
+    QString base() const; // "/api/v1/pools/<current>"
+    void post(const QString &path, const QJsonObject &body, const QString &failure);
+    void refreshList();
+    void refreshInfo();
+    void refreshMessages();
+    void take(const QJsonArray &page, bool newest);
+    void rebuild();
+    void rebuildMembers();
+    void forgetMessages();
+
+    ApiClient *api_;
+    JsonListModel list_, channels_, members_, messages_;
+    QTimer timer_;
+    std::function<QString(const QString &)> nameOf_;
+    QString current_, channel_, channelName_;
+    QJsonObject info_;
+    QMap<QString, QJsonObject> have_;    // the channel's messages as they came, by (time, id)
+    QHash<QString, QString> files_;      // "pool/blob" -> the file's id among our own, once fetched
+    QSet<QString> wanted_;               // "message/blob" being fetched
+    bool hasOlder_ = false, joining_ = false, loadingOlder_ = false;
+    QHash<QString, QString> channelOf_;  // the channel last open in each Pool
+};

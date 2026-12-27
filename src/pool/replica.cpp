@@ -119,13 +119,8 @@ Took Replica::judge(Event &e)
         return Took::Refused;
 
     if (admin) {
-        static const char *const kinds[] = { "pool.create",  "pool.rename",    "member.join",    "member.keys",    "member.leave",
-                                             "member.remove", "member.ban",    "member.unban",   "auth.add",       "auth.remove",
-                                             "channel.create", "channel.rename", "channel.delete", "seeder.on",    "seeder.off",
-                                             "node.add",      "node.remove",    "key.new",        "key.grant",
-                                             "founder.add" };
-        if (std::none_of(std::begin(kinds), std::end(kinds), [&](const char *k) { return e.type == k; }))
-            return Took::Refused;
+        /* A kind this build doesn't know is from a newer one. It is kept, passed on and followed like any other, and changes
+         * nothing here (fold() passes over it), so those who haven't updated still keep up with those who have. */
         /* what it follows has to be here first */
         std::string seen, invite_seen;
         e.seen.clear();
@@ -183,15 +178,14 @@ Took Replica::judge(Event &e)
         return Took::New;
     }
 
-    if (e.type != "message" && e.type != "redact")
-        return Took::Refused;
+    /* a kind this build doesn't know is kept here too (above); only "message" is shown */
     if (!channels_seen_.count(e.log))
         return Took::Later;
     if (e.type == "message") {
         std::vector<std::pair<std::string, int64_t>> blobs;
         if (!sealed(e) || !blobs_of(e, &blobs))
             return Took::Refused;
-    } else {
+    } else if (e.type == "redact") {
         taken_back_[e.get("ref")].push_back(e.sender);
     }
     return Took::New;

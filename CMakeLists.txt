@@ -270,6 +270,8 @@ if(PUDDLE_BUILD_GUI)
       src/gui/app/jsonlistmodel.h
       src/gui/app/ponds.cpp
       src/gui/app/ponds.h
+      src/gui/app/pools.cpp
+      src/gui/app/pools.h
       src/gui/app/composer.cpp
       src/gui/app/composer.h
       src/gui/app/phone.cpp
@@ -386,6 +388,10 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/shell/PondShopPane.qml
         src/gui/qml/dialogs/NewConversationDialog.qml
         src/gui/qml/dialogs/JoinPondDialog.qml
+        src/gui/qml/dialogs/PoolDialogs.qml
+        src/gui/qml/shell/PoolMembers.qml
+        src/gui/qml/shell/PoolSidebar.qml
+        src/gui/qml/chat/PoolPage.qml
         src/gui/qml/dialogs/TrustPondDialog.qml
         src/gui/qml/dialogs/HandOverDialog.qml
         src/gui/qml/dialogs/ProfileDialog.qml
@@ -472,7 +478,7 @@ if(PUDDLE_BUILD_GUI)
     if(PUDDLE_BUILD_TESTS)
       # The first-run state machine, against the real core, with no window (needs the offscreen platform).
       add_executable(backend_test tests/backend_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h
-        src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h
+        src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/pools.cpp src/gui/app/pools.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h
         src/gui/app/phone.cpp src/gui/app/phone.h)
       target_include_directories(backend_test PRIVATE src/gui/app)
       target_sources(backend_test PRIVATE src/gui/app/callaudio.cpp src/gui/app/callaudio.h src/gui/app/callvideo.cpp src/gui/app/callvideo.h)
@@ -485,19 +491,19 @@ if(PUDDLE_BUILD_GUI)
 
       # The app's view of a Puddle (owner API over pinned TLS), against two real Puddles talking to each other.
       add_executable(chats_test tests/chats_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
-        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
+        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/pools.cpp src/gui/app/pools.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
       set_target_properties(chats_test PROPERTIES AUTOMOC ON)
       target_link_libraries(chats_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
       add_test(NAME chats COMMAND chats_test)
 
       # The app as a phone: pairing with a real Puddle, then using it as a thin client (docs/identity.md, "Devices").
       add_executable(phone_test tests/phone_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
-        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/phone.cpp src/gui/app/phone.h)
+        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/pools.cpp src/gui/app/pools.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/phone.cpp src/gui/app/phone.h)
       set_target_properties(phone_test PROPERTIES AUTOMOC ON)
       target_link_libraries(phone_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
       add_test(NAME phone COMMAND phone_test)
       add_executable(pondvoice_test tests/pondvoice_test.cpp src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h src/gui/app/apiclient.cpp src/gui/app/apiclient.h
-        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
+        src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/pools.cpp src/gui/app/pools.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h)
       set_target_properties(pondvoice_test PROPERTIES AUTOMOC ON)
       target_link_libraries(pondvoice_test PRIVATE puddle_service Qt6::Core Qt6::Gui Qt6::Network Qt6::Test)
       add_test(NAME pondvoice COMMAND pondvoice_test)
@@ -506,7 +512,7 @@ if(PUDDLE_BUILD_GUI)
 
       # The window, driven with real mouse and key events against two real Puddles.
       add_executable(ui_test tests/ui_test.cpp src/gui/app/backend.cpp src/gui/app/backend.h src/gui/app/chats.cpp src/gui/app/chats.h src/gui/app/markdown.cpp src/gui/app/markdown.h
-        src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/composer.cpp src/gui/app/composer.h
+        src/gui/app/apiclient.cpp src/gui/app/apiclient.h src/gui/app/jsonlistmodel.cpp src/gui/app/jsonlistmodel.h src/gui/app/ponds.cpp src/gui/app/ponds.h src/gui/app/pools.cpp src/gui/app/pools.h src/gui/app/callmodel.cpp src/gui/app/callmodel.h src/gui/app/callleg.cpp src/gui/app/callleg.h src/gui/app/composer.cpp src/gui/app/composer.h
         src/gui/app/phone.cpp src/gui/app/phone.h)
       set_target_properties(ui_test PROPERTIES AUTOMOC ON)
       target_include_directories(ui_test PRIVATE src/gui/app)
@@ -569,6 +575,7 @@ foreach(t http json seal backup levee store storage migrate account keyring file
 endforeach()
 add_executable(pools_test tests/pools_test.cpp)
 target_link_libraries(pools_test PRIVATE puddle_service)
+target_compile_definitions(pools_test PRIVATE PUDDLE_POOL_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures/pools")
 add_test(NAME pools COMMAND pools_test)
 add_executable(locked_test tests/locked_test.cpp)
 target_link_libraries(locked_test PRIVATE puddle_service)
