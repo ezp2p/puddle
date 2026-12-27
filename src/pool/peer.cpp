@@ -716,11 +716,28 @@ void Peer::rolled(const Key &pub)
                 !chain_keys(old, me_.id, &keys, &enc, &had) || seq <= had)
                 continue;
             std::vector<Remote> to = peers_of(h);
-            std::string text = build_event("member.keys", pool, pool, me_.id, stamp(h.replica->latest_admin()),
-                                           ",\"seen\":" + heads_json(*h.replica) + ",\"chain\":" + json_str(chain));
-            std::string sig = sign_text(me_, EVENT_DOMAIN, text);
-            if (h.replica->add(text, sig) == Took::New)
-                out.push_back({ pool, "{\"chain\":" + json_str(chain) + ",\"event\":" + text + ",\"sig\":" + json_str(sig) + "}", to });
+            /* First the list of what we signed with the keys before, then the change that ends them: it follows the list, so
+             * nobody has the one without the other (wiki protocol/pools, "Changing keys"). */
+            std::vector<std::string> mine;
+            for (const std::string &log : h.replica->logs())
+                if (log != pool)
+                    for (const Event *e : h.replica->log(log))
+                        if (e->sender == me_.id && e->key < (int)seq)
+                            mine.push_back(e->id);
+            auto say = [&](const std::string &type, const std::string &fields) {
+                std::string text = build_event(type, pool, pool, me_.id, stamp(h.replica->latest_admin()),
+                                               ",\"seen\":" + heads_json(*h.replica) + ",\"chain\":" + json_str(chain) + fields);
+                std::string sig = sign_text(me_, EVENT_DOMAIN, text);
+                if (h.replica->add(text, sig) == Took::New)
+                    out.push_back({ pool, "{\"chain\":" + json_str(chain) + ",\"event\":" + text + ",\"sig\":" + json_str(sig) + "}", to });
+            };
+            for (size_t at = 0; at < mine.size(); at += SEALED_MAX) {
+                std::string ids;
+                for (size_t i = at; i < mine.size() && i < at + SEALED_MAX; i++)
+                    ids += (ids.empty() ? "\"" : ",\"") + mine[i] + "\"";
+                say("member.sealed", ",\"ids\":[" + ids + "]");
+            }
+            say("member.keys", ",\"strict\":1");
         }
     }
     for (const Out &o : out) /* the seeders know only the old key: this route takes the chain as proof */
@@ -781,10 +798,10 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
         std::string text, sig;
         Event e;
         if (!json_get_raw(body, "event", &text) || !json_get(body, "sig", &sig) || !parse_event(text, sig, &e) ||
-            (e.type != "member.join" && e.type != "member.keys") || e.sender != sender || e.log != pool)
+            (e.type != "member.join" && e.type != "member.keys" && e.type != "member.sealed") || e.sender != sender || e.log != pool)
             return a;
         /* only what would count is kept: an invite used up or run out leaves nothing behind */
-        if (e.type == "member.keys" && !r.state().members.count(sender))
+        if (e.type != "member.join" && !r.state().members.count(sender))
             return a;
         if (e.type == "member.join" && !r.has(e.id)) {
             std::string invite, by, nonce;

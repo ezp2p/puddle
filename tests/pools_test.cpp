@@ -37,7 +37,13 @@ static int failures;
 static int64_t clock_ms = 1800000000000LL;
 
 struct Net;
+struct Keyring { /* what a member signs with now, the roll key that makes the next, and the chain so far */
+    Key seed{}, roll{};
+    unsigned char enc[32];
+    std::string chain, record;
+};
 struct Sim {
+    std::shared_ptr<Keyring> keys;
     Signer signer;
     Key seed{}, seal{};
     std::string address;
@@ -110,9 +116,12 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
     pp_ed25519_public(roll, rollpub);
     pp_sha256(rollpub, 32, next);
     pp_ed25519_public(s->seed.data(), s->signer.pub.data());
-    Key seed = s->seed;
-    s->signer.sign = [seed](const std::string &d, unsigned char sig[64]) {
-        return pp_ed25519_sign(seed.data(), d.data(), d.size(), sig) == 0;
+    s->keys = std::make_shared<Keyring>();
+    s->keys->seed = s->seed;
+    memcpy(s->keys->roll.data(), roll, 32);
+    auto ring = s->keys;
+    s->signer.sign = [ring](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(ring->seed.data(), d.data(), d.size(), sig) == 0;
     };
     if (node) {
         s->signer.id = node_id(s->signer.pub);
@@ -124,9 +133,12 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
         std::string record = "{\"type\":\"identity.inception\",\"seq\":0,\"signing\":\"" + b64(s->signer.pub.data(), 32) +
                              "\",\"encryption\":\"" + b64(enc, 32) + "\",\"next\":\"" + hex + "\",\"ts\":1800000000000}";
         unsigned char sig[64];
-        pp_ed25519_sign(seed.data(), record.data(), record.size(), sig);
+        pp_ed25519_sign(ring->seed.data(), record.data(), record.size(), sig);
         std::string chain = "{\"record\":" + record + ",\"sig\":\"" + b64(sig, 64) + "\"}\n";
-        s->signer.chain = [chain] { return chain; };
+        ring->chain = chain;
+        ring->record = record;
+        memcpy(ring->enc, enc, 32);
+        s->signer.chain = [ring] { return ring->chain; };
         s->signer.unseal = [sk](const std::string &info, const unsigned char e[32], const unsigned char ct[48], Key *out) {
             pp_hpke h;
             return pp_hpke_receiver(e, sk.data(), info.data(), info.size(), &h) == 0 &&
@@ -145,6 +157,38 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
     ends.push_back(std::move(end));
     net.at[s->address] = s.get();
     return s;
+}
+
+/* A new signing key, as a Puddle rolls it: the chain's next record. The old seed is handed back, as a thief would have it. */
+static Key roll(Sim &s)
+{
+    Keyring &k = *s.keys;
+    Key old = k.seed, seed, next_roll;
+    RAND_bytes(seed.data(), 32);
+    RAND_bytes(next_roll.data(), 32);
+    unsigned char pub[32], rollpub[32], nextpub[32], next[32], h[32];
+    pp_ed25519_public(seed.data(), pub);
+    pp_ed25519_public(k.roll.data(), rollpub);
+    pp_ed25519_public(next_roll.data(), nextpub);
+    pp_sha256(nextpub, 32, next);
+    pp_sha256(k.record.data(), k.record.size(), h);
+    char prev[65], hex[65];
+    pp_hex_encode(h, 32, prev);
+    pp_hex_encode(next, 32, hex);
+    std::string record = "{\"type\":\"identity.rotate\",\"seq\":1,\"prev\":\"" + std::string(prev) + "\",\"signing\":\"" + b64(pub, 32) +
+                         "\",\"encryption\":\"" + b64(k.enc, 32) + "\",\"next\":\"" + hex + "\",\"roll\":\"" + b64(rollpub, 32) +
+                         "\",\"ts\":1800000001000}";
+    unsigned char sig[64], sig_roll[64], sig_prev[64];
+    pp_ed25519_sign(seed.data(), record.data(), record.size(), sig);
+    pp_ed25519_sign(k.roll.data(), record.data(), record.size(), sig_roll);
+    pp_ed25519_sign(old.data(), record.data(), record.size(), sig_prev);
+    k.chain += "{\"record\":" + record + ",\"sig\":\"" + b64(sig, 64) + "\",\"sig_roll\":\"" + b64(sig_roll, 64) + "\",\"sig_prev\":\"" +
+               b64(sig_prev, 64) + "\"}\n";
+    k.seed = seed;
+    k.roll = next_roll;
+    memcpy(s.signer.pub.data(), pub, 32);
+    s.peer->rolled(s.signer.pub);
+    return old;
 }
 
 static std::string channel_of(Sim &s, const std::string &pool)
@@ -1048,6 +1092,62 @@ static void upgrades(void)
     CHECK(found > 0);
 }
 
+/* once a member has changed keys, the old one can do nothing more, and what it signed before still counts */
+static void old_keys(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    std::string pool = a->peer->create("Rolled"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    std::vector<Sim *> all{ a.get(), b.get() };
+    CHECK(b->peer->message(pool, general, "b before", "", nullptr, {}));
+    CHECK(a->peer->message(pool, general, "a before", "", nullptr, {}));
+    run(all, 3);
+
+    Signer thief = b->signer; /* b's and a's old keys, in someone else's hands */
+    Key b_old = roll(*b);
+    thief.sign = [b_old](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(b_old.data(), d.data(), d.size(), sig) == 0;
+    };
+    pp_ed25519_public(b_old.data(), thief.pub.data());
+    Signer a_thief = a->signer;
+    Key a_old = roll(*a);
+    a_thief.sign = [a_old](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(a_old.data(), d.data(), d.size(), sig) == 0;
+    };
+    pp_ed25519_public(a_old.data(), a_thief.pub.data());
+    run(all, 3);
+    CHECK(b->peer->message(pool, general, "b after", "", nullptr, {}));
+    run(all, 3);
+
+    a->peer->with(pool, [&](Replica &r) {
+        std::string victim, head = r.heads().at(0);
+        for (const Event *e : r.log(general))
+            if (e->sender == a->signer.id)
+                victim = e->id;
+        /* dated before the change: a message, taking back one of a's, and (as a, an admin) a channel */
+        std::string text = build_event("message", pool, general, b->signer.id, clock_ms - 100000, ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"");
+        r.add(text, sign_text(thief, EVENT_DOMAIN, text));
+        text = build_event("redact", pool, general, a->signer.id, clock_ms - 100000, ",\"ref\":\"" + victim + "\"");
+        r.add(text, sign_text(a_thief, EVENT_DOMAIN, text));
+        text = build_event("auth.add", pool, pool, a->signer.id, clock_ms - 100000, ",\"seen\":[\"" + head + "\"],\"member\":\"" + b->signer.id + "\"");
+        CHECK(r.add(text, sign_text(a_thief, EVENT_DOMAIN, text)) == Took::New);
+        CHECK(!r.state().members.at(b->signer.id).auth);
+    });
+    std::vector<std::string> want{ "b before", "a before", "b after" };
+    CHECK(bodies(*a, pool, general) == want);
+    CHECK(bodies(*b, pool, general) == want);
+    /* and a newcomer, who only ever hears of the new keys, reads what was said before them */
+    CHECK(c->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    all.push_back(c.get());
+    run(all, 3);
+    CHECK(bodies(*c, pool, general) == want);
+    CHECK(digest(*c, pool) == digest(*a, pool));
+}
+
 /* a kind of event from a newer build is kept and followed, and changes nothing */
 static void newer_events(void)
 {
@@ -1077,6 +1177,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     newer_events();
+    old_keys();
     upgrades();
     friends_pool();
     admins();

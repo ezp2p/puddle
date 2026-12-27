@@ -20,6 +20,7 @@ constexpr size_t BODY_MAX_BYTES = 16000;
 constexpr size_t SEEN_MAX = 64;    /* admin events one admin event says it follows */
 constexpr size_t GRANT_MAX = 100;  /* members one key.grant seals a key to */
 constexpr size_t PREV_MAX = 100;   /* older keys one key.new seals */
+constexpr size_t SEALED_MAX = 300; /* messages one member.sealed lists */
 constexpr size_t FILES_MAX = 10;   /* a message's */
 constexpr int64_t FILE_MAX = 2LL << 30; /* bytes of one file, sealed */
 
@@ -56,7 +57,8 @@ extern const char *const EVENT_DOMAIN;
 extern const char *const INVITE_DOMAIN;
 std::string sign_text(const Signer &s, const char *domain, const std::string &text);
 /* Is `sig` over `domain` and `text` by one of `keys`? */
-bool verify_text(const std::vector<Key> &keys, const char *domain, const std::string &text, const std::string &sig);
+bool verify_text(const std::vector<Key> &keys, const char *domain, const std::string &text, const std::string &sig,
+                 int *which = nullptr); /* and which of them */
 
 /* Every signing key a chain has had, oldest first, and the current encryption key. False unless the chain is valid and is
  * `id`'s. */
@@ -65,6 +67,7 @@ bool chain_keys(const std::string &chain, const std::string &id, std::vector<Key
 struct Event {
     std::string id, log, pool, sender, type, text, sig;
     int64_t ts = 0;
+    int key = 0; /* which of its sender's chain's keys signed it, once judged: 0 the first */
     std::vector<std::string> seen; /* an admin event's: those it follows */
     std::string get(const char *key) const
     {

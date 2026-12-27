@@ -102,7 +102,7 @@ bool Replica::learn(const std::string &member, const std::string &chain)
 Took Replica::judge(Event &e)
 {
     bool admin = e.log == pool_;
-    bool brings_chain = e.type == "pool.create" || e.type == "member.join" || e.type == "member.keys";
+    bool brings_chain = e.type == "pool.create" || e.type == "member.join" || e.type == "member.keys" || e.type == "member.sealed";
     std::vector<Key> keys;
     if (brings_chain) {
         Key enc;
@@ -115,7 +115,7 @@ Took Replica::judge(Event &e)
             return Took::Later;
         keys = it->second.all;
     }
-    if (!verify_text(keys, EVENT_DOMAIN, e.text, e.sig))
+    if (!verify_text(keys, EVENT_DOMAIN, e.text, e.sig, &e.key))
         return Took::Refused;
 
     if (admin) {
@@ -186,7 +186,7 @@ Took Replica::judge(Event &e)
         if (!sealed(e) || !blobs_of(e, &blobs))
             return Took::Refused;
     } else if (e.type == "redact") {
-        taken_back_[e.get("ref")].push_back(e.sender);
+        taken_back_[e.get("ref")].push_back(e.id);
     }
     return Took::New;
 }
@@ -287,7 +287,56 @@ void Replica::fold()
         std::string event, who;
         bool by_another;
     };
-    std::set<std::string> voided;
+    /* Keys that have been replaced. A member.keys marked "strict", signed by the newest key of the chain it brings, ends what
+     * older keys may do: of the admin events one signed, only those it follows count; of the messages, only those a
+     * "member.sealed" of the member's lists. An event's time says nothing (its author chooses it); what follows what, and what
+     * is listed, do. */
+    std::set<std::string> stale;
+    old_keys_.clear();
+    listed_.clear();
+    {
+        std::vector<const Event *> changes;
+        for (const Event *e : order) {
+            int64_t strict = 0;
+            std::vector<Key> keys;
+            Key enc;
+            uint64_t seq = 0;
+            if (e->type == "member.keys" && json_get_int(e->text, "strict", &strict) && strict == 1 &&
+                chain_keys(chain_of(*e), e->sender, &keys, &enc, &seq) && e->key == (int)keys.size() - 1 && e->key > 0)
+                changes.push_back(e);
+        }
+        std::stable_sort(changes.begin(), changes.end(), [](const Event *a, const Event *b) { return a->key > b->key; });
+        for (const Event *change : changes) {
+            if (stale.count(change->id))
+                continue;
+            int &level = old_keys_[change->sender];
+            level = std::max(level, change->key);
+            std::set<std::string> before = ancestors(change->id);
+            for (const Event *e : order) {
+                if (before.count(e->id) || e->id == change->id)
+                    continue;
+                if (e->sender == change->sender && e->key < change->key)
+                    stale.insert(e->id);
+                std::string invite, by;
+                int invite_key = 0;
+                auto k = keys_.find(change->sender);
+                if (e->type == "member.join" && k != keys_.end() && json_get_raw(e->text, "invite", &invite) &&
+                    json_get(invite, "by", &by) && by == change->sender &&
+                    verify_text(k->second.all, INVITE_DOMAIN, invite, e->get("invite_sig"), &invite_key) && invite_key < change->key)
+                    stale.insert(e->id); /* an invite signed with the old key, used after */
+            }
+        }
+        for (const Event *e : order) {
+            std::string ids;
+            if (e->type != "member.sealed" || stale.count(e->id) || !json_get_raw(e->text, "ids", &ids))
+                continue;
+            for (const std::string &s : json_items(ids))
+                if (s.size() == 66)
+                    listed_.insert(e->sender + s.substr(1, 64));
+        }
+    }
+
+    std::set<std::string> voided = stale;
     for (int pass = 0; pass < VOID_PASSES; pass++) {
         State s;
         std::vector<Removal> removals;
@@ -456,7 +505,7 @@ void Replica::fold()
             }
         }
 
-        std::set<std::string> undo;
+        std::set<std::string> undo = stale;
         for (const Removal &r : removals) {
             std::set<std::string> before = ancestors(r.event), later{ r.event };
             for (const Event *e : order) {
@@ -562,11 +611,19 @@ std::vector<Remote> Replica::seeders(const std::string &self)
     return out;
 }
 
+bool Replica::replaced(const Event &e) const
+{
+    auto k = old_keys_.find(e.sender);
+    return k != old_keys_.end() && e.key < k->second && !listed_.count(e.sender + e.id);
+}
+
 bool Replica::servable(const Event &e)
 {
     if (e.log == pool_)
         return true;
     const State &s = state();
+    if (replaced(e))
+        return false;
     auto m = s.members.find(e.sender);
     if (m == s.members.end() ||
         std::none_of(m->second.spans.begin(), m->second.spans.end(),
@@ -577,7 +634,11 @@ bool Replica::servable(const Event &e)
     auto t = taken_back_.find(e.id);
     if (t == taken_back_.end())
         return true;
-    for (const std::string &who : t->second) { /* by its author, or an Auth Puddle */
+    for (const std::string &redact : t->second) { /* by its author, or an Auth Puddle */
+        const Event &r = events_.at(redact);
+        if (replaced(r))
+            continue;
+        const std::string &who = r.sender;
         auto w = s.members.find(who);
         if (who == e.sender || (w != s.members.end() && w->second.auth))
             return false;

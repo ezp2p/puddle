@@ -119,6 +119,7 @@ private:
     void fold();
     std::set<std::string> ancestors(const std::string &event_id) const;
     bool servable(const Event &e);
+    bool replaced(const Event &e) const; /* signed with a key its sender has since replaced, and not listed */
 
     std::string pool_;
     puddle_store *store_;
@@ -126,6 +127,8 @@ private:
     std::map<std::string, std::set<std::pair<int64_t, std::string>>> logs_; /* log -> (ts, id), in order */
     std::map<std::string, Keys> keys_;
     std::set<std::string> channels_seen_;
+    std::map<std::string, int> old_keys_; /* member -> keys before this one in their chain are replaced */
+    std::set<std::string> listed_;        /* member id + event id: signed with a replaced key, and theirs */
     std::map<std::string, std::vector<std::string>> taken_back_; /* message id -> who sent a redact naming it */
     std::set<std::string> heads_;
     std::map<std::string, BlobRef> blobs_;
