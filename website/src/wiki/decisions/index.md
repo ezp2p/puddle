@@ -17,6 +17,7 @@ used to live in each repository (Puddle's `docs/roadmap.md` and `docs/discuss-la
 - [Files](/wiki/decisions/files/)
 - [Calls and voice channels](/wiki/decisions/calls/)
 - [Ponds](/wiki/decisions/ponds/): files, roles, direct messages through a Pond
+- [Pools](/wiki/decisions/pools/): who can read, who keeps files, who is in charge
 - [Levee](/wiki/decisions/levee/)
 - [Puddle, Nimbus and Levee](/wiki/decisions/architecture/): what each part does, history, encryption at rest, syncing devices
 - [The protocol](/wiki/decisions/protocol/): why it is separate, the shared library, versioning

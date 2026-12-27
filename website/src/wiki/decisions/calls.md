@@ -71,5 +71,9 @@ straight to the Pond instead: shorter, but the Pond sees the address.
 
 ## Pools
 
-**Planned:** a Pool's voice channel is a mesh of up to 8, like a group call (ezp2p/puddle#65). How to go beyond 8 is
-open (ezp2p/puddle#66).
+**Decided:** two kinds of voice channel, shown differently so people know what they are connecting to:
+
+- **Direct**: peer to peer, a mesh of up to 8, like a group call (ezp2p/puddle#65).
+- **Through a node**: for more than 8. A node relays the voice (ezp2p/puddle#66). Later; not designed yet.
+
+Neither is built.
