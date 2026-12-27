@@ -99,6 +99,31 @@ bool Replica::learn(const std::string &member, const std::string &chain)
     return true;
 }
 
+static bool auth_only(const std::string &type);
+
+/* What the events an admin event follows had made of people. */
+std::shared_ptr<const Replica::Standing> Replica::standing(const Event &e) const
+{
+    std::shared_ptr<const Standing> had;
+    std::shared_ptr<Standing> both;
+    for (const std::string &s : e.seen) {
+        auto it = standing_.find(s);
+        if (it == standing_.end() || it->second == had)
+            continue;
+        if (!had) {
+            had = it->second;
+            continue;
+        }
+        if (!both)
+            both = std::make_shared<Standing>(*had);
+        both->joined.insert(it->second->joined.begin(), it->second->joined.end());
+        both->admin.insert(it->second->admin.begin(), it->second->admin.end());
+    }
+    if (both)
+        return both;
+    return had ? had : std::make_shared<const Standing>();
+}
+
 Took Replica::judge(Event &e)
 {
     bool admin = e.log == pool_;
@@ -171,8 +196,36 @@ Took Replica::judge(Event &e)
             if (!hex64(e.get("k")) || !json_get_raw(e.text, "to", &to) || json_items(to).size() > GRANT_MAX)
                 return Took::Refused;
         }
+        /* Only what an honest Puddle could have written is kept: its own holds what made its owner a member, or an Auth
+         * Puddle, before it writes as one, and follows all it holds. So that is in what this follows, in whatever order
+         * things arrive here. A stranger, or a member never made an admin, can't fill the log. Whether it still counts
+         * (a removal since) is fold()'s to say. */
+        std::shared_ptr<const Standing> before = standing(e);
+        std::shared_ptr<Standing> after;
+        auto grow = [&] {
+            if (!after)
+                after = std::make_shared<Standing>(*before);
+            return after.get();
+        };
+        if (e.type == "pool.create") {
+            grow()->joined.insert(e.sender);
+            grow()->admin.insert(e.sender);
+        } else if (e.type == "member.join") {
+            std::string invite, by;
+            if (!json_get_raw(e.text, "invite", &invite) || !json_get(invite, "by", &by) || !before->admin.count(by))
+                return Took::Refused;
+            if (!before->joined.count(e.sender))
+                grow()->joined.insert(e.sender);
+        } else {
+            if (!before->joined.count(e.sender) || (auth_only(e.type) && !before->admin.count(e.sender)))
+                return Took::Refused;
+            std::string who = e.get("member");
+            if ((e.type == "auth.add" || e.type == "founder.add") && !before->admin.count(who))
+                grow()->admin.insert(who);
+        }
         if (brings_chain && !learn(e.sender, chain_of(e)))
             return Took::Refused;
+        standing_[e.id] = after ? std::shared_ptr<const Standing>(after) : before;
         if (e.type == "channel.create")
             channels_seen_.insert(e.get("channel"));
         return Took::New;
@@ -180,6 +233,13 @@ Took Replica::judge(Event &e)
 
     /* a kind this build doesn't know is kept here too (above); only "message" is shown */
     if (!channels_seen_.count(e.log))
+        return Took::Later;
+    /* Nor anything from someone who wasn't a member when they wrote it: it would never be passed on. "Later", as an event
+     * still to come could say they were. */
+    const State &s = state();
+    auto member = s.members.find(e.sender);
+    if (member == s.members.end() || std::none_of(member->second.spans.begin(), member->second.spans.end(),
+                                                  [&](const auto &span) { return e.ts >= span.first && e.ts < span.second; }))
         return Took::Later;
     if (e.type == "message") {
         std::vector<std::pair<std::string, int64_t>> blobs;
@@ -246,8 +306,11 @@ std::set<std::string> Replica::ancestors(const std::string &event_id) const
 /* Only an Auth Puddle may. */
 static bool auth_only(const std::string &type)
 {
-    return type != "pool.create" && type != "member.join" && type != "member.leave" && type != "member.keys" &&
-           type != "seeder.on" && type != "seeder.off";
+    /* named one by one: a kind from a newer build may be anyone's, and refusing it would stall what follows it */
+    static const char *const kinds[] = { "pool.rename",    "member.remove",  "member.ban",     "member.unban", "auth.add",
+                                         "auth.remove",    "channel.create", "channel.rename", "channel.delete", "node.add",
+                                         "node.remove",    "key.new",        "key.grant",      "founder.add" };
+    return std::any_of(std::begin(kinds), std::end(kinds), [&](const char *k) { return type == k; });
 }
 
 /* The admin log, folded so that every event comes after those it follows, and otherwise in (ts, id) order: an event counts

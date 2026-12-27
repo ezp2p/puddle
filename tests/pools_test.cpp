@@ -1104,6 +1104,7 @@ static void old_keys(void)
     CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
     std::vector<Sim *> all{ a.get(), b.get() };
     CHECK(b->peer->message(pool, general, "b before", "", nullptr, {}));
+    clock_ms += 1000; /* or their order would be chance */
     CHECK(a->peer->message(pool, general, "a before", "", nullptr, {}));
     run(all, 3);
 
@@ -1120,6 +1121,7 @@ static void old_keys(void)
     };
     pp_ed25519_public(a_old.data(), a_thief.pub.data());
     run(all, 3);
+    clock_ms += 1000;
     CHECK(b->peer->message(pool, general, "b after", "", nullptr, {}));
     run(all, 3);
 
@@ -1146,6 +1148,37 @@ static void old_keys(void)
     run(all, 3);
     CHECK(bodies(*c, pool, general) == want);
     CHECK(digest(*c, pool) == digest(*a, pool));
+}
+
+/* what would count nowhere is not kept: strangers, members writing as admins, those who have gone */
+static void junk(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), stranger = sim(net, ends);
+    std::string pool = a->peer->create("Tidy"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    std::vector<Sim *> all{ a.get(), b.get() };
+    run(all, 3);
+    a->peer->with(pool, [&](Replica &r) {
+        std::string seen = ",\"seen\":[\"" + r.heads().at(0) + "\"]";
+        auto add = [&](Sim &who, const std::string &type, const std::string &log, const std::string &fields) {
+            std::string text = build_event(type, pool, log, who.signer.id, clock_ms, fields);
+            return r.add(text, sign_text(who.signer, EVENT_DOMAIN, text));
+        };
+        CHECK(add(*stranger, "member.keys", pool, seen + ",\"chain\":" + json_str(stranger->signer.chain())) == Took::Refused);
+        CHECK(add(*stranger, "message", general, ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"") == Took::Later);
+        CHECK(add(*b, "channel.delete", pool, seen + ",\"channel\":\"" + general + "\"") == Took::Refused);
+    });
+    CHECK(a->peer->act(pool, "member.ban", ",\"member\":\"" + b->signer.id + "\""));
+    clock_ms += 1000;
+    a->peer->with(pool, [&](Replica &r) {
+        std::string text = build_event("message", pool, general, b->signer.id, clock_ms,
+                                       ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"");
+        CHECK(r.add(text, sign_text(b->signer, EVENT_DOMAIN, text)) == Took::Later);
+    });
 }
 
 /* a kind of event from a newer build is kept and followed, and changes nothing */
@@ -1178,6 +1211,7 @@ int main(int argc, char **argv)
     }
     newer_events();
     old_keys();
+    junk();
     upgrades();
     friends_pool();
     admins();

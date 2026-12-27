@@ -7,6 +7,7 @@
 #include "storage/store.h"
 
 #include <map>
+#include <memory>
 #include <set>
 
 namespace puddle::pool {
@@ -114,6 +115,10 @@ private:
         uint64_t seq = 0;
         std::string chain;
     };
+    struct Standing { /* who the admin events up to one of them had made members, and Auth Puddles */
+        std::set<std::string> joined, admin;
+    };
+    std::shared_ptr<const Standing> standing(const Event &e) const;
     Took judge(Event &e);
     bool learn(const std::string &member, const std::string &chain);
     void fold();
@@ -126,6 +131,7 @@ private:
     std::map<std::string, Event> events_;
     std::map<std::string, std::set<std::pair<int64_t, std::string>>> logs_; /* log -> (ts, id), in order */
     std::map<std::string, Keys> keys_;
+    std::map<std::string, std::shared_ptr<const Standing>> standing_; /* admin event -> what stood once it had happened */
     std::set<std::string> channels_seen_;
     std::map<std::string, int> old_keys_; /* member -> keys before this one in their chain are replaced */
     std::set<std::string> listed_;        /* member id + event id: signed with a replaced key, and theirs */
