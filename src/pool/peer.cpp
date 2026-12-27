@@ -784,6 +784,22 @@ bool Peer::knows(const std::string &sender, const std::string &kid, Key *key)
     return false;
 }
 
+std::map<std::string, std::string> Peer::callers()
+{
+    Lock hold(mu_);
+    std::map<std::string, std::string> out;
+    for (auto &[id, h] : pools_) {
+        if (!seeding(h))
+            continue;
+        for (const auto &[who, m] : h.replica->state().members) {
+            std::string chain = m.in && !m.banned && who != me_.id ? h.replica->current_chain(who) : "";
+            if (!chain.empty())
+                out[who] = chain;
+        }
+    }
+    return out;
+}
+
 Answer Peer::handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body)
 {
     Answer a;

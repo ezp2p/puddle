@@ -575,8 +575,8 @@ void puddle_server_destroy(puddle_server *s)
     puddle_roll_slot_free(s->roll_slot);
     puddle_pond_followers_stop(s->ctx.pond_followers); /* if it ran and was not stopped */
     puddle_pdm_stop(&s->ctx);
-    puddle_pools_close(&s->ctx); /* before the store and storage it keeps through */
-    puddle_levee_worker_stop(&s->ctx);
+    puddle_levee_worker_stop(&s->ctx); /* before the Pools, which it asks who may call */
+    puddle_pools_close(&s->ctx);       /* before the store and storage it keeps through */
     puddle_calls_stop(s->ctx.calls);
     puddle_ponds_close(s->ponds);
     puddle_transfers_close(s->transfers); /* stops its worker, which uses the streams and the files */

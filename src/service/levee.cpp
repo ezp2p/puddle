@@ -1,4 +1,5 @@
 #include "federation/own.h"
+#include "federation/pools.h"
 #include "service/levee.h"
 
 #include "base/encoding.h"
@@ -246,7 +247,12 @@ std::string peers_json(puddle_ctx *ctx)
         }
         free(dl);
     }
-    out += "]}";
+    out += "]";
+    if (char *pool = puddle_pools_callers(ctx)) { /* not friends of ours: let in for /pool/v1/ only */
+        out += std::string(",\"pool\":[") + pool + "]";
+        free(pool);
+    }
+    out += "}";
     return out;
 }
 
@@ -312,6 +318,21 @@ std::string header_of(const char *head, size_t hl, const char *name)
         }
     }
     return "";
+}
+
+/* Tell the Levee who may reach us, when that has changed. */
+void send_peers(Worker *w, const puddle_levee_state &lv)
+{
+    std::string peers = peers_json(w->ctx);
+    if (peers == w->peers_sent)
+        return;
+    puddle_net_reply r;
+    levee_call(w, lv, "POST", "/levee/v1/peers", peers, true, "", nullptr, 20, 0, &r);
+    if (r.result == PUDDLE_NET_OK && r.status == 204)
+        w->peers_sent = peers;
+    else if (r.result == PUDDLE_NET_OK && r.status == 404)
+        w->attached = false;
+    puddle_net_reply_free(&r);
 }
 
 /* One item from the inbox: run it as if it had come here, and for a live one post the answer back. */
@@ -397,6 +418,9 @@ void handle_item(Worker *w, const puddle_levee_state &lv, const char *j, size_t 
     std::string answer(out.data() + hl, len - hl);
     if (!collect_big(&big, answer))
         return;
+    /* someone has just joined a Pool we seed: their next request is at once, so the Levee hears of them before they hear back */
+    if (status == 200 && !strncmp(req.path, "/pool/v1/", 9) && std::string_view(req.path).ends_with("/join"))
+        send_peers(w, lv);
     std::string extra = "X-Levee-Status: " + std::to_string(status) + "\r\n";
     std::string receipt = header_of(out.data(), hl, "X-Puddle-Receipt:"), range = header_of(out.data(), hl, "Content-Range:"),
                 type = header_of(out.data(), hl, "Content-Type:");
@@ -507,16 +531,7 @@ void run(Worker *w)
                 continue;
             }
         }
-        std::string peers = peers_json(w->ctx);
-        if (peers != w->peers_sent) {
-            puddle_net_reply r;
-            levee_call(w, lv, "POST", "/levee/v1/peers", peers, true, "", nullptr, 20, 0, &r);
-            if (r.result == PUDDLE_NET_OK && r.status == 204)
-                w->peers_sent = peers;
-            else if (r.result == PUDDLE_NET_OK && r.status == 404)
-                w->attached = false;
-            puddle_net_reply_free(&r);
-        }
+        send_peers(w, lv);
         for (;;) { /* files to leave there, before waiting on the inbox */
             Worker::FileJob job;
             {

@@ -106,6 +106,9 @@ public:
     /* ---- other peers' ---- */
     /* Is `sender` someone of a Pool we hold, asking with their current key? (Before the request is read.) */
     bool knows(const std::string &sender, const std::string &kid, Key *key);
+    /* Who may call us about a Pool we seed: its members and founders-to-be we know a chain for, id -> chain. For a Levee to
+     * let them in (service/levee.cpp); not ourselves. */
+    std::map<std::string, std::string> callers();
     /* A request under /pool/v1/, already authenticated as `sender`: `path` is what follows "/pool/v1/". */
     Answer handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body);
 
