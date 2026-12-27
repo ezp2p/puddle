@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../components/Money.js" as Money
 import "../components"
 import "../theme"
 
@@ -73,7 +74,7 @@ ColumnLayout {
                 Label { text: new Date(model.created).toLocaleDateString(Qt.locale(), Locale.ShortFormat); opacity: 0.6; Layout.preferredWidth: 80 }
                 Label { text: model.memberName; Layout.preferredWidth: 120; elide: Text.ElideRight }
                 Label { text: model.quantity + " × " + model.title; Layout.fillWidth: true; elide: Text.ElideRight }
-                Label { text: (model.amount / 100).toFixed(2) + " " + model.currency.toUpperCase() + (model.live ? "" : " " + qsTr("(test)")) }
+                Label { text: Money.amount(model.amount, model.currency) + " " + model.currency.toUpperCase() + (model.live ? "" : " " + qsTr("(test)")) }
                 Label {
                     Layout.preferredWidth: 90
                     text: model.status === "paid" ? qsTr("paid") : model.status === "open" ? qsTr("waiting") : model.status === "lapsed" ? qsTr("not paid") : qsTr("failed")

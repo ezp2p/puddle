@@ -1,4 +1,8 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
+#include "core/link.h"
+#include "core/devsync.h"
+#include "federation/own.h"
+#include "federation/join.h"
 #include "core/config.h"
 #include "core/auth.h"
 #include "core/backup.h"
@@ -58,6 +62,7 @@ static void usage(FILE *out)
     fprintf(out,
             "usage: puddled [-c|--config FILE] [--wait | --init | --roll | --pair | --accept DIGITS | --backup FILE |\n"
             "                --restore --from FILE | --levee | --join-levee LINK | --leave-levee |\n"
+            "                --link-device LINK | --accept-own DIGITS | --address HOST[:PORT] |\n"
             "                --unlock | --unlock-methods | --passphrase | --add-secret | --forget KIND | --owner-token]\n"
             "\n"
             "  -c FILE  the config file (default: $PUDDLE_CONFIG, or ~/.config/puddle/puddle.yaml)\n"
@@ -75,6 +80,15 @@ static void usage(FILE *out)
             "           write this whole Puddle (keys, friends, chats, files, phones, profiles) to FILE. Only\n"
             "           your recovery phrase opens it. It can be made while the Puddle runs; stop it first for\n"
             "           one that is exactly one moment.\n"
+            "  --address HOST[:PORT]\n"
+            "           set the public address friends reach this Puddle at (`advertise:` in puddle.yaml)\n"
+            "  --link-device LINK|ADDRESS\n"
+            "           make this computer another of your devices. LINK is a pairing link from your other Puddle\n"
+            "           (`puddled --pair` there, or the app), which then has to allow it. After --restore, give its\n"
+            "           ADDRESS instead. That Puddle has to be behind a Levee. Run with puddled stopped.\n"
+            "  --accept-own DIGITS\n"
+            "           allow the device that shows these six digits to be one of your own Puddles: it is given\n"
+            "           your identity\n"
             "  --restore --from FILE\n"
             "           bring your Puddle back here, asking for your recovery phrase. FILE is a backup (from\n"
             "           --backup, or Puddle's Settings), which brings back everything; or a copy of your chain\n"
@@ -508,12 +522,12 @@ static int list_devices(const puddle_config *cfg, std::vector<listed_device> &ou
     return rc;
 }
 
-static int device_verb(const puddle_config *cfg, const char *id, const char *verb)
+static int device_verb(const puddle_config *cfg, const char *id, const char *verb, const char *body = "{}")
 {
     char target[160];
     snprintf(target, sizeof target, "/api/v1/devices/%s/%s", id, verb);
     puddle_net_reply r;
-    puddle_owner_request(cfg, "POST", target, "{}", &r);
+    puddle_owner_request(cfg, "POST", target, body, &r);
     int ok = r.result == PUDDLE_NET_OK && r.status / 100 == 2;
     if (!ok)
         fprintf(stderr, "puddled: %s\n", r.result != PUDDLE_NET_OK ? r.reason : r.body ? r.body : "it was refused");
@@ -591,7 +605,7 @@ static int pair_device(const puddle_config *cfg)
 }
 
 /* Accept the pending device that shows `digits`. */
-static int accept_by_check(const puddle_config *cfg, const char *digits)
+static int accept_by_check(const puddle_config *cfg, const char *digits, int own)
 {
     char want[8] = "", why[256];
     size_t n = 0;
@@ -610,9 +624,9 @@ static int accept_by_check(const puddle_config *cfg, const char *digits)
     }
     for (const listed_device &d : all)
         if (!strcmp(d.state, "pending") && !strcmp(d.check, want)) {
-            if (device_verb(cfg, d.id, "accept") != 0)
+            if (device_verb(cfg, d.id, "accept", own ? "{\"own\":true}" : "{}") != 0)
                 return 1;
-            printf("Accepted. \"%s\" uses this Puddle now.\n", d.name);
+            printf(own ? "Allowed. \"%s\" is now being given your identity.\n" : "Accepted. \"%s\" uses this Puddle now.\n", d.name);
             return 0;
         }
     fprintf(stderr, "puddled: no device waiting to be let in shows %s.\n", want);
@@ -749,6 +763,116 @@ static int levee_leave(const puddle_config *cfg)
     return rc;
 }
 
+/* The public address, asked for at first setup: friends can't be told where to find us without it, and working it out by
+ * ourselves isn't reliable behind a router. 0 set (or a Levee will be joined), -1 given up (no more input). */
+static int ask_address(puddle_config *cfg)
+{
+    char where[PUDDLE_ADDR_MAX], line[256], err[256];
+    if (puddle_needs_levee(cfg)) {
+        printf("\nThis device can't be reached by itself, so it needs a Levee: join one with `puddled --join-levee LINK`\n"
+               "while it runs.\n");
+        return 0;
+    }
+    if (puddle_my_address(cfg, where, sizeof where))
+        return 0;
+    for (;;) {
+        printf("\nWhat is this Puddle's public address? Friends connect to it: your IP address or host name, as they reach it\n"
+               "from outside, with \":port\" if it isn't %u. If you're going to use a Levee instead, type levee.\n> ", cfg->port);
+        fflush(stdout);
+        if (!fgets(line, sizeof line, stdin))
+            return -1;
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strcmp(line, "levee")) {
+            printf("Join it with `puddled --join-levee LINK` once this Puddle runs.\n");
+            return 0;
+        }
+        if (!line[0])
+            continue;
+        if (puddle_config_set_advertise(cfg, line, err, sizeof err) == 0) {
+            printf("Saved: friends reach you at %s.\n", cfg->advertise);
+            return 0;
+        }
+        printf("%s\n", err);
+    }
+}
+
+/* Make this computer another of the owner's devices: `address` is where their other Puddle (or its Levee) is reached. */
+/* With a pairing link: ask, show the six digits, and wait to be allowed. The identity is then here; the address to copy
+ * from goes to `address`. */
+static int join_as_own(const puddle_config *cfg, const char *link, std::string &address)
+{
+    char err[512], check[7], shown[8], name[65] = "another computer";
+    puddle_join *j = puddle_join_start(link, name, check, err, sizeof err);
+    if (!j) {
+        fprintf(stderr, "puddled: %s\n", err);
+        return -1;
+    }
+    show_check(check, shown);
+    printf("On your other Puddle, allow the device that shows  %s  as one of your own\n"
+           "(in the app, or `puddled --accept-own %s` there). Waiting...\n",
+           shown, check);
+    fflush(stdout);
+    int rc = 0;
+    for (int i = 0; i < 300 && rc == 0; i++) {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        rc = puddle_join_poll(j, cfg->data_dir, err, sizeof err);
+    }
+    if (rc == 1)
+        address = puddle_join_address(j);
+    else
+        fprintf(stderr, "puddled: %s\n", rc < 0 ? err : "nobody allowed it in time");
+    puddle_join_free(j);
+    return rc == 1 ? 0 : -1;
+}
+
+static int link_device(const puddle_config *cfg, const char *address)
+{
+    char err[512];
+    std::string from;
+    if (need_unlocked(cfg) != 0)
+        return 1;
+    if (!strncmp(address, "puddle-pair://", 14)) {
+        if (puddle_identity_exists(cfg->data_dir)) {
+            fprintf(stderr, "puddled: this Puddle has an identity already; give it your other Puddle's address instead\n");
+            return 1;
+        }
+        if (join_as_own(cfg, address, from) != 0)
+            return 1;
+        address = from.c_str();
+    }
+    if (!puddle_identity_exists(cfg->data_dir)) {
+        fprintf(stderr, "puddled: this Puddle has no identity yet. A device of yours has the same one: bring it here first with\n"
+                        "`puddled --restore --from FILE` (your recovery phrase, and your other Puddle's identity/chain.jsonl).\n");
+        return 1;
+    }
+    puddle_store *store = puddle_store_open(cfg->data_dir, err, sizeof err); /* holds the folder: nobody else is running on it */
+    puddle_storage *storage = store ? puddle_storage_open_files(cfg->data_dir, err, sizeof err) : NULL;
+    puddle_identity *id = storage ? puddle_identity_open(cfg->data_dir, err, sizeof err) : NULL;
+    int rc = 1;
+    puddle_ctx ctx = {};
+    ctx.config = cfg;
+    ctx.storage = storage;
+    ctx.identity = id;
+    ctx.store = store;
+    ctx.streams = id ? puddle_streams_open_with(storage, err, sizeof err) : NULL;
+    if (!ctx.streams) {
+        fprintf(stderr, "puddled: %s\n", err);
+    } else if (puddle_own_device_id(storage, ctx.device_id) != 0) {
+        fprintf(stderr, "puddled: cannot keep this device's id\n");
+    } else if (puddle_own_link(&ctx, address, err, sizeof err) != 0) {
+        fprintf(stderr, "puddled: %s\n", err);
+    } else {
+        printf("Linked. This device uses the same Levee, and copies your chats from your other Puddle while both run.\n"
+               "Start it with `puddled`.\n");
+        rc = 0;
+    }
+    puddle_streams_close(ctx.streams);
+    puddle_identity_close(id);
+    puddle_store_close(store);
+    puddle_storage_close(storage);
+    return rc;
+}
+
 /* Write the whole Puddle to `path`, sealed to its own key (core/backup.h). */
 static int write_backup(const puddle_config *cfg, const char *path)
 {
@@ -871,8 +995,10 @@ int main(int argc, char **argv)
     const char *path = NULL;
     int init = 0, roll = 0, restore = 0, wait = 0;
     const char *chain_path = NULL, *backup_path = NULL, *accept_digits = NULL, *levee_link = NULL;
+    int accept_own = 0;
     int pair = 0, levee = 0, leave_levee = 0;
     const char *ways = NULL; /* --unlock-methods, --passphrase, --add-secret, --forget KIND */
+    const char *link_address = NULL, *new_address = NULL;
     int show_token = 0, unlock = 0;
     for (int i = 1; i < argc; i++) {
         if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
@@ -891,10 +1017,17 @@ int main(int argc, char **argv)
             pair = 1;
         } else if (!strcmp(argv[i], "--accept") && i + 1 < argc) {
             accept_digits = argv[++i];
+        } else if (!strcmp(argv[i], "--accept-own") && i + 1 < argc) {
+            accept_digits = argv[++i];
+            accept_own = 1;
         } else if (!strcmp(argv[i], "--levee")) {
             levee = 1;
         } else if (!strcmp(argv[i], "--join-levee") && i + 1 < argc) {
             levee_link = argv[++i];
+        } else if (!strcmp(argv[i], "--address") && i + 1 < argc) {
+            new_address = argv[++i];
+        } else if (!strcmp(argv[i], "--link-device") && i + 1 < argc) {
+            link_address = argv[++i];
         } else if (!strcmp(argv[i], "--leave-levee")) {
             leave_levee = 1;
         } else if (!strcmp(argv[i], "--owner-token")) {
@@ -928,7 +1061,7 @@ int main(int argc, char **argv)
     }
     puddle_log_set_level((puddle_log_level)puddle_config_log_level(&cfg));
 
-    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) +
+    if (init + roll + restore + wait + pair + levee + leave_levee + (levee_link != NULL) + (backup_path != NULL) + (accept_digits != NULL) + (link_address != NULL) + (new_address != NULL) +
             (ways != NULL) + show_token + unlock > 1) {
         usage(stderr);
         return 2;
@@ -961,7 +1094,17 @@ int main(int argc, char **argv)
     if (pair)
         return pair_device(&cfg);
     if (accept_digits)
-        return accept_by_check(&cfg, accept_digits);
+        return accept_by_check(&cfg, accept_digits, accept_own);
+    if (new_address) {
+        if (puddle_config_set_advertise(&cfg, new_address, err, sizeof err) != 0) {
+            fprintf(stderr, "puddled: %s\n", err);
+            return 1;
+        }
+        printf("Saved: friends reach you at %s. Restart puddled, and they are told.\n", cfg.advertise);
+        return 0;
+    }
+    if (link_address)
+        return link_device(&cfg, link_address);
     if (levee)
         return levee_show(&cfg);
     if (levee_link)
@@ -1004,6 +1147,10 @@ int main(int argc, char **argv)
         puddle_identity_confirm(cfg.data_dir); /* shown, and (in a terminal) acknowledged */
         if (setup_here(&cfg) < 0)
             return 1;
+        if (interactive && ask_address(&cfg) != 0) {
+            fprintf(stderr, "puddled: no address given. Set `advertise:` in puddle.yaml, or run `puddled --address ADDRESS`.\n");
+            return 1;
+        }
     } else if (init) {
         printf("puddled: an identity already exists in %s; nothing to do.\n", cfg.data_dir);
     }

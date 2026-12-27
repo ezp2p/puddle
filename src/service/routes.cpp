@@ -8,6 +8,7 @@
 #include "federation/inbound.h"
 #include "federation/keysync.h"
 #include "federation/messages.h"
+#include "federation/own.h"
 #include "federation/pools.h"
 #include "federation/profiles_api.h"
 
@@ -36,6 +37,7 @@ const puddle_route *puddle_all_routes(size_t *count)
             { puddle_inbound_routes, &puddle_inbound_routes_count },
             { puddle_message_routes, &puddle_message_routes_count },
             { puddle_sync_routes, &puddle_sync_routes_count },
+            { puddle_own_routes, &puddle_own_routes_count },
             { puddle_profile_routes, &puddle_profile_routes_count },
             { puddle_group_routes, &puddle_group_routes_count },
             { puddle_file_routes, &puddle_file_routes_count },

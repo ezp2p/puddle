@@ -1,3 +1,4 @@
+#include "federation/own.h"
 #include "service/levee.h"
 
 #include "base/encoding.h"
@@ -82,6 +83,16 @@ void levee_call(Worker *w, const puddle_levee_state &lv, const char *method, con
                        lv.id, &o, r);
 }
 
+/* which of the owner's devices is asking, and whether it keeps everything: a Levee with several attached chooses by it */
+std::string device_headers(const puddle_ctx *ctx)
+{
+    if (!ctx || !ctx->device_id[0])
+        return "";
+    /* the only device a person has keeps everything, whatever `history:` says */
+    int history = puddle_own_others(ctx) ? ctx->config->history_days : 0;
+    return std::string("X-Puddle-Device: ") + ctx->device_id + "\r\nX-Puddle-History: " + std::to_string(history) + "\r\n";
+}
+
 std::string json_str(const char *json, size_t len, const char *key)
 {
     puddle_span v;
@@ -124,11 +135,11 @@ int attach(puddle_ctx *ctx, Worker *w, const puddle_address &addr, const char *l
     memset(&o, 0, sizeof o);
     (void)o;
     if (w) {
-        levee_call(w, tmp, "POST", "/levee/v1/attach", body, true, "", nullptr, 20, 0, &r);
+        levee_call(w, tmp, "POST", "/levee/v1/attach", body, true, device_headers(ctx), nullptr, 20, 0, &r);
     } else {
         Worker none;
         none.ctx = ctx;
-        levee_call(&none, tmp, "POST", "/levee/v1/attach", body, true, "", nullptr, 20, 0, &r);
+        levee_call(&none, tmp, "POST", "/levee/v1/attach", body, true, device_headers(ctx), nullptr, 20, 0, &r);
     }
     int rc = -1;
     if (r.result != PUDDLE_NET_OK) {
@@ -519,7 +530,7 @@ void run(Worker *w)
                 puddle_log(PUDDLE_LOG_INFO, "levee: a file wasn't left there; friends fetch it from here instead");
         }
         puddle_net_reply r;
-        levee_call(w, lv, "GET", "/levee/v1/inbox?after=" + std::to_string(lv.after), "", false, "", nullptr, 40, INBOX_MAX, &r);
+        levee_call(w, lv, "GET", "/levee/v1/inbox?after=" + std::to_string(lv.after), "", false, device_headers(w->ctx), nullptr, 40, INBOX_MAX, &r);
         {
             std::lock_guard<std::mutex> g(w->mu);
             if (w->stop) {

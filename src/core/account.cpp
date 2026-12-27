@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <errno.h>
 #include <map>
+#include <set>
 #include <mutex>
 #include <new>
 #include <stdio.h>
@@ -296,10 +297,7 @@ struct puddle_account {
         if (puddle_blob_append(st, path.c_str(), line.data(), line.size()) != 0)
             return -1;
         if (ts < last_ts) { /* before what is applied (an import): replayed in its place */
-            kinds.clear();
-            applied = 0;
-            last_ts = 0;
-            return replay() ? 0 : -1;
+            return rebuild() ? 0 : -1;
         }
         Event e;
         e.ts = ts;
@@ -311,6 +309,60 @@ struct puddle_account {
         e.unset = unset;
         apply(e);
         return 0;
+    }
+
+    /* the whole state again, from what is kept (events added before what was applied) */
+    bool rebuild()
+    {
+        kinds.clear();
+        applied = 0;
+        last_ts = 0;
+        return replay();
+    }
+
+    /* every day file there is, sorted */
+    bool day_files(std::vector<std::string> &days)
+    {
+        if (puddle_blob_list(
+                st, PUDDLE_ACCOUNT_DIR,
+                [](void *u, const char *name, int is_folder) {
+                    size_t n = strlen(name);
+                    if (!is_folder && n == 16 && !strcmp(name + 10, ".jsonl"))
+                        ((std::vector<std::string> *)u)->push_back(name);
+                    return 0;
+                },
+                &days) != 0)
+            return false;
+        std::sort(days.begin(), days.end());
+        return true;
+    }
+
+    /* one day's lines, each event's bytes and signature, in the order kept, each once */
+    bool day_lines(const std::string &day, std::vector<std::pair<std::string, std::string>> &out)
+    {
+        std::string path = std::string(PUDDLE_ACCOUNT_DIR "/") + day + ".jsonl";
+        if (puddle_blob_exists(st, path.c_str()) != 1)
+            return true;
+        char *raw;
+        size_t n;
+        if (puddle_blob_get_log(st, path.c_str(), kDayMax, 1, &raw, &n) != 0)
+            return false;
+        std::set<std::string> seen;
+        for (size_t at = 0; at < n;) {
+            const char *line = raw + at;
+            const char *nl = (const char *)memchr(line, '\n', n - at);
+            size_t len = nl ? (size_t)(nl - line) : n - at;
+            at += len + 1;
+            puddle_span ev, sig;
+            if (len == 0 || puddle_json_member(line, len, "event", &ev) != 0)
+                continue;
+            std::string event(ev.p, ev.len);
+            if (!seen.insert(event).second)
+                continue;
+            out.emplace_back(std::move(event), puddle_json_member(line, len, "sig", &sig) == 0 ? unquote(sig) : std::string());
+        }
+        free(raw);
+        return true;
     }
 
     /* put, the lock held */
@@ -550,6 +602,76 @@ int puddle_account_import(puddle_account *a, const char *kind, const char *key, 
     std::vector<std::pair<std::string, std::string>> set(f.begin(), f.end());
     std::lock_guard<std::mutex> hold(a->mu);
     return a->add("set", kind, key, set, {}, ts, false);
+}
+
+int puddle_account_days(puddle_account *a, puddle_account_day_fn fn, void *user)
+{
+    std::lock_guard<std::mutex> hold(a->mu);
+    std::vector<std::string> days;
+    if (!a->day_files(days))
+        return -1;
+    for (const std::string &name : days) {
+        std::string day = name.substr(0, 10);
+        std::vector<std::pair<std::string, std::string>> lines;
+        if (!a->day_lines(day, lines))
+            return -1;
+        if (fn(user, day.c_str(), lines.size()))
+            break;
+    }
+    return 0;
+}
+
+int puddle_account_day(puddle_account *a, const char *day, size_t offset, puddle_account_line_fn fn, void *user)
+{
+    std::vector<std::pair<std::string, std::string>> lines;
+    if (!day || strlen(day) != 10 || strspn(day, "0123456789-") != 10)
+        return -1;
+    {
+        std::lock_guard<std::mutex> hold(a->mu);
+        if (!a->day_lines(day, lines))
+            return -1;
+    }
+    for (size_t i = offset; i < lines.size(); i++)
+        if (fn(user, lines[i].first.data(), lines[i].first.size(), lines[i].second.c_str()))
+            break;
+    return 0;
+}
+
+int puddle_account_merge(puddle_account *a, const puddle_account_event *events, size_t n)
+{
+    std::lock_guard<std::mutex> hold(a->mu);
+    std::map<std::string, std::set<std::string>> held; /* by day */
+    int added = 0;
+    for (size_t i = 0; i < n; i++) {
+        const puddle_account_event &in = events[i];
+        Event e;
+        if (!in.event || in.len == 0 || memchr(in.event, '\n', in.len) || !puddle_json_valid_object(in.event, in.len) ||
+            !parse_event(in.event, in.len, e) || e.ts < 0 || (in.sig && strpbrk(in.sig, "\"\\\n")))
+            return -1;
+        std::string day = day_of(e.ts), event(in.event, in.len);
+        auto known = held.find(day);
+        if (known == held.end()) {
+            std::vector<std::pair<std::string, std::string>> lines;
+            if (!a->day_lines(day, lines))
+                return -1;
+            known = held.emplace(day, std::set<std::string>()).first;
+            for (auto &l : lines)
+                known->second.insert(std::move(l.first));
+        }
+        if (!known->second.insert(event).second)
+            continue;
+        char id[65];
+        puddle_sha256_hex(in.event, in.len, id);
+        std::string line = "{\"id\":\"" + std::string(id) + "\",\"rts\":" + std::to_string(puddle_wall_ms()) + ",\"event\":" + event +
+                           ",\"sig\":\"" + (in.sig ? in.sig : "") + "\"}\n";
+        std::string path = std::string(PUDDLE_ACCOUNT_DIR "/") + day + ".jsonl";
+        if (puddle_blob_append(a->st, path.c_str(), line.data(), line.size()) != 0)
+            return -1;
+        added++;
+    }
+    if (added && !a->rebuild())
+        return -1;
+    return added;
 }
 
 void puddle_account_digest(puddle_account *a, char out[65])

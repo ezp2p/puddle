@@ -170,7 +170,12 @@ void puddle_net_request(const puddle_address *addr, const char *method, const ch
         o.seal_pub = NULL;
         o.peer_pub = NULL;
     } else if (o.seal_pub) {
-        if (puddle_seal_request(me, method, target, body, body_len, peer_id, o.seal_pub, 0, &sealed) != 0) {
+        puddle_devkey dev;
+        if (o.as_device)
+            dev = *o.as_device;
+        if (o.as_device ? puddle_seal_request_as(dev.id, dev.pub, puddle_devkey_sign, &dev, method, target, body, body_len, peer_id,
+                                                 o.seal_pub, 0, &sealed) != 0
+                        : puddle_seal_request(me, method, target, body, body_len, peer_id, o.seal_pub, 0, &sealed) != 0) {
             why(out, PUDDLE_NET_FAILED, "cannot seal the request");
             return;
         }

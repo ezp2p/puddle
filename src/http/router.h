@@ -11,6 +11,7 @@
  *   DEVICE a request signed by any device on the list, accepted or still waiting
  *   PAIR   a phone asking to be paired: signed by the key in the body, with the pairing secret (the route's chain_key
  *          checks both)
+ *   SELF   a request signed with our own keys: another of the owner's devices, which holds the same identity
  *   PEER   a signed request from a Puddle we already have a stream with (its current key is looked up)
  *   POOL   a signed request from a member or node of a Pool we hold (ctx->pool_key); POOL_JOIN proves itself by the chain
  *          in the body, and is signed for only when it is let in
@@ -43,7 +44,7 @@ extern "C" {
 typedef enum {
     PUDDLE_AUTH_OWNER, PUDDLE_AUTH_PEER, PUDDLE_AUTH_CHAIN, PUDDLE_AUTH_CHAIN_OPEN, PUDDLE_AUTH_CHAIN_ANON,
     PUDDLE_AUTH_LOCAL, PUDDLE_AUTH_DEVICE, PUDDLE_AUTH_PAIR,
-    PUDDLE_AUTH_POOL, PUDDLE_AUTH_POOL_JOIN
+    PUDDLE_AUTH_SELF, PUDDLE_AUTH_POOL, PUDDLE_AUTH_POOL_JOIN
 } puddle_auth_kind;
 
 /* An answer that is a file, not JSON: a handler fills this, with `data` (malloc'd; the router sends and frees it) or with an

@@ -147,6 +147,7 @@ struct puddle_ctx {
     puddle_keyed *access_limit;            /* requests for a stream, per requester; NULL = unlimited */
     size_t max_peers;                      /* records on file before new strangers are ignored; 0 = PUDDLE_MAX_PEERS */
     puddle_roll_slot *roll_slot;
+    char device_id[17];                    /* which of the owner's devices this is (core/devsync.h); "" in tests */
     puddle_peer_key_fn peer_key;           /* PEER routes: current signing key of a known peer (puddle_streams_peer_key); NULL = none known */
     void *peer_key_user;
     int64_t (*now_ms)(void);               /* NULL = the clock; a seam for tests */

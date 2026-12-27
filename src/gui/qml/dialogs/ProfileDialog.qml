@@ -212,6 +212,7 @@ Dialog {
                 ColumnLayout {
                     spacing: 4
                     Label { text: qsTr("Picture"); opacity: 0.7 }
+                    Label { text: qsTr("Square, 512 × 512 or larger"); opacity: 0.55; font.pixelSize: 11 }
                     RowLayout {
                         Button {
                             text: "avatar" in dlg.uploading ? qsTr("Sending…") : qsTr("Choose…")
@@ -318,7 +319,12 @@ Dialog {
                         Image { anchors.fill: parent; source: pic.url; fillMode: Image.PreserveAspectCrop; asynchronous: true }
                         Label { anchors.centerIn: parent; visible: pic.url === ""; text: qsTr("none"); opacity: 0.5 }
                     }
-                    Label { text: pic.modelData.label; Layout.fillWidth: true }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Label { text: pic.modelData.label }
+                        Label { visible: pic.modelData.slot === "banner"; text: qsTr("Wide, about 1500 × 300"); opacity: 0.55; font.pixelSize: 11 }
+                    }
                     Button {
                         text: pic.modelData.slot in dlg.uploading ? qsTr("Sending…") : qsTr("Choose…")
                         enabled: !(pic.modelData.slot in dlg.uploading)

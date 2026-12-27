@@ -146,7 +146,7 @@ Pane {
         return true
     }
     // on a phone the list of conversations is where it starts
-    Component.onCompleted: if (backend.phone && !wide) sidebarDrawer.open()
+    Component.onCompleted: if ((backend.phone || Qt.platform.os === "android") && !wide) sidebarDrawer.open()
     function newConversation() { sidebarDrawer.close(); newConv.show(0) }
     function addFriend() { sidebarDrawer.close(); newConv.show(1) }
 

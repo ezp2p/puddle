@@ -92,6 +92,10 @@ public:
     // ---- the owner's profiles (docs/profiles.md), kept by the Puddle wherever it runs, so the same here and on a phone ----
     // One profile as the Puddle gave it (display_name, pronouns, blurb, about, color, avatar, banner, background, links,
     // places), pictures as their hashes; {} if there is none.
+    // a message's markdown (app/markdown.h): as rich text, or "" to show it as written; and its words alone, for one line
+    Q_INVOKABLE QString formatted(const QString &body, const QString &code, const QString &bar, const QString &spoiler,
+                                  const QVariantList &revealed) const;
+    Q_INVOKABLE QString plainText(const QString &body) const;
     Q_INVOKABLE QVariantMap profile(const QString &id) const;
     // Make one (`isNew`, with `id`) or change one: `fields` as the API takes them, a null clearing one. profileSaved says how.
     Q_INVOKABLE void saveProfile(const QString &id, const QVariantMap &fields, bool isNew);
@@ -124,6 +128,7 @@ public:
     Q_INVOKABLE void startPairing();
     Q_INVOKABLE void stopPairing();
     Q_INVOKABLE void acceptDevice(const QString &id);
+    Q_INVOKABLE void acceptOwnDevice(const QString &id); // one of the owner's own Puddles: it is given the identity
     Q_INVOKABLE void declineDevice(const QString &id);
     Q_INVOKABLE void revokeDevice(const QString &id);
     Q_INVOKABLE void allowUnlock(const QString &id, bool allow); // may this phone unlock the Puddle when it starts locked?

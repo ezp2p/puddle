@@ -131,6 +131,7 @@ jobs:
         env:
           QT_LOGGING_RULES: 'qt.network.ssl.warning=true;qt.tlsbackend.*=true'   # a failed test's output says why TLS didn't work
         run: |
+          set -o pipefail   # or ctest's failure is lost in the pipe to tee, and the job stays green (issue #194)
           # Qt from qt.io (Intel macOS) doesn't look where Homebrew keeps OpenSSL; the packaged app finds its own copy.
           # Exported here, not in `env`: macOS drops DYLD_ variables when it starts /bin/bash.
           if [ "${{ matrix.name }}" = desktop-macos-intel ]; then export DYLD_LIBRARY_PATH="$(brew --prefix openssl@3)/lib"; fi
@@ -243,6 +244,50 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Android: the APK, signed with a throwaway debug key, so it is kept as a build artifact and left out of releases.
+  android:
+    name: android-arm64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Qt for Android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.*'
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          modules: qtmultimedia
+          cache: true
+      - name: Qt for the build machine
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.10.*'
+          modules: 'qtmultimedia qtshadertools'
+          set-env: false
+          cache: true
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
+      - name: Build
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          export QT_ANDROID="$QT_ROOT_DIR"
+          export QT_HOST="$(dirname "$QT_ROOT_DIR")/gcc_64"
+          scripts/package-android.sh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64
+          path: out/*.apk
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-pools')
     needs: [build, windows]
@@ -256,6 +301,9 @@ jobs:
         with:
           path: out
           merge-multiple: true
+
+      - name: Leave out the Android build (debug-signed, so it could not be updated in place)
+        run: rm -f out/*.apk
 
       - name: Publish a release (tag)
         if: github.ref_type == 'tag'

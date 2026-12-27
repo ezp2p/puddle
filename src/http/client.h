@@ -15,6 +15,7 @@
 #include "core/config.h"
 #include "core/identity.h"
 #include "core/delivery.h"
+#include "core/devices.h"
 #include "core/link.h"
 #include "http/reqsig.h"
 #include "platform/net.h"
@@ -51,6 +52,8 @@ typedef struct {
     const char *extra_headers;
     int unsigned_request; /* says nothing of who asks: not signed, not sealed (whoever answers must prove itself in what it says) */
     const char *content_type; /* the body's, when it is not JSON (or sealed); NULL = as usual */
+    /* Signed by this device key and not by `me` (which may be NULL), as a device asking to be paired does; needs `seal_pub`. */
+    const puddle_devkey *as_device;
 } puddle_net_opts;
 
 #define PUDDLE_NET_BODY_MAX (64u * 1024)

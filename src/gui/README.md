@@ -10,7 +10,7 @@ src/gui/
     chats.*           what the window shows, kept fresh from the owner API: people, conversations, messages, groups
     apiclient.*       the HTTPS calls to the owner API: with the owner token (this computer), or signed by a phone's own key,
                       believing only answers its Puddle signed (docs/identity.md, "Devices")
-    phone.*           the app on a phone: pairing with the owner's Puddle, kept in device.json; on Android, or PUDDLE_PHONE=1
+    phone.*           the app on a phone: pairing with the owner's Puddle, kept in device.json; PUDDLE_PHONE=1 or --phone
     qrimage.*         "image://qr/<text>": the pairing link as a QR code (only where libqrencode is found)
     jsonlistmodel.*   the list model every ListView reads
     ponds.*           the Ponds for the rail, and the open one's channels, members and messages (chats.ponds)

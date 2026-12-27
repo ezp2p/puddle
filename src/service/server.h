@@ -34,6 +34,8 @@ struct puddle_store;
 struct puddle_store *puddle_server_store(puddle_server *s);
 struct puddle_profiles *puddle_server_profiles(puddle_server *s);
 puddle_identity *puddle_server_identity(puddle_server *s);
+/* What it is made of (core/context.h), for tests that call a part of it directly. */
+struct puddle_ctx *puddle_server_context(puddle_server *s);
 /* The owner token (core/auth.h): for the app that runs this Puddle, which talks to it over the owner API. Secret. */
 const char *puddle_server_owner_token(puddle_server *s);
 puddle_assignments *puddle_server_assignments(puddle_server *s);

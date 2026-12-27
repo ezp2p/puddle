@@ -11,20 +11,59 @@
 
 namespace puddle::pool {
 
+/* Where an Auth Puddle stands among them: the path of appointments that led to it. A founder's is empty, above all others;
+ * an appointee is below whoever appointed them. One Auth Puddle acts on another only from above, and on a founder never. */
+using Rank = std::vector<uint32_t>;
+
+/* Words sealed under a Pool key (pool/crypt.hpp), and where: what is needed to open them. */
+struct Sealed {
+    std::string enc, kid, log, sender;
+    int64_t ts = 0;
+};
+
+/* A Pool key as it was announced: its name, and the keys before it sealed under it. */
+struct Epoch {
+    std::string event, kid;
+    std::vector<std::pair<std::string, std::string>> prev; /* (kid, sealed under this key) */
+    std::string sender;
+    int64_t ts = 0;
+};
+
+/* A Pool key sealed to one member. */
+struct Grant {
+    std::string kid, member, box;
+    int64_t seq = 0; /* of the member's chain: which encryption key the box is to */
+};
+
 struct Member {
     bool in = false, auth = false, banned = false;
+    bool founder = false; /* one of those the Pool was made by: an Auth Puddle no one can touch, while they stay */
+    Rank rank;    /* while auth */
+    Rank ban_rank; /* who banned them: only one as high lifts it */
+    std::string holds;   /* the id of the Pool key the link they joined with carried */
     std::string address; /* where they seed; "" while they don't */
     std::vector<std::pair<int64_t, int64_t>> spans; /* when they were in: [from, to) */
 };
 
 struct State {
-    std::string name, creator;
+    std::string creator;
+    std::set<std::string> founders; /* the creator and those a founder has added, joined yet or not */
+    Sealed name;
     std::map<std::string, Member> members;
-    std::map<std::string, std::string> channels; /* id -> name; deleted ones are not here */
+    std::map<std::string, Sealed> channels; /* id -> name; deleted ones are not here */
     std::map<std::string, Remote> nodes;
+    std::vector<Epoch> keys; /* oldest first: the last is the one to write with */
+    std::vector<Grant> grants;
+    bool stale_key = false; /* someone has gone who knows the current key */
 };
 
 enum class Took { New, Had, Later, Refused }; /* Later: it needs an event we don't have yet */
+
+/* A file a message that is passed on carries. */
+struct BlobRef {
+    std::string sender;
+    int64_t size = 0;
+};
 
 struct Day {
     int64_t day;
@@ -61,6 +100,12 @@ public:
     std::vector<const Event *> day(const std::string &log_id, int64_t day);
 
     std::string current_chain(const std::string &member) const;
+    /* The newest admin events nothing has followed yet: what the next one says it has seen. */
+    std::vector<std::string> heads();
+    /* A member's current encryption key, and their chain's length. */
+    bool encryption_key(const std::string &member, Key *out, int64_t *seq) const;
+    /* The files of the messages passed on, by blob id. */
+    const std::map<std::string, BlobRef> &blobs();
 
 private:
     struct Keys {
@@ -72,6 +117,7 @@ private:
     Took judge(Event &e);
     bool learn(const std::string &member, const std::string &chain);
     void fold();
+    std::set<std::string> ancestors(const std::string &event_id) const;
     bool servable(const Event &e);
 
     std::string pool_;
@@ -81,6 +127,9 @@ private:
     std::map<std::string, Keys> keys_;
     std::set<std::string> channels_seen_;
     std::map<std::string, std::vector<std::string>> taken_back_; /* message id -> who sent a redact naming it */
+    std::set<std::string> heads_;
+    std::map<std::string, BlobRef> blobs_;
+    bool blobs_known_ = false;
     State state_;
     std::map<std::string, std::vector<Day>> days_; /* worked out once, until anything is added */
     bool dirty_ = true;

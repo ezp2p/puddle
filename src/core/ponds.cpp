@@ -53,6 +53,8 @@ struct ChannelOverride {
     std::vector<std::string> allow, deny;
 };
 
+constexpr int64_t TYPING_MS = 6000; /* how long "is typing" lasts without being said again */
+
 struct Channel {
     int64_t id = 0, position = 0;
     std::string name, topic;
@@ -128,6 +130,7 @@ struct Pond {
     std::string seal_key; /* its sealing key, hex (spec/09): what every request to it is sealed to */
     std::string me;
     std::vector<Channel> channels;
+    std::map<int64_t, std::map<std::string, int64_t>> typing; /* who is writing where (protocol 15): until when, never kept */
     std::map<std::string, Member> members;
     std::vector<InVoice> voice;
     std::vector<PondRole> roles; /* protocol 9 */
@@ -1849,13 +1852,23 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
         return -1;
     Pond &pd = it->second;
     std::vector<int64_t> touched;
-    bool members_changed = false, pond_changed = false, voice_changed = false;
+    bool members_changed = false, pond_changed = false, voice_changed = false, typing_changed = false;
     size_t cur = 0;
     int r;
     while ((r = puddle_json_array_next(arr, &cur, &item)) == 1) {
         std::string kind;
         puddle_span data;
         int64_t eid;
+        if (get_text(item, "kind", 32, 0, kind) && kind == "typing") { /* for us now, with no number */
+            std::string who;
+            int64_t ch;
+            if (member(item, "data", &data) && get_int(data, "channel", &ch) && get_text(data, "member", 64, 0, who) &&
+                who != pd.me && pd.members.count(who) && find_channel(pd, ch)) {
+                pd.typing[ch][who] = puddle_mono_ms() + TYPING_MS;
+                typing_changed = true;
+            }
+            continue;
+        }
         if (!get_int(item, "id", &eid) || !get_text(item, "kind", 32, 0, kind) || !member(item, "data", &data))
             continue; /* one we cannot read changes nothing; the cursor still moves past it */
         if (kind == "message") {
@@ -1871,6 +1884,8 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
                     pond_changed = true;
                 }
             }
+            if (c && pd.typing.count(c->id) && pd.typing[c->id].erase(m.author)) /* what they were writing is here */
+                typing_changed = true;
             if (c && c->filled && append(*c, std::move(m)))
                 touched.push_back(c->id);
         } else if (kind == "message_edited") { /* the message as it reads now (protocol 14): in place of what is kept of it */
@@ -2078,7 +2093,7 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
     }
     if (pond_changed || members_changed)
         save_pond(p, pd);
-    if (pond_changed || members_changed || voice_changed || !touched.empty())
+    if (pond_changed || members_changed || voice_changed || typing_changed || !touched.empty())
         p->version++;
     return 0;
 }
@@ -2280,6 +2295,19 @@ static void write_summary(puddle_jw *w, const Pond &pd)
         auto men = pd.mentioned.find(c.id);
         puddle_jw_num(w, "mentions", men == pd.mentioned.end() ? 0 : men->second); /* not yet seen (protocol 15) */
         puddle_jw_str(w, "kind", c.voice ? "voice" : "text");
+        if (auto t = pd.typing.find(c.id); t != pd.typing.end()) { /* who is writing there, and for how much longer */
+            const int64_t now = puddle_mono_ms();
+            puddle_jw_key(w, "typing");
+            puddle_jw_array(w);
+            for (const auto &[who, until] : t->second)
+                if (until > now) {
+                    puddle_jw_object(w);
+                    puddle_jw_str(w, "member", who.c_str());
+                    puddle_jw_num(w, "ms", until - now);
+                    puddle_jw_end_object(w);
+                }
+            puddle_jw_end_array(w);
+        }
         if (c.voice) { /* who is in it now */
             puddle_jw_key(w, "voice");
             puddle_jw_array(w);

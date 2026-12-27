@@ -126,7 +126,7 @@ paths:
   /api/v1/pools/create:
     post:
       tags: [pools]
-      summary: Make a Pool; the owner is its first Auth Puddle
+      summary: Make a Pool; the owner and anyone named with them are its founders
       requestBody:
         content:
           application/json:
@@ -135,6 +135,10 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                founders:
+                  type: array
+                  items: { type: string }
+                  description: "User ids. Each is a founder once they join; more can be added later"
       responses:
         "200": { description: "{id}" }
   /api/v1/pools/join:
@@ -156,7 +160,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: channels, members, pool nodes (never a member's address)"
+      summary: "One Pool: founders, channels, members (founder, auth), pool nodes (never a member's address)"
       responses:
         "200": { description: OK }
   /api/v1/pools/{pool}/invite:
@@ -175,6 +179,65 @@ paths:
                 uses: { type: integer, description: "0 or absent: any number" }
       responses:
         "200": { description: "{link}" }
+  /api/v1/pools/{pool}/members/{member}/add_founder:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Founder: make another, who has joined or not yet. It can't be taken back"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/rename:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: rename the Pool, or a channel"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                channel: { type: string }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/keep_files:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Keep every file of this Pool, not only those opened (Auth Puddles do unless told not to)"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/files/fetch:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Fetch a file of a message and put it with our own files"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message, blob]
+              properties:
+                message: { type: string }
+                blob: { type: string }
+      responses:
+        "200": { description: "{state: fetching} (ask again) or {state: here, file}, read from /api/v1/files/{file}/content" }
   /api/v1/pools/{pool}/seed:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -197,7 +260,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     post:
       tags: [pools]
-      summary: Leave, and forget the Pool
+      summary: "Leave, and forget the Pool. The last founder of a Pool with other members can't (409 last_founder)"
       responses:
         "204": { description: Done }
   /api/v1/pools/{pool}/channels/create:
@@ -224,7 +287,7 @@ paths:
       tags: [pools]
       summary: The newest 100 messages
       responses:
-        "200": { description: OK }
+        "200": { description: "{messages: [{id, sender, ts, body, ref, files: [{blob, name, mime, size, here}]}]}; {locked: true} in place of the words for one we hold no key for" }
   /api/v1/pools/{pool}/channels/{channel}/send:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -237,10 +300,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [body]
               properties:
-                body: { type: string }
+                body: { type: string, description: "May be left out with files" }
                 ref: { type: string }
+                files:
+                  type: array
+                  items: { type: object, description: "{id of a finished upload, name, mime}" }
       responses:
         "200": { description: "{id}" }
   /api/v1/pools/{pool}/channels/{channel}/delete_message:
@@ -652,6 +717,17 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "objects/pond.yaml#/$defs/Message" } }
                   more: { type: boolean, description: There are older messages }
+  /api/v1/ponds/{pond}/channels/{channel}/typing:
+    parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
+    post:
+      tags: [ponds]
+      summary: The owner is writing there
+      description: |
+        Passed to the Pond (protocol 15, feature `typing`; an older Pond answers as to an unknown path). Send it at most every
+        few seconds while the owner types. Who else is writing is in `GET /api/v1/ponds`: a channel's `typing`,
+        `[{member, ms}]`, each for `ms` more.
+      responses:
+        "204": { description: Told }
   /api/v1/ponds/{pond}/channels/{channel}/messages/send:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
     post:
@@ -662,7 +738,7 @@ paths:
         Pond before the message, a chunk at a time, skipping what the Pond has already (docs/ponds.md, "Files"); the call
         answers once the message is posted. `bad_text`, `bad_file`, `too_many_files` (400); `slow_down` (429); `removed`
         (409: the Pond no longer has us); `no_file` (409: one is not here whole); `files_off` (409: the Pond takes no files);
-        `too_large` (409: one is over the Pond's `files.max_size`); `unreachable` (502). With `reply_to` (protocol 15), a reply:
+        `too_large` (409: one is over the Pond's `files.max_size`); `file_type` (409: the Pond does not take that kind); `unreachable` (502). With `reply_to` (protocol 15), a reply:
         `bad_reply` (400: no such message there), `no_replies` (409: the Pond is too old). Mentions are written in `body` as
         `<@member id>`, `<@&role id>` and `@everyone` (docs/ponds.md, "Replies, reactions and mentions").
       requestBody:
@@ -1530,7 +1606,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/devices/{device}/accept:
     parameters: [{ $ref: "#/components/parameters/Device" }]
-    post: { tags: [devices], summary: "Let a waiting phone in (`409 not_pending` if it is not waiting)", responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } } }
+    post: { tags: [devices], summary: "Let a waiting device in (`409 not_pending` if it is not waiting). `{\"own\": true}`: it is to be one of your own Puddles and is handed your identity (`409 needs_levee` unless behind a Levee)", requestBody: { content: { application/json: { schema: { type: object, properties: { own: { type: boolean } } } } } }, responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "objects/device.yaml" } } } } } }
   /api/v1/devices/{device}/decline:
     parameters: [{ $ref: "#/components/parameters/Device" }]
     post: { tags: [devices], summary: "Turn a waiting phone away; it is forgotten (`409 not_pending` for an accepted one: revoke it)", responses: { "204": { description: Gone } } }
@@ -1588,7 +1664,19 @@ paths:
         For any phone on the list, waiting or accepted. A phone's handshake: it carries nothing, and its receipt proves which
         certificate is the Puddle's before anything else is sent. After a key roll the chain is how the phone learns the new key.
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, chain: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, active] }, unlock: { type: string, enum: ["no", allowed, set] }, own: { type: boolean }, chain: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /device/v1/identity:
+    post:
+      tags: [devices]
+      security: []
+      summary: A device accepted as one of your own fetches the identity, once
+      description: |
+        Signed by the device's key and sealed. Answers `{"keys", "chain"}` (the daily keys and the chain that vouches for
+        them; never the recovery phrase or the roll key) and takes the device off the list. `404` for anyone else.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { keys: { type: string }, chain: { type: string } } } } } }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---- updates ----

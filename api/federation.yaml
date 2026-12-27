@@ -57,6 +57,8 @@ tags:
     description: Files sent in messages, fetched a checked chunk at a time (docs/files.md)
   - name: calls
     description: Setting up and ending calls (docs/calls.md); the media itself goes over WebRTC
+  - name: own
+    description: Copying between one person's own devices (the wiki's protocol/own-devices)
 
 paths:
   /stream/v1/identity:
@@ -580,6 +582,37 @@ paths:
       responses:
         "200": { description: OK }
         "404": { $ref: "#/components/responses/NotFound" }
+  /pool/v1/{pool}/files/{blob}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: blob, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: "A file's manifest"
+      description: "{size, chunks: [SHA-256 of each sealed chunk]}; its SHA-256 is the blob id."
+      responses:
+        "200": { description: OK }
+    post:
+      tags: [pools]
+      summary: Offer a file of a message the seeder has
+      description: "The manifest, answered by {want: [chunk numbers]}."
+      responses:
+        "200": { description: OK }
+  /pool/v1/{pool}/files/{blob}/{n}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: blob, in: path, required: true, schema: { type: string } }
+      - { name: n, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [pools]
+      summary: One sealed chunk
+      responses:
+        "200": { description: "application/octet-stream" }
+    post:
+      tags: [pools]
+      summary: Hand a seeder a chunk it wants
+      responses:
+        "200": { description: OK }
   /pool/v1/{pool}/events/push:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -590,6 +623,129 @@ paths:
       responses:
         "200": { description: OK }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /stream/v1/own/index:
+    post:
+      tags: [own]
+      operationId: ownIndex
+      summary: What another of your devices holds
+      description: |
+        Signed by the identity for itself (sender and recipient are your own id) and sealed to its key; anyone else
+        gets `404`. Sends `X-Puddle-Device`. Answers with `device`, `history`, `levee` (when behind one), a hash per day of the account log (`account`) and of each DM and group chat (`chats`), and a hash of each group's record (`groups`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device: { type: string, description: 16 hex digits }
+                history: { type: integer, description: "days kept, 0 = all" }
+                since: { type: string, description: "first day wanted, YYYY-MM-DD, or empty" }
+      responses:
+        "200": { description: See above, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stream/v1/own/events:
+    post:
+      tags: [own]
+      operationId: ownEvents
+      summary: One day of events from another of your devices
+      description: |
+        Signed by the identity for itself (sender and recipient are your own id) and sealed to its key; anyone else
+        gets `404`. Sends `X-Puddle-Device`. Answers `{"events": [{"sig", "event"}], "next"}`; `next` is the following offset, 0 at the end.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                chat: { type: string, description: empty for the account log }
+                day: { type: string, description: YYYY-MM-DD }
+                offset: { type: integer }
+      responses:
+        "200": { description: See above, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stream/v1/own/group:
+    post:
+      tags: [own]
+      operationId: ownGroup
+      summary: A group's record
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers the record as that device stores it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/files:
+    post:
+      tags: [own]
+      operationId: ownFiles
+      summary: The files another of your devices can give
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers `{"files": [id]}`: those there whole that a message carries.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/file:
+    post:
+      tags: [own]
+      operationId: ownFile
+      summary: A file's size and chunk hashes
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers `{"size", "hashes"}`, the hashes in hex, run together.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/chunk:
+    post:
+      tags: [own]
+      operationId: ownChunk
+      summary: One chunk of a file
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers the bytes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                chunk: { type: integer }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
 
 components:
   securitySchemes:

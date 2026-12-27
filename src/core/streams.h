@@ -223,6 +223,9 @@ int puddle_streams_invite_consume(puddle_streams *s, const char *token, int64_t 
 size_t puddle_streams_invites(puddle_streams *s, int64_t now_ms, puddle_invite *out, size_t max);
 int puddle_streams_invite_revoke(puddle_streams *s, const char *token); /* 0, 1 no such token, -1 */
 
+/* The account log was added to from another of the owner's devices (core/devsync.h): read every record again. 0 or -1. */
+int puddle_streams_reload(puddle_streams *s);
+
 #ifdef __cplusplus
 }
 #endif

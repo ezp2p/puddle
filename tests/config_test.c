@@ -122,6 +122,20 @@ int main(void)
     write_conf("port: [unclosed\n");
     CHECK(puddle_config_load(&c, path, err, sizeof err) == -1 && strstr(err, "puddle.yaml"));
 
+    /* history, direct, and setting the public address */
+    write_conf("history: 7 days\ndirect: no\n");
+    CHECK(puddle_config_load(&c, path, err, sizeof err) == 0 && c.history_days == 7 && puddle_needs_levee(&c));
+    write_conf("history: full\ndirect: yes\n");
+    CHECK(puddle_config_load(&c, path, err, sizeof err) == 0 && c.history_days == 0 && !puddle_needs_levee(&c));
+    write_conf("history: a while\n");
+    CHECK(puddle_config_load(&c, path, err, sizeof err) == -1);
+    write_conf("port: 9000\nadvertise: 198.51.100.1:1\n");
+    CHECK(puddle_config_load(&c, path, err, sizeof err) == 0);
+    CHECK(puddle_config_set_advertise(&c, "203.0.113.7", err, sizeof err) == 0 && !strcmp(c.advertise, "203.0.113.7:9000"));
+    CHECK(puddle_config_load(&c, path, err, sizeof err) == 0 && !strcmp(c.advertise, "203.0.113.7:9000") && c.port == 9000);
+    CHECK(puddle_config_set_advertise(&c, "home.example.org:8443", err, sizeof err) == 0 && !strcmp(c.advertise, "home.example.org:8443"));
+    CHECK(puddle_config_set_advertise(&c, "not an address", err, sizeof err) == -1);
+
     /* path resolution */
     char out[PUDDLE_PATH_MAX];
     CHECK(puddle_resolve_path("/base", "x.png", out, sizeof out) == 0 && strcmp(out, "/base/x.png") == 0);

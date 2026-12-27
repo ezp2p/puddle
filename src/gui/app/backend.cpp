@@ -19,6 +19,8 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QSysInfo>
+#include <QSysInfo>
+#include <QThread>
 #include <QThreadPool>
 #include <QSettings>
 
@@ -27,6 +29,8 @@
 #include "dock.h"
 
 extern "C" {
+#include "federation/join.h"
+#include "federation/own.h"
 #include "core/auth.h"
 #include "core/keyring.h"
 #include "platform/keychain.h"
@@ -220,6 +224,85 @@ bool Backend::askAgain()
         return false;
     }
     return true;
+}
+
+void Backend::joinPuddle(const QString &link, int historyDays)
+{
+    if (joining_ || mode_ != QLatin1String("here") || !haveConfig_ || !needsSetup_)
+        return;
+    char err[512];
+    if ((puddle_identity_unconfirmed(cfg_.data_dir) && puddle_identity_discard_unconfirmed(cfg_.data_dir, err, sizeof err) < 0) ||
+        puddle_config_set_history(&cfg_, historyDays, err, sizeof err) != 0) {
+        joinError_ = QString::fromUtf8(err);
+        emit joinChanged();
+        return;
+    }
+    joining_ = true;
+    joinCheck_.clear();
+    joinError_.clear();
+    emit joinChanged();
+    joinStop_ = std::make_shared<std::atomic<bool>>(false);
+    QString name = QSysInfo::machineHostName();
+    if (name.isEmpty() || name == QLatin1String("localhost"))
+        name = QSysInfo::prettyProductName();
+    name.truncate(32);
+    QThreadPool::globalInstance()->start([this, stop = joinStop_, link = link.toUtf8(), name = name.toUtf8(), cfg = cfg_] {
+        char err[512] = "", check[7];
+        auto report = [&](const QString &address, const QString &error) {
+            QMetaObject::invokeMethod(this, [this, stop, address, error] {
+                if (!*stop)
+                    joined(address, error);
+            }, Qt::QueuedConnection);
+        };
+        puddle_join *j = puddle_join_start(link.constData(), name.constData(), check, err, sizeof err);
+        if (!j)
+            return report(QString(), QString::fromUtf8(err));
+        QMetaObject::invokeMethod(this, [this, stop, code = QString::fromLatin1(check)] {
+            if (!*stop) {
+                joinCheck_ = code;
+                emit joinChanged();
+            }
+        }, Qt::QueuedConnection);
+        int rc = 0;
+        for (int i = 0; i < 6000 && rc == 0 && !*stop; i++) { /* ten minutes, looking often enough to be stopped */
+            QThread::msleep(100);
+            if (i % 20 == 19 && !*stop)
+                rc = puddle_join_poll(j, cfg.data_dir, err, sizeof err);
+        }
+        const QString address = QString::fromUtf8(puddle_join_address(j));
+        puddle_join_free(j);
+        if (rc == 1)
+            report(address, QString());
+        else
+            report(QString(), rc < 0 ? QString::fromUtf8(err) : tr("Nobody allowed it in time. Make a new link and try again."));
+    });
+}
+
+void Backend::cancelJoin()
+{
+    if (joinStop_)
+        *joinStop_ = true;
+    if (!joining_)
+        return;
+    joining_ = false;
+    joinCheck_.clear();
+    joinError_.clear();
+    emit joinChanged();
+}
+
+void Backend::joined(const QString &address, const QString &error)
+{
+    joining_ = false;
+    joinCheck_.clear();
+    joinError_ = error;
+    if (error.isEmpty() && puddle_own_link_later(&cfg_, address.toUtf8().constData()) != 0)
+        joinError_ = tr("Added, but couldn't note where to copy your chats from. Check the data folder can be written to.");
+    emit joinChanged();
+    if (!error.isEmpty())
+        return;
+    needsSetup_ = setupRedo_ = false;
+    emit needsSetupChanged();
+    startServer();
 }
 
 QString Backend::restoreIdentity(const QString &phrase, const QUrl &chainFile)
@@ -438,11 +521,7 @@ bool Backend::canDrawQr() const
 
 bool Backend::phoneMode()
 {
-#ifdef Q_OS_ANDROID
-    return true;
-#else
     return qEnvironmentVariableIsSet("PUDDLE_PHONE") || QCoreApplication::arguments().contains(QStringLiteral("--phone"));
-#endif
 }
 
 QString Backend::phoneDir()
@@ -498,6 +577,7 @@ Backend::~Backend()
         audio_.stop();
         video_.stop();
     }
+    cancelJoin();
     QThreadPool::globalInstance()->waitForDone(); // a backup being written
     stopServer();
 }
@@ -878,6 +958,28 @@ QString Backend::createIdentity()
     const QString result = QString::fromLatin1(phrase);
     memset(phrase, 0, sizeof phrase);
     return result;
+}
+
+bool Backend::needsLevee() const
+{
+    return haveConfig_ && puddle_needs_levee(&cfg_);
+}
+
+bool Backend::needsAddress() const
+{
+    char where[256];
+    return haveConfig_ && !needsLevee() && !puddle_my_address(&cfg_, where, sizeof where);
+}
+
+QString Backend::setPublicAddress(const QString &address)
+{
+    char err[256];
+    if (!haveConfig_)
+        return tr("There is no configuration to save it in.");
+    if (puddle_config_set_advertise(&cfg_, address.trimmed().toUtf8().constData(), err, sizeof err) != 0)
+        return QString::fromUtf8(err);
+    emit needsSetupChanged();
+    return QString();
 }
 
 bool Backend::finishSetup()

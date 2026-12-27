@@ -1,4 +1,5 @@
 #include "chats.h"
+#include "markdown.h"
 #include <QLocale>
 #include <QDesktopServices>
 
@@ -323,6 +324,11 @@ void Chats::setLeveePondVoiceDirect(bool direct)
 }
 
 void Chats::acceptDevice(const QString &id) { post(path("devices", id, "accept"), QJsonObject{}, tr("Could not let that phone in.")); }
+void Chats::acceptOwnDevice(const QString &id)
+{
+    post(path("devices", id, "accept"), QJsonObject{ { "own", true } },
+         tr("Could not add that device. This Puddle has to be behind a Levee first (Settings, Levee)."));
+}
 void Chats::declineDevice(const QString &id) { post(path("devices", id, "decline"), QJsonObject{}, tr("Could not turn that phone away.")); }
 void Chats::allowUnlock(const QString &id, bool allow)
 {
@@ -1444,6 +1450,7 @@ void Chats::sendWithFiles(std::shared_ptr<FileSend> job)
             emit filesFailed(code == QLatin1String("no_stream")   ? tr("You are not connected to them right now.")
                              : code == QLatin1String("too_large") ? tr("The Pond does not take files that large.")
                              : code == QLatin1String("files_off") ? tr("This Pond does not take files.")
+                             : code == QLatin1String("file_type") ? tr("This Pond does not take that kind of file.")
                                                                   : tr("The message could not be sent."));
             return;
         }
@@ -1649,7 +1656,7 @@ void Chats::rebuildSidebar()
             ts = qint64(last.value("ts").toDouble());
             preview = last.value("deleted").toBool() ? tr("Message deleted")
                       : (isGroup ? c.value("lastBy").toString() + QStringLiteral(": ")
-                                 : last.value("outgoing").toBool() ? tr("You: ") : QString()) + last.value("preview").toString();
+                                 : last.value("outgoing").toBool() ? tr("You: ") : QString()) + markdown::toPlain(last.value("preview").toString());
         } else if (isPondDm && !c.value("friend_offer").isNull()) {
             preview = tr("Offers to be friends");
         } else if (isGroup) {
@@ -2046,4 +2053,18 @@ QString Chats::profileIdFor(const QString &name) const
     for (int n = 2; taken(id); n++)
         id = base + "-" + QString::number(n);
     return id;
+}
+
+QString Chats::formatted(const QString &body, const QString &code, const QString &bar, const QString &spoiler,
+                         const QVariantList &revealed) const
+{
+    QSet<int> open;
+    for (const QVariant &v : revealed)
+        open.insert(v.toInt());
+    return markdown::toHtml(body, { code, bar, spoiler }, open);
+}
+
+QString Chats::plainText(const QString &body) const
+{
+    return markdown::toPlain(body);
 }

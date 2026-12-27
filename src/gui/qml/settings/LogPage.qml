@@ -298,11 +298,11 @@ Pane {
                     spacing: 8
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { text: qsTr("Phones"); font.bold: true }
+                        Label { text: qsTr("Your devices"); font.bold: true }
                         Item { Layout.fillWidth: true }
                         Button {
                             objectName: "addPhoneButton"
-                            text: qsTr("Add a phone")
+                            text: qsTr("Add a device")
                             visible: page.chats.pairingLink === ""
                             onClicked: page.chats.startPairing()
                         }
@@ -312,8 +312,8 @@ Pane {
                         wrapMode: Text.Wrap
                         opacity: 0.65
                         font.pixelSize: 12
-                        text: qsTr("A phone you add uses this Puddle: it can do everything this window can, except add or remove phones. "
-                                   + "Your keys and your chats stay on this computer.")
+                        text: qsTr("A phone or computer you add can be a whole Puddle of its own, with your identity and chats, which needs "
+                                   + "a Levee. Or it can be a phone that only uses this one: your keys and chats then stay here.")
                     }
                     ColumnLayout {
                         visible: page.chats.pairingLink !== ""
@@ -329,8 +329,8 @@ Pane {
                         Label {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: page.backend.canDrawQr ? qsTr("On the phone, open Puddle and scan this, or copy the link to it. It works once, for ten minutes.")
-                                                         : qsTr("On the phone, open Puddle and paste this link. It works once, for ten minutes.")
+                            text: page.backend.canDrawQr ? qsTr("On the new device, open Puddle, choose \"Add this to my Puddle\" and paste the link this code holds. It works once, for ten minutes.")
+                                                         : qsTr("On the new device, open Puddle, choose \"Add this to my Puddle\" and paste this link. It works once, for ten minutes.")
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -364,16 +364,26 @@ Pane {
                                     color: model.state === "pending" ? Theme.warning : palette.text
                                     opacity: model.state === "pending" ? 1 : 0.65
                                     text: model.state === "pending"
-                                          ? qsTr("Wants to use your Puddle. Accept it only if the phone shows %1.").arg(model.check.slice(0, 3) + " " + model.check.slice(3))
+                                          ? qsTr("Wants to be added. Allow it only if it shows %1.").arg(model.check.slice(0, 3) + " " + model.check.slice(3))
                                           : model.last_seen ? qsTr("Last used %1").arg(new Date(model.last_seen).toLocaleString(Qt.locale(), Locale.ShortFormat))
                                           : qsTr("Added %1").arg(new Date(model.created_at).toLocaleString(Qt.locale(), Locale.ShortFormat))
                                 }
                             }
                             Button {
+                                objectName: "acceptOwn"
+                                visible: model.state === "pending"
+                                text: qsTr("Add as mine")
+                                highlighted: true
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("It gets your identity and chats, and works on its own.")
+                                onClicked: page.chats.acceptOwnDevice(model.id)
+                            }
+                            Button {
                                 objectName: "acceptPhone"
                                 visible: model.state === "pending"
-                                text: qsTr("Accept")
-                                highlighted: true
+                                text: qsTr("Phone only")
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("It only uses this Puddle. Your keys stay here.")
                                 onClicked: page.chats.acceptDevice(model.id)
                             }
                             Button {

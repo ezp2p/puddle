@@ -46,7 +46,7 @@ Pane {
     property string replyText: ""
     function startReply(m) {
         replyId = m.id; replyName = m.name || ""
-        replyText = (m.shown || "").replace(/\s+/g, " ").slice(0, 100)
+        replyText = chats.plainText(m.shown || "").slice(0, 100)
         input.forceActiveFocus()
     }
     function clearReply() { replyId = ""; replyName = ""; replyText = "" }
@@ -75,6 +75,12 @@ Pane {
         input.remove(at, end)
         input.insert(at, label + " ")
         mentionPopup.close()
+    }
+    MarkdownKeys { id: markdownKeys }
+    EmojiPicker {
+        id: composerEmoji
+        objectName: "pondComposerEmojiPicker"
+        onPicked: emoji => { input.insert(input.cursorPosition, emoji); input.forceActiveFocus() }
     }
     EmojiPicker {
         id: emojiPicker
@@ -470,22 +476,16 @@ Pane {
                                 }
                                 Label { text: page.dayLabel(msg.model.ts); font.pixelSize: 11; opacity: 0.55 }
                             }
-                            TextEdit {
+                            MessageText {
                                 id: bodyText
                                 objectName: "pondMessageText"
-                                readonly property string plain: msg.model.shown || "" /* what it says, mentions as @names */
                                 visible: (msg.model.text || "") !== "" && !msg.editing
                                 Layout.fillWidth: true
-                                readOnly: true
-                                selectByMouse: true
-                                persistentSelection: true
-                                wrapMode: TextEdit.Wrap
-                                color: palette.text
-                                font.pixelSize: 14
-                                text: msg.model.html || ""          /* escaped, with mentions as @names (protocol 15) */
-                                textFormat: TextEdit.RichText
-                                Accessible.role: Accessible.StaticText
-                                Accessible.name: msg.model.name + ": " + (msg.model.shown || "")
+                                readonly property string plain: msg.model.shown || "" /* what it says, mentions as @names */
+                                fallback: msg.model.html || ""       /* the same, escaped, the mentions marked (protocol 15) */
+                                fallbackFormat: TextEdit.RichText
+                                format: revealed => page.ponds.formatted(msg.model.text || "", Theme.codeBack, Theme.quoteBar, Theme.spoiler, revealed)
+                                Accessible.name: msg.model.name + ": " + page.chats.plainText(msg.model.shown || "")
                             }
                             Label {
                                 objectName: "pondMessageEdited"
@@ -511,7 +511,9 @@ Pane {
                                     text: msg.editing ? (msg.model.text || "") : ""
                                     onVisibleChanged: if (visible) { forceActiveFocus(); cursorPosition = length }
                                     FieldMenu {}
+                                    Keys.onShortcutOverride: event => markdownKeys.override(event)
                                     Keys.onPressed: event => {
+                                        if (markdownKeys.press(editor, event)) return
                                         if (event.key === Qt.Key_Escape) { page.editingId = ""; event.accepted = true }
                                         else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                             page.saveEdit(msg.model, text)
@@ -639,6 +641,20 @@ Pane {
             }
         }
 
+        // who is writing here
+        Label {
+            objectName: "pondTyping"
+            visible: page.ponds.typingText !== ""
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 16
+            elide: Text.ElideRight
+            font.pixelSize: 12
+            opacity: 0.7
+            textFormat: Text.PlainText
+            text: page.ponds.typingText
+        }
+
         // replying to (protocol 15)
         Rectangle {
             objectName: "pondReplyBar"
@@ -700,15 +716,19 @@ Pane {
                     selectByMouse: true
                     color: Theme.text
                     leftPadding: box.pad + box.buttonSize + 8
-                    rightPadding: box.pad * 2 + box.buttonSize + 10
+                    rightPadding: box.pad * 2 + 2 * box.buttonSize + 10
                     topPadding: Math.max(6, Math.round((box.buttonSize + 2 * box.pad - fontMetrics.height) / 2))
                     bottomPadding: topPadding
-                    onTextChanged: if (length > 4000) remove(4000, length)
+                    onTextChanged: {
+                        if (length > 4000) remove(4000, length)
+                        if (length > 0 && activeFocus) page.ponds.sayTyping()
+                    }
                     background: null
                     FontMetrics { id: fontMetrics; font: input.font }
                     FieldMenu {}
                     Accessible.name: qsTr("Message")
                     onCursorPositionChanged: mentionPopup.look()
+                    Keys.onShortcutOverride: event => markdownKeys.override(event)
                     Keys.onPressed: event => {
                         if (mentionPopup.opened && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
                             mentionPopup.move(event.key === Qt.Key_Down ? 1 : -1)
@@ -719,6 +739,8 @@ Pane {
                         } else if (mentionPopup.opened && event.key === Qt.Key_Escape) {
                             mentionPopup.close()
                             event.accepted = true
+                        } else if (markdownKeys.press(input, event)) {
+                            return
                         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                             page.send()
                             event.accepted = true
@@ -749,6 +771,28 @@ Pane {
                 Accessible.name: qsTr("Add files")
                 ToolTip.text: qsTr("Add files"); ToolTip.visible: hovered
                 onClicked: picker.open()
+            }
+
+            ToolButton {
+                id: emojiButton
+                objectName: "pondEmojiButton"
+                anchors.right: sendButton.left
+                anchors.bottom: parent.bottom
+                anchors.margins: box.pad
+                anchors.rightMargin: 0
+                width: box.buttonSize
+                height: box.buttonSize
+                enabled: page.canSend
+                text: "🙂"
+                font.pixelSize: 18
+                Accessible.name: qsTr("Emoji")
+                ToolTip.text: qsTr("Emoji"); ToolTip.visible: hovered
+                onClicked: {
+                    const p = emojiButton.mapToItem(page, emojiButton.width, 0)
+                    composerEmoji.x = Math.max(8, p.x - composerEmoji.width)
+                    composerEmoji.y = p.y - composerEmoji.height - 8
+                    composerEmoji.open()
+                }
             }
 
             Rectangle {

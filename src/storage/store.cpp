@@ -808,6 +808,49 @@ int puddle_store_tail(puddle_store *s, const char *chat_id, size_t n, puddle_eve
     return rc;
 }
 
+int puddle_store_day(puddle_store *s, const char *chat_id, const char *day, size_t offset, size_t max, puddle_event_list *out,
+                     size_t *total, char *err, size_t errlen)
+{
+    out->items = NULL;
+    out->count = 0;
+    *total = 0;
+    if (!valid_chat_id(chat_id) || !day || strlen(day) != 10) {
+        seterr(err, errlen, "invalid chat id or day");
+        return -1;
+    }
+    s->mu.lock();
+    int missing, rc = 0;
+    chat *c = load_chat(s, chat_id, 0, &missing, err, errlen);
+    if (!c) {
+        rc = missing ? 0 : -1;
+    } else {
+        puddle_event *items = max ? (puddle_event *)calloc(max, sizeof *items) : NULL;
+        if (max && !items) {
+            seterr(err, errlen, "out of memory");
+            rc = -1;
+        }
+        for (size_t i = 0; rc == 0 && i < c->n; i++) {
+            char d[11];
+            if (day_of_ts(c->ev[i]->ts, d) != 0 || strcmp(d, day) != 0)
+                continue;
+            if (*total >= offset && out->count < max) {
+                if (event_copy(&items[out->count], c->ev[i]) != 0) {
+                    seterr(err, errlen, "out of memory");
+                    rc = -1;
+                    break;
+                }
+                out->count++;
+            }
+            ++*total;
+        }
+        out->items = items;
+        if (rc != 0)
+            puddle_event_list_free(out);
+    }
+    s->mu.unlock();
+    return rc;
+}
+
 int puddle_store_get(puddle_store *s, const char *chat_id, const char *id, puddle_event *out,
                      char *err, size_t errlen)
 {

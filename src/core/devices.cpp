@@ -128,6 +128,8 @@ static int encode_one(const puddle_device *x, char *buf, size_t cap)
     puddle_jw_num(&w, "created", x->created_ms);
     if (x->may_unlock)
         puddle_jw_flag(&w, "unlock", 1);
+    if (x->own)
+        puddle_jw_flag(&w, "own", 1);
     puddle_jw_end_object(&w);
     return puddle_jw_finish(&w) ? 0 : -1;
 }
@@ -171,6 +173,7 @@ static int load_one(void *user, const char *id, const char *json, size_t len)
         return 1;
     }
     x->may_unlock = puddle_json_member(json, len, "unlock", &v) == 0 && v.len == 4 && !memcmp(v.p, "true", 4);
+    x->own = puddle_json_member(json, len, "own", &v) == 0 && v.len == 4 && !memcmp(v.p, "true", 4);
     x->state = !strcmp(st, "active") ? PUDDLE_DEVICE_ACTIVE : PUDDLE_DEVICE_PENDING;
     puddle_device_id(x->pub, x->id);
     if (strcmp(x->id, id) != 0) {
@@ -345,7 +348,7 @@ int puddle_devices_list(puddle_devices *d, puddle_device **out, size_t *count)
     return 0;
 }
 
-int puddle_devices_accept(puddle_devices *d, const char *id, char *err, size_t errlen)
+static int accept(puddle_devices *d, const char *id, int own, char *err, size_t errlen)
 {
     d->mu.lock();
     puddle_device *x = find(d, id);
@@ -356,13 +359,25 @@ int puddle_devices_accept(puddle_devices *d, const char *id, char *err, size_t e
         rc = 2;
     } else {
         x->state = PUDDLE_DEVICE_ACTIVE;
+        x->own = own;
         if (save(d, err, errlen) != 0) {
             x->state = PUDDLE_DEVICE_PENDING;
+            x->own = 0;
             rc = -1;
         }
     }
     d->mu.unlock();
     return rc;
+}
+
+int puddle_devices_accept(puddle_devices *d, const char *id, char *err, size_t errlen)
+{
+    return accept(d, id, 0, err, errlen);
+}
+
+int puddle_devices_accept_own(puddle_devices *d, const char *id, char *err, size_t errlen)
+{
+    return accept(d, id, 1, err, errlen);
 }
 
 int puddle_devices_remove(puddle_devices *d, const char *id, int only_pending, char *err, size_t errlen)
@@ -423,7 +438,7 @@ static int key_of(puddle_devices *d, const char *id, const char *kid, unsigned c
     d->mu.lock();
     puddle_device *x = find(d, id);
     int ok = 0;
-    if (x && (pending_too || x->state == PUDDLE_DEVICE_ACTIVE)) {
+    if (x && (pending_too || (x->state == PUDDLE_DEVICE_ACTIVE && !x->own))) {
         char k[65];
         puddle_key_id(x->pub, k);
         if (!strcmp(k, kid)) {
@@ -451,7 +466,7 @@ int puddle_devices_is_active(puddle_devices *d, const char *id)
         return 0;
     d->mu.lock();
     puddle_device *x = find(d, id);
-    int ok = x && x->state == PUDDLE_DEVICE_ACTIVE;
+    int ok = x && x->state == PUDDLE_DEVICE_ACTIVE && !x->own;
     d->mu.unlock();
     return ok;
 }
