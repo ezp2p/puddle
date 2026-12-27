@@ -204,7 +204,8 @@ void Peer::gossip(Held &h, const std::vector<std::string> &added, const std::str
 }
 
 /* A batch, in whatever order: what has to wait for another in it is tried again. How many were new. */
-size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on)
+size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on,
+                      std::vector<std::string> *damaged)
 {
     std::vector<std::pair<std::string, std::string>> wait;
     for (const std::string &it : items) {
@@ -222,6 +223,9 @@ size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std:
                 ++it;
                 continue;
             }
+            Event e; /* one ahead of our clock is early, not wrong */
+            if (t == Took::Refused && damaged && damaged->size() < 8 && !(parse_event(it->first, it->second, &e) && e.ts > now() + AHEAD_MS))
+                damaged->push_back(sha256_hex(it->first));
             taken += t == Took::New;
             more = more || t == Took::New;
             it = wait.erase(it);
@@ -878,6 +882,27 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
         return a;
     }
 
+    if (method == "POST" && rest == "bad") {
+        /* someone says a chunk we served was wrong: nothing is taken on their word, we check our own (#199) */
+        std::string blob, chunk, event;
+        int64_t n = 0;
+        if (json_get(body, "event", &event)) { /* what we hold was checked when it arrived: its owner should know */
+            puddle_log(PUDDLE_LOG_WARN, "pool %.12s: %.12s says an event we sent didn't check out (%.12s)", pool.c_str(), sender.c_str(),
+                       event.c_str());
+            a.status = 200;
+            a.body = "{}";
+            return a;
+        }
+        if (!json_get(body, "blob", &blob) || !json_get_int(body, "n", &n) || n < 0 || !r.blobs().count(blob))
+            return a;
+        puddle_log(PUDDLE_LOG_WARN, "pool %.12s: %.12s says chunk %lld of file %.12s was bad; checking ours", pool.c_str(), sender.c_str(),
+                   (long long)n, blob.c_str());
+        get_chunk(storage_, pool, blob, (size_t)n, &chunk);
+        a.status = 200;
+        a.body = "{}";
+        return a;
+    }
+
     if (method == "GET" && rest == "summary") {
         a.body = "{\"logs\":[";
         bool first = true;
@@ -1004,12 +1029,13 @@ bool Peer::pull_day(const std::string &pool, const Remote &from, const std::stri
         json_get_raw(reply, "more", &more);
         std::string push;
         size_t taken;
+        std::vector<std::string> damaged;
         {
             Lock hold(mu_);
             Held *h = held(pool);
             if (!h)
                 return false;
-            taken = take_all(*h, json_items(events), from.id, false);
+            taken = take_all(*h, json_items(events), from.id, false, &damaged);
             std::set<std::string> wanted;
             for (const std::string &s : json_items(want))
                 if (s.size() == HAVE_PREFIX + 2)
@@ -1022,6 +1048,10 @@ bool Peer::pull_day(const std::string &pool, const Remote &from, const std::stri
         if (!push.empty()) {
             std::string ignored;
             net_.call(from, "POST", "/pool/v1/" + pool + "/events/push", "{\"events\":[" + push + "]}", &ignored);
+        }
+        for (const std::string &id : damaged) {
+            std::string ignored;
+            net_.call(from, "POST", "/pool/v1/" + pool + "/bad", "{\"event\":\"" + id + "\"}", &ignored);
         }
         if (more != "true" || !taken)
             return true;
@@ -1117,8 +1147,20 @@ void Peer::sync(const std::string &pool)
                 pull_day(pool, s.remote, pool, day);
     }
 
-    /* a newcomer knows one seeder until the admin log names the others: ask more of them now */
-    if (!seeds && sources.size() < (size_t)opt_.sources) {
+    /* a newcomer knows one seeder until the admin log names the others: ask more of them now. A seeder compares with one, and
+     * asks more when it has a lot to fetch. */
+    bool behind = false;
+    if (seeds)
+        with(pool, [&](Replica &r) {
+            for (const std::string &log : r.logs())
+                behind = behind || (log != pool && sources[0].logs.count(log) && r.days(log).empty());
+        });
+    std::mt19937 order;
+    {
+        Lock hold(mu_);
+        order.seed(rng_());
+    }
+    if ((!seeds || behind) && sources.size() < (size_t)opt_.sources) {
         std::vector<Remote> more;
         {
             Lock hold(mu_);
@@ -1165,6 +1207,10 @@ void Peer::sync(const std::string &pool)
         for (const auto &[day, have] : who)
             tasks[have[turn++ % have.size()]].push_back({ log, day });
     }
+    /* each peer takes the days in its own order, so those catching up at once hold different ones and can get the rest from
+     * each other (#200) */
+    for (std::vector<Task> &list : tasks)
+        std::shuffle(list.begin(), list.end(), order);
     auto work = [&](size_t i) {
         for (const Task &t : tasks[i])
             if (!pull_day(pool, sources[i].remote, t.log, t.day))
@@ -1331,10 +1377,15 @@ void Peer::files_round(const std::string &pool)
             for (size_t i = first; i < missing.size(); i += ways)
                 for (size_t tried = 0; tried < seeders.size(); tried++, at++) {
                     std::string reply;
-                    if (net_.call(seeders[at % seeders.size()], "GET", base + g.blob + "/" + std::to_string(missing[i]), "",
-                                  &reply) == 200 &&
+                    int got = net_.call(seeders[at % seeders.size()], "GET", base + g.blob + "/" + std::to_string(missing[i]), "", &reply);
+                    if (got == 200 &&
                         put_chunk(storage_, pool, g.blob, missing[i], reply))
                         break;
+                    else if (!reply.empty() && got == 200) { /* what it sent isn't the chunk: tell it, to check its copy */
+                        std::string ignored;
+                        net_.call(seeders[at % seeders.size()], "POST", "/pool/v1/" + pool + "/bad",
+                                  "{\"blob\":\"" + g.blob + "\",\"n\":" + std::to_string(missing[i]) + "}", &ignored);
+                    }
                 }
         };
         std::vector<std::thread> threads;

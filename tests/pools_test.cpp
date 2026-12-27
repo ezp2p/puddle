@@ -704,6 +704,14 @@ static void files(void)
     /* a chunk that isn't what the file says is not kept */
     CHECK(!put_chunk(c->storage, pool, f.blob, 1, chunk));
 
+    /* one that goes bad where it is kept is not served: it is dropped, and can be had again */
+    std::string path = "pool_files/" + pool + "/" + f.blob + "/1", again;
+    CHECK(puddle_blob_put(node->storage, path.c_str(), "rot", 3) == 0);
+    CHECK(!get_chunk(node->storage, pool, f.blob, 1, &again));
+    CHECK(puddle_blob_exists(node->storage, path.c_str()) == 0);
+    run(all, 3);
+    CHECK(get_chunk(node->storage, pool, f.blob, 1, &again));
+
     /* an Auth Puddle may opt out; a new file then isn't fetched */
     a->peer->keep_files(pool, false);
     CHECK(!a->peer->keeps_files(pool));
