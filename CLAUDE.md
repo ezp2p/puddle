@@ -97,7 +97,3 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
 ## Branches
 
 - `master` takes pull requests only from `dev` or `hotpatch/*`. Ordinary work branches off `dev` and goes back into it.
-- **Pools** (ezp2p/puddle#52, the "Pools" project) are built on `dev-pools`, tracked apart from `dev`: a Pool issue's
-  branch is cut from `dev-pools` and its pull request goes into `dev-pools`, never `dev`. When Pools are done,
-  `dev-pools` is merged into `dev` in one pull request. Until then, `dev` is merged into `dev-pools` now and then so they
-  don't drift.

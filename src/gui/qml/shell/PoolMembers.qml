@@ -88,6 +88,7 @@ Pane {
                     Label {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
+                        textFormat: Text.PlainText
                         text: row.model.name
                         opacity: row.model.banned ? 0.5 : 1
                     }

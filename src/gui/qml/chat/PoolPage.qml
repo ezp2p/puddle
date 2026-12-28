@@ -82,7 +82,7 @@ Item {
                 spacing: 8
                 PanelToggle { glyph: "layout-sidebar"; label: qsTr("Channels"); active: page.sidebarShown; onClicked: page.toggleSidebar() }
                 Icon { glyph: "hash"; size: 20; opacity: 0.6; visible: page.pools.channel !== "" }
-                Label { objectName: "poolChannelTitle"; text: page.pools.channelName; font.bold: true; font.pixelSize: 16; Layout.fillWidth: true; elide: Text.ElideRight }
+                Label { textFormat: Text.PlainText; objectName: "poolChannelTitle"; text: page.pools.channelName; font.bold: true; font.pixelSize: 16; Layout.fillWidth: true; elide: Text.ElideRight }
                 PanelToggle { glyph: "layout-sidebar-right"; label: qsTr("Members"); active: page.contextShown; onClicked: page.toggleContext() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.hairline }
@@ -111,8 +111,8 @@ Item {
                     anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                     anchors.margins: 16
                     spacing: 4
-                    Label { text: qsTr("Welcome to #%1").arg(page.pools.channelName); font.bold: true; font.pixelSize: 22 }
-                    Label { text: qsTr("This is the start of the #%1 channel.").arg(page.pools.channelName); opacity: 0.6 }
+                    Label { textFormat: Text.PlainText; text: qsTr("Welcome to #%1").arg(page.pools.channelName); font.bold: true; font.pixelSize: 22 }
+                    Label { textFormat: Text.PlainText; text: qsTr("This is the start of the #%1 channel.").arg(page.pools.channelName); opacity: 0.6 }
                 }
                 Button {
                     anchors.centerIn: parent
@@ -188,7 +188,7 @@ Item {
                             RowLayout {
                                 visible: !msg.grouped
                                 spacing: 8
-                                Label { objectName: "poolMessageName"; text: msg.model.name || ""; font.bold: true }
+                                Label { textFormat: Text.PlainText; objectName: "poolMessageName"; text: msg.model.name || ""; font.bold: true }
                                 Label { text: new Date(msg.model.ts).toLocaleString(Qt.locale(), Locale.ShortFormat); font.pixelSize: 11; opacity: 0.55 }
                             }
                             MessageText {

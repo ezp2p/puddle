@@ -3,13 +3,12 @@ name: build
 # Every platform's build, tested, and what can be downloaded (docs/releases.md):
 #   a pull request        built and tested, nothing published
 #   a push to dev         the "dev-build" prerelease is replaced with this commit's downloads (one link to hand friends)
-#   a push to dev-pools   the same for the Pools branch, as the "dev-pools-build" prerelease
 #   a tag like 0.3.0      a release of that version (a tag with a "-", such as 0.3.0-rc.1, a prerelease)
 # Downloads: the desktop app for Linux (AppImage), macOS (arm64 and Intel) and Windows; puddled alone for Linux servers.
 
 on:
   push:
-    branches: [dev, dev-pools, main]
+    branches: [dev, main]
     tags: ['[0-9]*.[0-9]*.[0-9]*']   # releases are tags like 0.0.0 (no "v")
   pull_request:
   workflow_dispatch:
@@ -46,7 +45,7 @@ jobs:
 
       - name: Version
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; elif [ "${{ github.ref_name }}" = dev-pools ]; then V="dev-pools-${GITHUB_SHA::7}"; else V="dev-${GITHUB_SHA::7}"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; else V="dev-${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Install dependencies (Linux server)
@@ -197,7 +196,7 @@ jobs:
 
       - name: Version
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; elif [ "${{ github.ref_name }}" = dev-pools ]; then V="dev-pools-${GITHUB_SHA::7}"; else V="dev-${GITHUB_SHA::7}"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; else V="dev-${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - name: libdatachannel
@@ -290,7 +289,7 @@ jobs:
 
   release:
     # also when a job above didn't succeed: the first step below says whether that stops the release
-    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-pools') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev') }}
     needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -331,13 +330,13 @@ jobs:
           case "$TAG" in *-*) PRE=--prerelease ;; *) PRE= ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $PRE *
 
-      - name: Replace the dev build (dev, or dev-pools)
-        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-pools'
+      - name: Replace the dev build
+        if: github.ref == 'refs/heads/dev'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
           BUILD: ${{ github.ref_name }}-build
-          TITLE: ${{ github.ref_name == 'dev-pools' && 'Pools dev build' || 'Dev build' }}
+          TITLE: Dev build
         run: |
           cd out
           sha256sum * > SHA256SUMS

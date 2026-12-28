@@ -46,7 +46,7 @@ Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 12
-                Label { objectName: "poolTitle"; text: bar.pools.currentName; font.bold: true; font.pixelSize: 15; Layout.fillWidth: true; elide: Text.ElideRight }
+                Label { textFormat: Text.PlainText; objectName: "poolTitle"; text: bar.pools.currentName; font.bold: true; font.pixelSize: 15; Layout.fillWidth: true; elide: Text.ElideRight }
                 Icon { glyph: dropdown.opened ? "x" : "chevron-down"; size: 16; opacity: 0.7 }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.hairline }
@@ -149,7 +149,7 @@ Rectangle {
                         anchors.rightMargin: 10
                         spacing: 6
                         Icon { glyph: "hash"; size: 18; opacity: row.selected ? 1 : 0.6 }
-                        Label { text: row.model.name; Layout.fillWidth: true; elide: Text.ElideRight; opacity: row.selected ? 1 : 0.8; font.bold: row.selected }
+                        Label { textFormat: Text.PlainText; text: row.model.name; Layout.fillWidth: true; elide: Text.ElideRight; opacity: row.selected ? 1 : 0.8; font.bold: row.selected }
                     }
                 }
             }
