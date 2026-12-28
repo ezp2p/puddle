@@ -920,6 +920,10 @@ static void real_puddles(void)
             CHECK(json_get_raw(made, "founders", &list) && json_items(list).size() == 2 && list.find(other) != std::string::npos);
             CHECK(made.find("\"founder\":true") != std::string::npos);
         }
+        /* Lagoons (ezp2p/lagoon has the tests against a running one): none yet, and only a lagoon:// link adds one */
+        CHECK(a.api("GET", "/api/v1/lagoons", "", &out) == 200 && out == "{\"lagoons\":[]}");
+        CHECK(a.api("POST", "/api/v1/lagoons/add", "{\"link\":\"pool://nope\"}", &out) == 400 && out.find("bad_link") != std::string::npos);
+        CHECK(a.api("GET", "/api/v1/lagoons/" + std::string(52, 'a'), "", &out) == 404 && out.find("no_lagoon") != std::string::npos);
         CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Real\"}", &out) == 200);
         CHECK(json_get(out, "id", &pool));
         std::string p = "/api/v1/pools/" + pool;

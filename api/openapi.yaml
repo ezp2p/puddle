@@ -34,6 +34,7 @@ tags:
   - { name: groups, description: Group chats }
   - { name: ponds, description: "Community servers the owner is in: their channels and messages, through this Puddle (docs/ponds.md)" }
   - { name: pools, description: "Pools the owner is in: peer-to-peer communities (the wiki's protocol/pools)" }
+  - { name: lagoons, description: "The owner's Lagoons: seed nodes for Pools, on servers (the wiki's protocol/lagoon)" }
   - { name: identity, description: This Puddle's keys }
   - { name: profiles, description: "The owner's profiles: files beside puddle.yaml, each shown only where the owner chooses (docs/profiles.md)" }
   - { name: invites, description: Links that are accepted automatically }
@@ -117,6 +118,75 @@ paths:
       parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { allOf: [{ $ref: "page.yaml" }, { properties: { items: { items: { $ref: "objects/stream.yaml" } } } }] } } } }
+  /api/v1/lagoons:
+    get:
+      tags: [lagoons]
+      summary: The owner's Lagoons, and the Pools each is listed in
+      responses:
+        "200": { description: "{lagoons: [{id, address, pools: [pool id]}]}" }
+  /api/v1/lagoons/add:
+    post:
+      tags: [lagoons]
+      summary: Register a Lagoon by the lagoon:// link it prints
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [link], properties: { link: { type: string } } }
+      responses:
+        "200": { description: "{id, address, pools}" }
+        "400": { description: "`bad_link`" }
+        "409": { description: "`refused`: the code is used up, or another Puddle owns it" }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [lagoons]
+      summary: One Lagoon, asked how it is (waits for it)
+      responses:
+        "200": { description: "{id, address, pools, reachable, status?}; `status` as the wiki's protocol/lagoon" }
+        "404": { description: "`no_lagoon`" }
+  /api/v1/lagoons/{lagoon}/remove:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: Give it up. It deletes its Pools and can be registered again
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { force: { type: boolean, description: "Forget it even if it can't be reached" } } }
+      responses:
+        "204": { description: Done }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}/pools/add:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: "Auth Puddle: list it in the Pool (node.add) and have it seed the Pool"
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [pool], properties: { pool: { type: string } } }
+      responses:
+        "204": { description: Done }
+        "404": { description: "`no_lagoon` or `no_pool`" }
+        "409": { description: "`not_admin`" }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}/pools/remove:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: Take it off the Pool; it deletes what it kept of it
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [pool], properties: { pool: { type: string } } }
+      responses:
+        "204": { description: Done }
+        "502": { description: "`unreachable`" }
   /api/v1/pools:
     get:
       tags: [pools]

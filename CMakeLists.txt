@@ -183,6 +183,7 @@ add_library(puddle_api STATIC
   src/api/conversations.cpp
   src/api/devices.cpp
   src/api/levee.cpp
+  src/api/lagoons.cpp
   src/api/files.cpp
   src/api/groups.cpp
   src/api/ponds.cpp
@@ -418,6 +419,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/chat/AttachmentTray.qml
         src/gui/qml/settings/PersonRow.qml
         src/gui/qml/settings/LogPage.qml
+        src/gui/qml/settings/LagoonSettings.qml
         src/gui/qml/components/Avatar.qml
         src/gui/qml/components/ProfileCard.qml
         src/gui/qml/components/PersonMenu.qml

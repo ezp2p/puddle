@@ -326,6 +326,95 @@ void Chats::setLeveePondVoiceDirect(bool direct)
     });
 }
 
+QVariantList Chats::lagoons() const
+{
+    QVariantList out;
+    for (const QJsonValue &v : lagoons_) {
+        const QJsonObject l = v.toObject();
+        const QString id = l.value("id").toString();
+        const QJsonObject asked = lagoonStatus_.value(id), status = asked.value("status").toObject();
+        const QJsonArray listed = l.value("pools").toArray();
+        QVariantList pools;
+        for (const QJsonValue &pv : lagoonPools_) {
+            const QJsonObject p = pv.toObject();
+            const QString pool = p.value("id").toString();
+            QVariantMap m{ { "id", pool }, { "name", p.value("name").toString() }, { "admin", p.value("auth").toBool() },
+                           { "assigned", listed.contains(pool) } };
+            for (const QJsonValue &hv : status.value("pools").toArray()) {
+                const QJsonObject held = hv.toObject();
+                if (held.value("pool").toString() == pool) {
+                    m.insert("events", held.value("events").toInt());
+                    m.insert("files", held.value("files").toInt());
+                    m.insert("filesHere", held.value("files_here").toInt());
+                }
+            }
+            pools.append(m);
+        }
+        out.append(QVariantMap{ { "id", id }, { "address", l.value("address").toString() }, { "checked", !asked.isEmpty() },
+                                { "reachable", asked.value("reachable").toBool() },
+                                { "used", status.value("disk_used").toDouble() }, { "free", status.value("disk_free").toDouble() },
+                                { "pools", pools } });
+    }
+    return out;
+}
+
+void Chats::refreshLagoons()
+{
+    api_.get(QStringLiteral("/api/v1/pools"), [this](int status, const QJsonDocument &doc) {
+        if (status != 200)
+            return;
+        lagoonPools_ = doc.object().value("pools").toArray();
+        emit lagoonsChanged();
+    });
+    api_.get(QStringLiteral("/api/v1/lagoons"), [this](int status, const QJsonDocument &doc) {
+        if (status != 200)
+            return;
+        lagoons_ = doc.object().value("lagoons").toArray();
+        emit lagoonsChanged();
+        for (const QJsonValue &v : std::as_const(lagoons_)) {
+            const QString id = v.toObject().value("id").toString();
+            api_.get(path("lagoons", id), [this, id](int status, const QJsonDocument &one) {
+                if (status != 200)
+                    return;
+                lagoonStatus_.insert(id, one.object());
+                emit lagoonsChanged();
+            });
+        }
+    });
+}
+
+void Chats::lagoonDo(const QString &what, const QJsonObject &body, bool adding)
+{
+    if (lagoonBusy_)
+        return;
+    lagoonBusy_ = true;
+    lagoonError_.clear();
+    emit lagoonsChanged();
+    api_.post(what, body, [this, adding](int status, const QJsonDocument &doc) {
+        lagoonBusy_ = false;
+        if (status == 0 || status >= 400) {
+            const QString e = doc.object().value("error").toString();
+            lagoonError_ = e == QLatin1String("bad_link")      ? tr("That isn't a Lagoon's link. On the Lagoon, run: lagoond --link")
+                           : e == QLatin1String("refused")     ? tr("The Lagoon refused. Its link works once: make a new one.")
+                           : e == QLatin1String("not_admin")   ? tr("Only an admin of the Pool can put a Lagoon on it.")
+                           : e == QLatin1String("unreachable") ? tr("The Lagoon can't be reached.")
+                                                               : tr("That didn't work.");
+        } else if (adding) {
+            emit lagoonAdded();
+        }
+        emit lagoonsChanged();
+        refreshLagoons();
+    });
+}
+
+void Chats::addLagoon(const QString &link) { lagoonDo(QStringLiteral("/api/v1/lagoons/add"), QJsonObject{ { "link", link.trimmed() } }, true); }
+void Chats::removeLagoon(const QString &id, bool force) { lagoonDo(path("lagoons", id, "remove"), QJsonObject{ { "force", force } }); }
+void Chats::assignLagoon(const QString &id, const QString &pool) { lagoonDo(path("lagoons", id, "pools/add"), QJsonObject{ { "pool", pool } }); }
+void Chats::unassignLagoon(const QString &id, const QString &pool)
+{
+    lagoonDo(path("lagoons", id, "pools/remove"), QJsonObject{ { "pool", pool } });
+}
+
 void Chats::acceptDevice(const QString &id) { post(path("devices", id, "accept"), QJsonObject{}, tr("Could not let that phone in.")); }
 void Chats::acceptOwnDevice(const QString &id)
 {

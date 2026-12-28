@@ -61,6 +61,11 @@ class Chats : public QObject {
     Q_PROPERTY(QString leveeError READ leveeError NOTIFY leveeChanged)
     Q_PROPERTY(bool leveeCalls READ leveeCalls NOTIFY leveeChanged)                     // it has a relay for calls
     Q_PROPERTY(bool leveePondVoiceDirect READ leveePondVoiceDirect NOTIFY leveeChanged) // Pond voice skips the relay (the owner's choice)
+    // the owner's Lagoons (the wiki's protocol/lagoon), each with every Pool we are in: [{id, address, checked, reachable,
+    // used, free (bytes), pools: [{id, name, assigned, admin, events, files, filesHere}]}]
+    Q_PROPERTY(QVariantList lagoons READ lagoons NOTIFY lagoonsChanged)
+    Q_PROPERTY(bool lagoonBusy READ lagoonBusy NOTIFY lagoonsChanged)
+    Q_PROPERTY(QString lagoonError READ lagoonError NOTIFY lagoonsChanged)
     // what the Levee gave up on before this Puddle came back (docs/levee.md, "Given up"): [{from, name, received}], oldest first
     Q_PROPERTY(QVariantList leveeDropped READ leveeDropped NOTIFY leveeChanged)
     Q_PROPERTY(qint64 pairingExpires READ pairingExpires NOTIFY pairingChanged)  // UTC ms
@@ -118,6 +123,16 @@ public:
     bool leveeAttached() const { return levee_.value("attached").toBool(); }
     bool leveeBusy() const { return leveeBusy_; }
     QString leveeError() const { return leveeError_; }
+    QVariantList lagoons() const;
+    bool lagoonBusy() const { return lagoonBusy_; }
+    QString lagoonError() const { return lagoonError_; }
+    // Settings, Lagoons: ask again (also each Lagoon how it is), register one by its lagoon:// link, give one up (`force`:
+    // even if it can't be reached), and put it on a Pool or take it off.
+    Q_INVOKABLE void refreshLagoons();
+    Q_INVOKABLE void addLagoon(const QString &link);
+    Q_INVOKABLE void removeLagoon(const QString &id, bool force = false);
+    Q_INVOKABLE void assignLagoon(const QString &id, const QString &pool);
+    Q_INVOKABLE void unassignLagoon(const QString &id, const QString &pool);
     bool leveeCalls() const { return levee_.value("calls").toBool(); }
     bool leveePondVoiceDirect() const { return levee_.value("pond_voice_direct").toBool(); }
     QVariantList leveeDropped() const;
@@ -290,6 +305,8 @@ signals:
     void devicesChanged();
     void pairingChanged();
     void leveeChanged();
+    void lagoonsChanged();
+    void lagoonAdded();
     void newDevice(const QString &name); // a phone asks to be let in
     void failed(const QString &what);                    // something the owner asked for did not work
     void newIncoming(const QString &userId, int unread); // for notifications: a chat has more unread than before
@@ -352,6 +369,11 @@ private:
     QJsonObject levee_;
     bool leveeBusy_ = false, leveeLoading_ = false;
     QString leveeError_;
+    void lagoonDo(const QString &path, const QJsonObject &body, bool adding = false);
+    QJsonArray lagoons_, lagoonPools_;          // as the Puddle lists them
+    QHash<QString, QJsonObject> lagoonStatus_;  // id -> what GET /api/v1/lagoons/<id> said
+    bool lagoonBusy_ = false;
+    QString lagoonError_;
     QHash<QString, QJsonObject> groups_;   // the groups we are in or invited to, by id
     QSet<QString> invitedTo_;
     QSet<QString> leaving_; // groups we asked to leave: their going from the list is not news

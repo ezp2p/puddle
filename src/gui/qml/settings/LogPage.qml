@@ -624,6 +624,13 @@ Pane {
                     }
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
+                LagoonSettings {
+                    Layout.fillWidth: true
+                    Layout.margins: 16
+                    chats: page.chats
+                    confirm: confirm
+                }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
                 // people you blocked, both kinds, and a way to let them back
                 ColumnLayout {
                     objectName: "blocksSection"
