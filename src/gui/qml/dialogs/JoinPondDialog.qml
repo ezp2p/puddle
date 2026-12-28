@@ -25,7 +25,7 @@ Dialog {
     property var answers: ({})
     property string problem: ""
 
-    function show() { link.text = ""; stage = "link"; form = null; answers = ({}); problem = ""; poolName.text = ""; open(); link.forceActiveFocus() }
+    function show(invite) { link.text = invite || ""; stage = "link"; form = null; answers = ({}); problem = ""; poolName.text = ""; open(); link.forceActiveFocus() }
     function join() {
         if (link.text.trim() === "" || busy) return
         problem = ""

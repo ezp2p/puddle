@@ -443,6 +443,19 @@ int main(int argc, char **argv)
     B.send("hi back");
     CHECK(until([&] { return shows("hi back"); }, 5000));
 
+    /* ---- an invite is a card, and Join only opens the dialog with it (#226) ---- */
+    B.send("pool://pool.example.org?pool=abc&seed=def");
+    CHECK(until([&] { return find("inviteCard") != nullptr; }, 5000));
+    CHECK(!shows("pool://pool.example.org?pool=abc&seed=def"));
+    if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+        QTest::qWait(500);
+        win->grabWindow().save(shot + "-invite.png");
+    }
+    CHECK(click(find("inviteJoinButton")));
+    CHECK(until([&] { return find("pondLink") && find("pondLink")->property("text").toString().startsWith("pool://pool.example.org"); }, 3000));
+    key(Qt::Key_Escape);
+    CHECK(until([&] { return find("pondLink") == nullptr; }, 3000));
+
     /* ---- right-click: a message copies, a text box has the usual edit menu ---- */
     {
         QGuiApplication::clipboard()->setText("nothing yet");

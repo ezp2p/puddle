@@ -113,7 +113,7 @@ Pane {
     function personMenuAt(item, x, y, id) { personMenu.anchor = item; personMenu.popup(item, x, y, cardFor(id)) }
     function openPond(id) { sidebarDrawer.close(); chats.close(); ponds.open(id); page = "pond" }
     function openPool(id) { sidebarDrawer.close(); chats.close(); pools.open(id); page = "pool" }
-    function joinPond() { sidebarDrawer.close(); joinPondDialog.show() }
+    function joinPond(link) { sidebarDrawer.close(); joinPondDialog.show(link) }
 
     // theme.yaml: the owner's colours and sizes
     Binding { target: Theme; property: "overrides"; value: shell.backend.themeValues }
@@ -306,6 +306,7 @@ Pane {
                 contextShown: shell.contextVisible
                 onToggleSidebar: shell.toggleSidebar()
                 onToggleContext: shell.toggleContext()
+                onJoinInvite: link => shell.joinPond(link)
             }
             // a friend ringing while the left-hand list (and its voice panel) is out of sight
             CallBar {
