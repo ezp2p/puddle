@@ -15,6 +15,9 @@ static constexpr int64_t AHEAD_MS = 5 * 60 * 1000; /* how far in the future an e
 static constexpr size_t HAVE_PREFIX = 16;          /* hex digits of an id that stand for it in a pull */
 static constexpr size_t PUSH_MAX = 100;
 static const char *const COLLECTION = "pools";
+/* The version of a Pool's record, below. Raise it when the record changes shape, read every older one (the wiki's
+ * puddle/design/upgrades), and add a fixture to tests/fixtures/pools. */
+static const int64_t RECORD_VERSION = 1;
 
 using Lock = std::lock_guard<std::recursive_mutex>;
 
@@ -73,6 +76,12 @@ Peer::Peer(Signer me, Transport &net, puddle_store *store, puddle_storage *stora
             std::string rec(data, len), boot;
             if (!pp_id_valid(key))
                 return 0;
+            int64_t v = 1; /* records from before there was a number are version 1 */
+            json_get_int(rec, "v", &v);
+            if (v > RECORD_VERSION) { /* left as it is, for the newer Puddle that wrote it */
+                puddle_log(PUDDLE_LOG_WARN, "pool %.12s: kept by a newer Puddle than this one; update to see it", key);
+                return 0;
+            }
             Held &h = p->pools_[key];
             h.replica = std::make_unique<Replica>(key, p->store_);
             if (json_get_raw(rec, "seeders", &boot))
@@ -105,7 +114,7 @@ void Peer::save(const std::string &pool)
     Held *h = held(pool);
     if (!h || !storage_)
         return;
-    std::string rec = "{\"seeders\":[";
+    std::string rec = "{\"v\":" + std::to_string(RECORD_VERSION) + ",\"seeders\":[";
     for (size_t i = 0; i < h->boot.size(); i++)
         rec += (i ? "," : "") + remote_json(h->boot[i]);
     rec += "],\"keys\":[";
@@ -195,7 +204,8 @@ void Peer::gossip(Held &h, const std::vector<std::string> &added, const std::str
 }
 
 /* A batch, in whatever order: what has to wait for another in it is tried again. How many were new. */
-size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on)
+size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on,
+                      std::vector<std::string> *damaged)
 {
     std::vector<std::pair<std::string, std::string>> wait;
     for (const std::string &it : items) {
@@ -213,6 +223,9 @@ size_t Peer::take_all(Held &h, const std::vector<std::string> &items, const std:
                 ++it;
                 continue;
             }
+            Event e; /* one ahead of our clock is early, not wrong */
+            if (t == Took::Refused && damaged && damaged->size() < 8 && !(parse_event(it->first, it->second, &e) && e.ts > now() + AHEAD_MS))
+                damaged->push_back(sha256_hex(it->first));
             taken += t == Took::New;
             more = more || t == Took::New;
             it = wait.erase(it);
@@ -707,11 +720,28 @@ void Peer::rolled(const Key &pub)
                 !chain_keys(old, me_.id, &keys, &enc, &had) || seq <= had)
                 continue;
             std::vector<Remote> to = peers_of(h);
-            std::string text = build_event("member.keys", pool, pool, me_.id, stamp(h.replica->latest_admin()),
-                                           ",\"seen\":" + heads_json(*h.replica) + ",\"chain\":" + json_str(chain));
-            std::string sig = sign_text(me_, EVENT_DOMAIN, text);
-            if (h.replica->add(text, sig) == Took::New)
-                out.push_back({ pool, "{\"chain\":" + json_str(chain) + ",\"event\":" + text + ",\"sig\":" + json_str(sig) + "}", to });
+            /* First the list of what we signed with the keys before, then the change that ends them: it follows the list, so
+             * nobody has the one without the other (wiki protocol/pools, "Changing keys"). */
+            std::vector<std::string> mine;
+            for (const std::string &log : h.replica->logs())
+                if (log != pool)
+                    for (const Event *e : h.replica->log(log))
+                        if (e->sender == me_.id && e->key < (int)seq)
+                            mine.push_back(e->id);
+            auto say = [&](const std::string &type, const std::string &fields) {
+                std::string text = build_event(type, pool, pool, me_.id, stamp(h.replica->latest_admin()),
+                                               ",\"seen\":" + heads_json(*h.replica) + ",\"chain\":" + json_str(chain) + fields);
+                std::string sig = sign_text(me_, EVENT_DOMAIN, text);
+                if (h.replica->add(text, sig) == Took::New)
+                    out.push_back({ pool, "{\"chain\":" + json_str(chain) + ",\"event\":" + text + ",\"sig\":" + json_str(sig) + "}", to });
+            };
+            for (size_t at = 0; at < mine.size(); at += SEALED_MAX) {
+                std::string ids;
+                for (size_t i = at; i < mine.size() && i < at + SEALED_MAX; i++)
+                    ids += (ids.empty() ? "\"" : ",\"") + mine[i] + "\"";
+                say("member.sealed", ",\"ids\":[" + ids + "]");
+            }
+            say("member.keys", ",\"strict\":1");
         }
     }
     for (const Out &o : out) /* the seeders know only the old key: this route takes the chain as proof */
@@ -754,6 +784,22 @@ bool Peer::knows(const std::string &sender, const std::string &kid, Key *key)
     return false;
 }
 
+std::map<std::string, std::string> Peer::callers()
+{
+    Lock hold(mu_);
+    std::map<std::string, std::string> out;
+    for (auto &[id, h] : pools_) {
+        if (!seeding(h))
+            continue;
+        for (const auto &[who, m] : h.replica->state().members) {
+            std::string chain = m.in && !m.banned && who != me_.id ? h.replica->current_chain(who) : "";
+            if (!chain.empty())
+                out[who] = chain;
+        }
+    }
+    return out;
+}
+
 Answer Peer::handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body)
 {
     Answer a;
@@ -772,10 +818,10 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
         std::string text, sig;
         Event e;
         if (!json_get_raw(body, "event", &text) || !json_get(body, "sig", &sig) || !parse_event(text, sig, &e) ||
-            (e.type != "member.join" && e.type != "member.keys") || e.sender != sender || e.log != pool)
+            (e.type != "member.join" && e.type != "member.keys" && e.type != "member.sealed") || e.sender != sender || e.log != pool)
             return a;
         /* only what would count is kept: an invite used up or run out leaves nothing behind */
-        if (e.type == "member.keys" && !r.state().members.count(sender))
+        if (e.type != "member.join" && !r.state().members.count(sender))
             return a;
         if (e.type == "member.join" && !r.has(e.id)) {
             std::string invite, by, nonce;
@@ -849,6 +895,27 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
             return a;
         }
         a.status = 200;
+        return a;
+    }
+
+    if (method == "POST" && rest == "bad") {
+        /* someone says a chunk we served was wrong: nothing is taken on their word, we check our own (#199) */
+        std::string blob, chunk, event;
+        int64_t n = 0;
+        if (json_get(body, "event", &event)) { /* what we hold was checked when it arrived: its owner should know */
+            puddle_log(PUDDLE_LOG_WARN, "pool %.12s: %.12s says an event we sent didn't check out (%.12s)", pool.c_str(), sender.c_str(),
+                       event.c_str());
+            a.status = 200;
+            a.body = "{}";
+            return a;
+        }
+        if (!json_get(body, "blob", &blob) || !json_get_int(body, "n", &n) || n < 0 || !r.blobs().count(blob))
+            return a;
+        puddle_log(PUDDLE_LOG_WARN, "pool %.12s: %.12s says chunk %lld of file %.12s was bad; checking ours", pool.c_str(), sender.c_str(),
+                   (long long)n, blob.c_str());
+        get_chunk(storage_, pool, blob, (size_t)n, &chunk);
+        a.status = 200;
+        a.body = "{}";
         return a;
     }
 
@@ -978,12 +1045,13 @@ bool Peer::pull_day(const std::string &pool, const Remote &from, const std::stri
         json_get_raw(reply, "more", &more);
         std::string push;
         size_t taken;
+        std::vector<std::string> damaged;
         {
             Lock hold(mu_);
             Held *h = held(pool);
             if (!h)
                 return false;
-            taken = take_all(*h, json_items(events), from.id, false);
+            taken = take_all(*h, json_items(events), from.id, false, &damaged);
             std::set<std::string> wanted;
             for (const std::string &s : json_items(want))
                 if (s.size() == HAVE_PREFIX + 2)
@@ -996,6 +1064,10 @@ bool Peer::pull_day(const std::string &pool, const Remote &from, const std::stri
         if (!push.empty()) {
             std::string ignored;
             net_.call(from, "POST", "/pool/v1/" + pool + "/events/push", "{\"events\":[" + push + "]}", &ignored);
+        }
+        for (const std::string &id : damaged) {
+            std::string ignored;
+            net_.call(from, "POST", "/pool/v1/" + pool + "/bad", "{\"event\":\"" + id + "\"}", &ignored);
         }
         if (more != "true" || !taken)
             return true;
@@ -1091,8 +1163,20 @@ void Peer::sync(const std::string &pool)
                 pull_day(pool, s.remote, pool, day);
     }
 
-    /* a newcomer knows one seeder until the admin log names the others: ask more of them now */
-    if (!seeds && sources.size() < (size_t)opt_.sources) {
+    /* a newcomer knows one seeder until the admin log names the others: ask more of them now. A seeder compares with one, and
+     * asks more when it has a lot to fetch. */
+    bool behind = false;
+    if (seeds)
+        with(pool, [&](Replica &r) {
+            for (const std::string &log : r.logs())
+                behind = behind || (log != pool && sources[0].logs.count(log) && r.days(log).empty());
+        });
+    std::mt19937 order;
+    {
+        Lock hold(mu_);
+        order.seed(rng_());
+    }
+    if ((!seeds || behind) && sources.size() < (size_t)opt_.sources) {
         std::vector<Remote> more;
         {
             Lock hold(mu_);
@@ -1139,6 +1223,10 @@ void Peer::sync(const std::string &pool)
         for (const auto &[day, have] : who)
             tasks[have[turn++ % have.size()]].push_back({ log, day });
     }
+    /* each peer takes the days in its own order, so those catching up at once hold different ones and can get the rest from
+     * each other (#200) */
+    for (std::vector<Task> &list : tasks)
+        std::shuffle(list.begin(), list.end(), order);
     auto work = [&](size_t i) {
         for (const Task &t : tasks[i])
             if (!pull_day(pool, sources[i].remote, t.log, t.day))
@@ -1305,10 +1393,15 @@ void Peer::files_round(const std::string &pool)
             for (size_t i = first; i < missing.size(); i += ways)
                 for (size_t tried = 0; tried < seeders.size(); tried++, at++) {
                     std::string reply;
-                    if (net_.call(seeders[at % seeders.size()], "GET", base + g.blob + "/" + std::to_string(missing[i]), "",
-                                  &reply) == 200 &&
+                    int got = net_.call(seeders[at % seeders.size()], "GET", base + g.blob + "/" + std::to_string(missing[i]), "", &reply);
+                    if (got == 200 &&
                         put_chunk(storage_, pool, g.blob, missing[i], reply))
                         break;
+                    else if (!reply.empty() && got == 200) { /* what it sent isn't the chunk: tell it, to check its copy */
+                        std::string ignored;
+                        net_.call(seeders[at % seeders.size()], "POST", "/pool/v1/" + pool + "/bad",
+                                  "{\"blob\":\"" + g.blob + "\",\"n\":" + std::to_string(missing[i]) + "}", &ignored);
+                    }
                 }
         };
         std::vector<std::thread> threads;

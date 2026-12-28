@@ -1,5 +1,6 @@
 #include "federation/pools.h"
 
+#include "base/json.h"
 #include "base/seal.h"
 #include "http/client.h"
 #include "pool/peer.hpp"
@@ -152,6 +153,26 @@ extern "C" const puddle_route puddle_pool_routes[] = {
     { "POST", "/pool/v1/{pool:id}/files/{blob:event}/{n:index}", PUDDLE_AUTH_POOL, 384 * 1024, serve, NULL },
 };
 extern "C" const size_t puddle_pool_routes_count = sizeof puddle_pool_routes / sizeof puddle_pool_routes[0];
+
+extern "C" char *puddle_pools_callers(puddle_ctx *ctx)
+{
+    if (!ctx->pools)
+        return NULL;
+    std::string out;
+    for (const auto &[id, chain] : peer_of(ctx)->callers()) {
+        std::string quoted(chain.size() * 2 + 8, '\0'); /* the chain is JSON text, carried as a string */
+        puddle_jw w;
+        puddle_jw_init(&w, quoted.data(), quoted.size());
+        puddle_jw_string_n(&w, chain.data(), chain.size());
+        size_t n = puddle_jw_finish(&w);
+        if (!n)
+            continue;
+        out += (out.empty() ? "{\"id\":\"" : ",{\"id\":\"") + id + "\",\"chain\":";
+        out.append(quoted.data(), n);
+        out += "}";
+    }
+    return out.empty() ? NULL : strdup(out.c_str());
+}
 
 extern "C" void puddle_pools_open(puddle_ctx *ctx)
 {

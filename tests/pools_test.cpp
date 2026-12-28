@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -36,7 +37,13 @@ static int failures;
 static int64_t clock_ms = 1800000000000LL;
 
 struct Net;
+struct Keyring { /* what a member signs with now, the roll key that makes the next, and the chain so far */
+    Key seed{}, roll{};
+    unsigned char enc[32];
+    std::string chain, record;
+};
 struct Sim {
+    std::shared_ptr<Keyring> keys;
     Signer signer;
     Key seed{}, seal{};
     std::string address;
@@ -109,9 +116,12 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
     pp_ed25519_public(roll, rollpub);
     pp_sha256(rollpub, 32, next);
     pp_ed25519_public(s->seed.data(), s->signer.pub.data());
-    Key seed = s->seed;
-    s->signer.sign = [seed](const std::string &d, unsigned char sig[64]) {
-        return pp_ed25519_sign(seed.data(), d.data(), d.size(), sig) == 0;
+    s->keys = std::make_shared<Keyring>();
+    s->keys->seed = s->seed;
+    memcpy(s->keys->roll.data(), roll, 32);
+    auto ring = s->keys;
+    s->signer.sign = [ring](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(ring->seed.data(), d.data(), d.size(), sig) == 0;
     };
     if (node) {
         s->signer.id = node_id(s->signer.pub);
@@ -123,9 +133,12 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
         std::string record = "{\"type\":\"identity.inception\",\"seq\":0,\"signing\":\"" + b64(s->signer.pub.data(), 32) +
                              "\",\"encryption\":\"" + b64(enc, 32) + "\",\"next\":\"" + hex + "\",\"ts\":1800000000000}";
         unsigned char sig[64];
-        pp_ed25519_sign(seed.data(), record.data(), record.size(), sig);
+        pp_ed25519_sign(ring->seed.data(), record.data(), record.size(), sig);
         std::string chain = "{\"record\":" + record + ",\"sig\":\"" + b64(sig, 64) + "\"}\n";
-        s->signer.chain = [chain] { return chain; };
+        ring->chain = chain;
+        ring->record = record;
+        memcpy(ring->enc, enc, 32);
+        s->signer.chain = [ring] { return ring->chain; };
         s->signer.unseal = [sk](const std::string &info, const unsigned char e[32], const unsigned char ct[48], Key *out) {
             pp_hpke h;
             return pp_hpke_receiver(e, sk.data(), info.data(), info.size(), &h) == 0 &&
@@ -144,6 +157,38 @@ static std::unique_ptr<Sim> sim(Net &net, std::vector<std::unique_ptr<End>> &end
     ends.push_back(std::move(end));
     net.at[s->address] = s.get();
     return s;
+}
+
+/* A new signing key, as a Puddle rolls it: the chain's next record. The old seed is handed back, as a thief would have it. */
+static Key roll(Sim &s)
+{
+    Keyring &k = *s.keys;
+    Key old = k.seed, seed, next_roll;
+    RAND_bytes(seed.data(), 32);
+    RAND_bytes(next_roll.data(), 32);
+    unsigned char pub[32], rollpub[32], nextpub[32], next[32], h[32];
+    pp_ed25519_public(seed.data(), pub);
+    pp_ed25519_public(k.roll.data(), rollpub);
+    pp_ed25519_public(next_roll.data(), nextpub);
+    pp_sha256(nextpub, 32, next);
+    pp_sha256(k.record.data(), k.record.size(), h);
+    char prev[65], hex[65];
+    pp_hex_encode(h, 32, prev);
+    pp_hex_encode(next, 32, hex);
+    std::string record = "{\"type\":\"identity.rotate\",\"seq\":1,\"prev\":\"" + std::string(prev) + "\",\"signing\":\"" + b64(pub, 32) +
+                         "\",\"encryption\":\"" + b64(k.enc, 32) + "\",\"next\":\"" + hex + "\",\"roll\":\"" + b64(rollpub, 32) +
+                         "\",\"ts\":1800000001000}";
+    unsigned char sig[64], sig_roll[64], sig_prev[64];
+    pp_ed25519_sign(seed.data(), record.data(), record.size(), sig);
+    pp_ed25519_sign(k.roll.data(), record.data(), record.size(), sig_roll);
+    pp_ed25519_sign(old.data(), record.data(), record.size(), sig_prev);
+    k.chain += "{\"record\":" + record + ",\"sig\":\"" + b64(sig, 64) + "\",\"sig_roll\":\"" + b64(sig_roll, 64) + "\",\"sig_prev\":\"" +
+               b64(sig_prev, 64) + "\"}\n";
+    k.seed = seed;
+    k.roll = next_roll;
+    memcpy(s.signer.pub.data(), pub, 32);
+    s.peer->rolled(s.signer.pub);
+    return old;
 }
 
 static std::string channel_of(Sim &s, const std::string &pool)
@@ -659,6 +704,14 @@ static void files(void)
     /* a chunk that isn't what the file says is not kept */
     CHECK(!put_chunk(c->storage, pool, f.blob, 1, chunk));
 
+    /* one that goes bad where it is kept is not served: it is dropped, and can be had again */
+    std::string path = "pool_files/" + pool + "/" + f.blob + "/1", again;
+    CHECK(puddle_blob_put(node->storage, path.c_str(), "rot", 3) == 0);
+    CHECK(!get_chunk(node->storage, pool, f.blob, 1, &again));
+    CHECK(puddle_blob_exists(node->storage, path.c_str()) == 0);
+    run(all, 3);
+    CHECK(get_chunk(node->storage, pool, f.blob, 1, &again));
+
     /* an Auth Puddle may opt out; a new file then isn't fetched */
     a->peer->keep_files(pool, false);
     CHECK(!a->peer->keeps_files(pool));
@@ -942,8 +995,232 @@ static void real_puddles(void)
     std::filesystem::remove_all(root);
 }
 
-int main(void)
+/* ---- upgrades: a Pool written by an earlier build still opens (the wiki's puddle/design/upgrades) ----
+ *
+ * tests/fixtures/pools/<name> is a data folder as some build left it, with expected.txt: what that build saw in it. Every one
+ * of them has to read the same with this build. They are never rewritten: a change of format adds one, made with
+ * `pools_test --write-fixture tests/fixtures/pools/<name>`. */
+
+static std::string seen_in(Peer &p, const std::string &pool)
 {
+    std::string out;
+    p.with(pool, [&](Replica &r) {
+        out += "name " + p.name(pool, r.state().name) + "\n";
+        out += "members " + std::to_string(r.state().members.size()) + " founders " + std::to_string(r.state().founders.size()) + "\n";
+        for (const auto &[id, sealed_name] : r.state().channels) {
+            out += "channel " + p.name(pool, sealed_name) + "\n";
+            for (const Event *e : r.log(id)) {
+                Content m;
+                if (e->type != "message")
+                    continue;
+                out += "  " + (p.read(pool, *e, &m) ? m.body : std::string("(locked)"));
+                for (const FileRef &f : m.files)
+                    out += " [" + f.name + " " + std::to_string(f.size) + (p.have_file(pool, f.blob) ? " here]" : " away]");
+                out += "\n";
+            }
+        }
+        for (const std::string &log : r.logs())
+            out += "hash " + r.log_hash(log) + "\n";
+    });
+    return out;
+}
+
+static void write_fixture(const std::string &dir)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    std::filesystem::create_directories(dir);
+    char err[200] = "";
+    puddle_storage *st = puddle_storage_open_files(dir.c_str(), err, sizeof err);
+    puddle_store *store = puddle_store_open_with(st, dir.c_str(), err, sizeof err);
+    auto a = sim(net, ends), b = sim(net, ends);
+    Options o;
+    o.now_ms = [] { return clock_ms; };
+    a->peer = std::make_unique<Peer>(a->signer, *ends[0], store, st, o);
+    std::string pool = a->peer->create("Kept"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    CHECK(a->peer->add_channel(pool, "plans"));
+    std::vector<Sim *> all{ a.get(), b.get() };
+    run(all, 3);
+    CHECK(b->peer->message(pool, general, "from a member", "", nullptr, {}));
+    FileRef f;
+    f.name = "note.txt";
+    f.mime = "text/plain";
+    bool done = false;
+    CHECK(a->peer->add_file(pool, [&](void *buf, size_t) {
+        if (done)
+            return 0L;
+        done = true;
+        memcpy(buf, "keep me\n", 8);
+        return 8L;
+    }, &f));
+    CHECK(a->peer->message(pool, general, "with a file", "", nullptr, { f }));
+    run(all, 3);
+    std::string expected = a->signer.id + "\n" + pool + "\n" + seen_in(*a->peer, pool);
+    a->peer.reset();
+    FILE *out = fopen((dir + "/expected.txt").c_str(), "w");
+    fwrite(expected.data(), 1, expected.size(), out);
+    fclose(out);
+    puddle_store_close(store);
+    puddle_storage_close(st);
+}
+
+static void upgrades(void)
+{
+    int found = 0;
+    for (const auto &entry : std::filesystem::directory_iterator(PUDDLE_POOL_FIXTURES)) {
+        char tmp[] = "/tmp/puddle-pool-old-XXXXXX";
+        std::string dir = mkdtemp(tmp), expected, me, pool;
+        std::filesystem::copy(entry.path(), dir, std::filesystem::copy_options::recursive);
+        std::ifstream in(dir + "/expected.txt");
+        std::getline(in, me);
+        std::getline(in, pool);
+        expected.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        char err[200] = "";
+        puddle_storage *st = puddle_storage_open_files(dir.c_str(), err, sizeof err);
+        puddle_store *store = puddle_store_open_with(st, dir.c_str(), err, sizeof err);
+        {
+            Net net;
+            End end;
+            Signer who;
+            who.id = me;
+            Peer p(who, end, store, st, Options());
+            std::string seen = seen_in(p, pool);
+            CHECK(seen == expected);
+            if (seen != expected)
+                fprintf(stderr, "%s reads as:\n%s", entry.path().c_str(), seen.c_str());
+        }
+        puddle_store_close(store);
+        puddle_storage_close(st);
+        std::filesystem::remove_all(dir);
+        found++;
+    }
+    CHECK(found > 0);
+}
+
+/* once a member has changed keys, the old one can do nothing more, and what it signed before still counts */
+static void old_keys(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    std::string pool = a->peer->create("Rolled"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    std::vector<Sim *> all{ a.get(), b.get() };
+    CHECK(b->peer->message(pool, general, "b before", "", nullptr, {}));
+    clock_ms += 1000; /* or their order would be chance */
+    CHECK(a->peer->message(pool, general, "a before", "", nullptr, {}));
+    run(all, 3);
+
+    Signer thief = b->signer; /* b's and a's old keys, in someone else's hands */
+    Key b_old = roll(*b);
+    thief.sign = [b_old](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(b_old.data(), d.data(), d.size(), sig) == 0;
+    };
+    pp_ed25519_public(b_old.data(), thief.pub.data());
+    Signer a_thief = a->signer;
+    Key a_old = roll(*a);
+    a_thief.sign = [a_old](const std::string &d, unsigned char sig[64]) {
+        return pp_ed25519_sign(a_old.data(), d.data(), d.size(), sig) == 0;
+    };
+    pp_ed25519_public(a_old.data(), a_thief.pub.data());
+    run(all, 3);
+    clock_ms += 1000;
+    CHECK(b->peer->message(pool, general, "b after", "", nullptr, {}));
+    run(all, 3);
+
+    a->peer->with(pool, [&](Replica &r) {
+        std::string victim, head = r.heads().at(0);
+        for (const Event *e : r.log(general))
+            if (e->sender == a->signer.id)
+                victim = e->id;
+        /* dated before the change: a message, taking back one of a's, and (as a, an admin) a channel */
+        std::string text = build_event("message", pool, general, b->signer.id, clock_ms - 100000, ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"");
+        r.add(text, sign_text(thief, EVENT_DOMAIN, text));
+        text = build_event("redact", pool, general, a->signer.id, clock_ms - 100000, ",\"ref\":\"" + victim + "\"");
+        r.add(text, sign_text(a_thief, EVENT_DOMAIN, text));
+        text = build_event("auth.add", pool, pool, a->signer.id, clock_ms - 100000, ",\"seen\":[\"" + head + "\"],\"member\":\"" + b->signer.id + "\"");
+        CHECK(r.add(text, sign_text(a_thief, EVENT_DOMAIN, text)) == Took::New);
+        CHECK(!r.state().members.at(b->signer.id).auth);
+    });
+    std::vector<std::string> want{ "b before", "a before", "b after" };
+    CHECK(bodies(*a, pool, general) == want);
+    CHECK(bodies(*b, pool, general) == want);
+    /* and a newcomer, who only ever hears of the new keys, reads what was said before them */
+    CHECK(c->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    all.push_back(c.get());
+    run(all, 3);
+    CHECK(bodies(*c, pool, general) == want);
+    CHECK(digest(*c, pool) == digest(*a, pool));
+}
+
+/* what would count nowhere is not kept: strangers, members writing as admins, those who have gone */
+static void junk(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), stranger = sim(net, ends);
+    std::string pool = a->peer->create("Tidy"), why, got;
+    std::string general = channel_of(*a, pool);
+    CHECK(a->peer->seed(pool, a->address));
+    CHECK(b->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+    std::vector<Sim *> all{ a.get(), b.get() };
+    run(all, 3);
+    a->peer->with(pool, [&](Replica &r) {
+        std::string seen = ",\"seen\":[\"" + r.heads().at(0) + "\"]";
+        auto add = [&](Sim &who, const std::string &type, const std::string &log, const std::string &fields) {
+            std::string text = build_event(type, pool, log, who.signer.id, clock_ms, fields);
+            return r.add(text, sign_text(who.signer, EVENT_DOMAIN, text));
+        };
+        CHECK(add(*stranger, "member.keys", pool, seen + ",\"chain\":" + json_str(stranger->signer.chain())) == Took::Refused);
+        CHECK(add(*stranger, "message", general, ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"") == Took::Later);
+        CHECK(add(*b, "channel.delete", pool, seen + ",\"channel\":\"" + general + "\"") == Took::Refused);
+    });
+    CHECK(a->peer->act(pool, "member.ban", ",\"member\":\"" + b->signer.id + "\""));
+    clock_ms += 1000;
+    a->peer->with(pool, [&](Replica &r) {
+        std::string text = build_event("message", pool, general, b->signer.id, clock_ms,
+                                       ",\"enc\":\"eA==\",\"k\":\"" + std::string(64, 'a') + "\"");
+        CHECK(r.add(text, sign_text(b->signer, EVENT_DOMAIN, text)) == Took::Later);
+    });
+}
+
+/* a kind of event from a newer build is kept and followed, and changes nothing */
+static void newer_events(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends);
+    std::string pool = a->peer->create("Later");
+    std::string general = channel_of(*a, pool);
+    a->peer->with(pool, [&](Replica &r) {
+        std::string head;
+        for (const Event *e : r.log(pool))
+            head = e->id;
+        std::string before = r.state().channels.begin()->first;
+        std::string text = build_event("colour.set", pool, pool, a->signer.id, clock_ms + 1, ",\"seen\":[\"" + head + "\"]");
+        CHECK(r.add(text, sign_text(a->signer, EVENT_DOMAIN, text)) == Took::New);
+        text = build_event("poll", pool, general, a->signer.id, clock_ms + 2, "");
+        CHECK(r.add(text, sign_text(a->signer, EVENT_DOMAIN, text)) == Took::New);
+        CHECK(r.state().channels.begin()->first == before);
+    });
+    CHECK(bodies(*a, pool, general).empty());
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && std::string(argv[1]) == "--write-fixture") {
+        write_fixture(argv[2]);
+        return failures != 0;
+    }
+    newer_events();
+    old_keys();
+    junk();
+    upgrades();
     friends_pool();
     admins();
     founders();

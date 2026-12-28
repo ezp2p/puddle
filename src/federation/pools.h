@@ -20,6 +20,10 @@ void puddle_pools_start(puddle_ctx *ctx); /* the thread */
 void puddle_pools_stop(puddle_ctx *ctx);
 void puddle_pools_close(puddle_ctx *ctx); /* stops it first */
 
+/* The "pool" list a Levee is told (the wiki's puddle/design/levee): the members of Pools we seed, who may then call
+ * /pool/v1/ through it and nothing else. JSON objects {"id","chain"} joined by commas, malloc'd; NULL for none. */
+char *puddle_pools_callers(puddle_ctx *ctx);
+
 #ifdef __cplusplus
 }
 #endif

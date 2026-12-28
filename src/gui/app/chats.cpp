@@ -102,6 +102,7 @@ Chats::Chats(QObject *parent)
     missingTimer_.setInterval(3000);
     connect(&missingTimer_, &QTimer::timeout, this, &Chats::askAgain);
     calls_.setNameOf([this](const QString &u) { return nameOf(u); });
+    pools_.setNameOf([this](const QString &u) { return nameOf(u); });
     connect(&calls_, &Calls::historyChanged, this, &Chats::refreshCallNotes);
     connect(&ponds_, &Ponds::listChanged, this, [this] { // a Pond's icon is on the pictures of those met through it
         rebuildSidebar();
@@ -125,6 +126,7 @@ bool Chats::attachWithToken(const QUrl &base, const QByteArray &token, const QSt
     timer_.start();
     refresh();
     ponds_.start();
+    pools_.start();
     calls_.start();
     return true;
 }
@@ -166,6 +168,7 @@ bool Chats::attachDevice(const QUrl &base, const QString &puddleId, const QByteA
     timer_.start();
     refresh();
     ponds_.start(); /* through its Puddle, like everything else */
+    pools_.start();
     calls_.setDevice(ApiClient::deviceIdOf(deviceSeed), base.host()); /* its calls have a leg of their own to the Puddle */
     calls_.start();
     return true;

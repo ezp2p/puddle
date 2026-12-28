@@ -106,6 +106,9 @@ public:
     /* ---- other peers' ---- */
     /* Is `sender` someone of a Pool we hold, asking with their current key? (Before the request is read.) */
     bool knows(const std::string &sender, const std::string &kid, Key *key);
+    /* Who may call us about a Pool we seed: its members and founders-to-be we know a chain for, id -> chain. For a Levee to
+     * let them in (service/levee.cpp); not ourselves. */
+    std::map<std::string, std::string> callers();
     /* A request under /pool/v1/, already authenticated as `sender`: `path` is what follows "/pool/v1/". */
     Answer handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body);
 
@@ -136,7 +139,8 @@ private:
     void spread(Held &h, const std::string &event_id, const std::string &from);
     Took take(Held &h, const std::string &text, const std::string &sig, std::vector<std::string> *added);
     void gossip(Held &h, const std::vector<std::string> &added, const std::string &from);
-    size_t take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on);
+    size_t take_all(Held &h, const std::vector<std::string> &items, const std::string &from, bool pass_on,
+                    std::vector<std::string> *damaged = nullptr); /* the ids of those that don't check out */
     void flush(const std::string &pool);
     bool pull_day(const std::string &pool, const Remote &from, const std::string &log, int64_t day);
     void save(const std::string &pool);

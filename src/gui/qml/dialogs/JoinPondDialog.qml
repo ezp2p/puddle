@@ -5,6 +5,7 @@ import "../components"
 import "../theme"
 
 // The "+" under the Ponds on the rail: paste the pond:// invite someone gave you, choose who the members will see you as, and join.
+// A pool:// invite joins a Pool instead, and a Pool is made from here too (ezp2p/puddle#64).
 // A Pond with an entry form (the Pond's docs/design.md, "Entry form") asks its questions first: they are answered here, and the
 // application waits for the Pond's admins; Check again (or joining with the same invite later) says where it stands.
 Dialog {
@@ -12,6 +13,9 @@ Dialog {
 
     required property var chats
     readonly property var ponds: chats.ponds
+    readonly property var pools: chats.pools
+    readonly property bool poolLink: link.text.trim().startsWith("pool://")
+    readonly property bool busy: ponds.joining || pools.joining
 
     // the entry form, while the Pond asks for one: {intro, questions}; and where the application stands
     property var form: null
@@ -20,19 +24,30 @@ Dialog {
     property var answers: ({})
     property string problem: ""
 
-    function show() { link.text = ""; stage = "link"; form = null; answers = ({}); problem = ""; open(); link.forceActiveFocus() }
-    function join() { if (link.text.trim() !== "" && !ponds.joining) { problem = ""; ponds.join(link.text, appearAs.profile) } }
+    function show() { link.text = ""; stage = "link"; form = null; answers = ({}); problem = ""; poolName.text = ""; open(); link.forceActiveFocus() }
+    function join() {
+        if (link.text.trim() === "" || busy) return
+        problem = ""
+        if (poolLink) pools.join(link.text)
+        else ponds.join(link.text, appearAs.profile)
+    }
+    function createPool() { if (poolName.text.trim() !== "") { problem = ""; pools.create(poolName.text) } }
     function apply() { problem = ""; ponds.join(link.text, appearAs.profile, answers) }
     function answer(id, value) { const a = Object.assign({}, answers); a[id] = value; answers = a }
     readonly property bool complete: form !== null && (form.questions || []).every(q => !q.required || (Array.isArray(answers[q.id]) ? answers[q.id].length > 0 : (answers[q.id] || "").trim() !== ""))
 
     objectName: "joinPondDialog"
-    title: stage === "link" ? qsTr("Join a Pond") : stage === "form" ? qsTr("Apply to join") : qsTr("Your application")
+    title: stage === "link" ? qsTr("Join a Pond or Pool") : stage === "create" ? qsTr("Make a Pool") : stage === "form" ? qsTr("Apply to join") : qsTr("Your application")
     anchors.centerIn: Overlay.overlay
     modal: true
     width: Math.min(stage === "form" ? 560 : 440, Overlay.overlay ? Overlay.overlay.width - 24 : 440)
     footer: null
 
+    Connections {
+        target: dlg.pools
+        function onJoined() { dlg.close() }
+        function onJoinFailed(why) { dlg.problem = why }
+    }
     Connections {
         target: dlg.ponds
         function onJoined() { dlg.close() }
@@ -59,18 +74,44 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             opacity: 0.75
-            text: qsTr("A Pond is a community server with channels. Paste the invite you were given.")
+            text: qsTr("A Pond is a community server with channels. A Pool is the same without a server: its members' Puddles keep it. Paste the invite you were given.")
         }
         TextField {
             id: link
             objectName: "pondLink"
             visible: dlg.stage === "link"
             Layout.fillWidth: true
-            placeholderText: "pond://pond.example.org?invite=…"
+            placeholderText: "pond://… or pool://…"
             onAccepted: dlg.join()
             FieldMenu {}
         }
-        AppearAs { id: appearAs; visible: dlg.stage === "link"; chats: dlg.chats; Layout.fillWidth: true }
+        AppearAs { id: appearAs; visible: dlg.stage === "link" && !dlg.poolLink; chats: dlg.chats; Layout.fillWidth: true }
+        Label {
+            visible: dlg.stage === "link" && dlg.poolLink
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            opacity: 0.75
+            text: qsTr("A Pool has no profiles yet: its members see your id, or the name they already know you by.")
+        }
+
+        // ---- a new Pool ----
+        Label {
+            visible: dlg.stage === "create"
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            opacity: 0.75
+            text: qsTr("You will be its founder. To invite people, share it from your Puddle first.")
+        }
+        TextField {
+            id: poolName
+            objectName: "poolName"
+            visible: dlg.stage === "create"
+            Layout.fillWidth: true
+            maximumLength: 64
+            placeholderText: qsTr("Its name")
+            onAccepted: dlg.createPool()
+            FieldMenu {}
+        }
 
         // ---- the entry form ----
         ScrollView {
@@ -171,14 +212,27 @@ Dialog {
 
         RowLayout {
             Layout.fillWidth: true
+            Button {
+                objectName: "makePoolButton"
+                visible: dlg.stage === "link"
+                text: qsTr("Make a Pool…")
+                onClicked: { dlg.problem = ""; dlg.stage = "create"; poolName.forceActiveFocus() }
+            }
             Item { Layout.fillWidth: true }
             Button { text: dlg.stage === "pending" ? qsTr("Close") : qsTr("Cancel"); onClicked: dlg.close() }
             PrimaryButton {
                 objectName: "joinPondButton"
                 visible: dlg.stage === "link"
-                text: dlg.ponds.joining ? qsTr("Joining…") : qsTr("Join")
-                enabled: link.text.trim() !== "" && !dlg.ponds.joining
+                text: dlg.busy ? qsTr("Joining…") : qsTr("Join")
+                enabled: link.text.trim() !== "" && !dlg.busy
                 onClicked: dlg.join()
+            }
+            PrimaryButton {
+                objectName: "createPoolButton"
+                visible: dlg.stage === "create"
+                text: qsTr("Make it")
+                enabled: poolName.text.trim() !== ""
+                onClicked: dlg.createPool()
             }
             PrimaryButton {
                 objectName: "applyButton"

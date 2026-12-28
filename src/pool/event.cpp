@@ -127,7 +127,7 @@ std::string sign_text(const Signer &s, const char *domain, const std::string &te
     return std::string(kid) + ":" + b64(sig, 64);
 }
 
-bool verify_text(const std::vector<Key> &keys, const char *domain, const std::string &text, const std::string &sig)
+bool verify_text(const std::vector<Key> &keys, const char *domain, const std::string &text, const std::string &sig, int *which)
 {
     if (sig.size() < 66 || sig.size() > 180 || sig[64] != ':')
         return false;
@@ -136,11 +136,14 @@ bool verify_text(const std::vector<Key> &keys, const char *domain, const std::st
     if (pp_base64_decode(sig.c_str() + 65, raw, sizeof raw, &n) != 0 || n != 64)
         return false;
     std::string signed_text = domain + text, want = sig.substr(0, 64);
-    for (const Key &k : keys) {
+    for (size_t i = 0; i < keys.size(); i++) {
         char kid[65];
-        pp_key_id(k.data(), kid);
-        if (want == kid)
-            return pp_ed25519_verify(k.data(), signed_text.data(), signed_text.size(), raw) == 1;
+        pp_key_id(keys[i].data(), kid);
+        if (want != kid)
+            continue;
+        if (which)
+            *which = (int)i;
+        return pp_ed25519_verify(keys[i].data(), signed_text.data(), signed_text.size(), raw) == 1;
     }
     return false;
 }

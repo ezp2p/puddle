@@ -339,6 +339,80 @@ int main(int argc, char **argv)
     CHECK(until([&] { return A.friendCount() == 1; }));
     CHECK(until([&] { return dm_row("Bob") != nullptr && row_of_kind("sent") == nullptr; }, 5000));   /* a friend is in the list before anything is said; the request is no more */
 
+    /* ---- a Pool (ezp2p/puddle#64): made from the window, shared, joined by Bob, written in by both ---- */
+    {
+        auto *pa = static_cast<Pools *>(A.pools());
+        auto *pb = static_cast<Pools *>(B.pools());
+        auto said = [](Pools *p, const QString &text) {
+            for (const QJsonObject &m : static_cast<JsonListModel *>(p->messages())->items())
+                if (m.value("text").toString() == text)
+                    return true;
+            return false;
+        };
+        CHECK(clickName("joinPondRailButton"));
+        CHECK(clickName("makePoolButton"));
+        CHECK(clickName("poolName"));
+        typeText("Friday crew");
+        CHECK(clickName("createPoolButton"));
+        CHECK(until([&] { return find("poolPage") && find("poolSidebar") && !pa->channel().isEmpty(); }, 10000));
+        CHECK(until([&] { return find("poolTitle") && find("poolTitle")->property("text").toString() == "Friday crew"; }, 5000));
+        CHECK(pa->isAuth() && pa->isFounder() && !pa->seeding());
+        CHECK(clickName("poolComposer"));
+        typeText("is this thing on");
+        key(Qt::Key_Return);
+        CHECK(until([&] { return said(pa, "is this thing on"); }, 10000));
+
+        /* an invite needs us to be sharing it */
+        CHECK(clickName("poolSeedSwitch"));
+        CHECK(until([&] { return pa->seeding(); }, 10000));
+        QSignalSpy invite(pa, &Pools::inviteMade);
+        CHECK(clickName("poolHeader"));
+        CHECK(clickName("poolInvite"));
+        CHECK(until([&] { return invite.count() == 1; }, 10000));
+        CHECK(until([&] { return find("poolInviteDialog") != nullptr || find("poolInviteLink") != nullptr; }, 5000));
+        const QString link = invite.value(0).value(0).toString();
+        CHECK(link.startsWith("pool://"));
+        key(Qt::Key_Escape);
+
+        QSignalSpy joined(pb, &Pools::joined);
+        pb->join(link);
+        CHECK(until([&] { return joined.count() == 1; }, 20000));
+        pb->open(joined.value(0).value(0).toString());
+        CHECK(until([&] { return said(pb, "is this thing on"); }, 20000));
+        pb->send("loud and clear");
+        CHECK(until([&] { return said(pa, "loud and clear"); }, 30000));
+        CHECK(until([&] { return find("poolMember_Bob") != nullptr; }, 10000)); /* named as we know him */
+
+        /* a file, fetched and then ours to open */
+        QFile note(home.path() + "/pool-note.txt");
+        CHECK(note.open(QIODevice::WriteOnly) && note.write("kept by all of us\n") > 0);
+        note.close();
+        A.sendFilesTo(pa->sendPath(), "a note", { QVariantMap{ { "key", "n" }, { "path", note.fileName() }, { "name", "pool-note.txt" }, { "mime", "text/plain" } } });
+        CHECK(until([&] { return said(pb, "a note"); }, 30000));
+        auto theFile = [&](Pools *p) {
+            for (const QJsonObject &m : static_cast<JsonListModel *>(p->messages())->items())
+                if (m.value("text").toString() == "a note")
+                    return QPair<QString, QJsonObject>(m.value("id").toString(), m.value("files").toArray().at(0).toObject());
+            return QPair<QString, QJsonObject>();
+        };
+        CHECK(theFile(pb).second.value("state").toString() == "waiting");
+        pb->fetchFile(theFile(pb).first, theFile(pb).second.value("id").toString());
+        CHECK(until([&] { return theFile(pb).second.value("state").toString() == "available"; }, 30000));
+        QSignalSpy ready(&B, &Chats::fileReady);
+        if (B.fileUrl(theFile(pb).second.value("id").toString(), "pool-note.txt").isEmpty())
+            CHECK(until([&] { return ready.count() > 0; }, 10000));
+        QFile got(QUrl(B.fileUrl(theFile(pb).second.value("id").toString(), "pool-note.txt")).toLocalFile());
+        CHECK(got.open(QIODevice::ReadOnly) && got.readAll() == "kept by all of us\n");
+
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            settle(1500);
+            win->grabWindow().save(shot + "-pool.png");
+        }
+        pb->leave();
+        CHECK(until([&] { return pb->current().isEmpty(); }, 10000));
+        CHECK(clickName("homeButton"));
+    }
+
     /* ---- chat: send ---- */
     CHECK(click(dm_row("Bob")));
     CHECK(until([&] { return A.current() == bob.uid; }, 3000));

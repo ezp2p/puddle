@@ -1,4 +1,5 @@
 #include "pool/files.hpp"
+#include "base/log.h"
 
 #include "pool/crypt.hpp"
 
@@ -117,7 +118,19 @@ bool put_manifest(puddle_storage *st, const std::string &pool, const std::string
 
 bool get_chunk(puddle_storage *st, const std::string &pool, const std::string &blob, size_t n, std::string *data)
 {
-    return st && get(st, chunk_path(pool, blob, n), chunk_sealed_max(), data);
+    std::string text;
+    Manifest m;
+    if (!st || !get(st, chunk_path(pool, blob, n), chunk_sealed_max(), data))
+        return false;
+    /* never serve or open one that has gone bad where it is kept: dropped, it is fetched again as any missing one is */
+    if (get_manifest(st, pool, blob, &text) && parse_manifest(text, &m) && n < m.chunks.size() && sha256_hex(*data) != m.chunks[n]) {
+        puddle_log(PUDDLE_LOG_WARN, "pool %.12s: a chunk of file %.12s went bad on disk; dropped, to be fetched again", pool.c_str(),
+                   blob.c_str());
+        puddle_blob_remove(st, chunk_path(pool, blob, n).c_str());
+        data->clear();
+        return false;
+    }
+    return true;
 }
 
 bool put_chunk(puddle_storage *st, const std::string &pool, const std::string &blob, size_t n, const std::string &data)

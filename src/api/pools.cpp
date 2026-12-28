@@ -60,7 +60,7 @@ static std::string summary(Peer &p, Replica &r)
     const pool::State &s = r.state();
     auto me = s.members.find(self);
     bool in = me != s.members.end() && me->second.in;
-    return "{\"id\":\"" + r.id() + "\",\"name\":" + pool::json_str(p.name(r.id(), s.name)) + ",\"member\":" + flag(in) +
+    return "{\"id\":\"" + r.id() + "\",\"me\":\"" + self + "\",\"name\":" + pool::json_str(p.name(r.id(), s.name)) + ",\"member\":" + flag(in) +
            ",\"auth\":" + flag(in && me->second.auth) + ",\"seeding\":" + flag(in && !me->second.address.empty()) + "}";
 }
 
@@ -208,7 +208,7 @@ static int create_channel(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
-/* the newest 100. One we hold no key for (sealed before we were given it) is "locked": it has no words. */
+/* the newest 100, or the 100 before {message}. One we hold no key for (sealed before we were given it) is "locked": it has no words. */
 static int messages(const puddle_call *c, puddle_jw *)
 {
     std::string channel = puddle_param(c, "channel"), out;
@@ -221,7 +221,15 @@ static int messages(const puddle_call *c, puddle_jw *)
         for (const pool::Event *e : log)
             if (e->type == "message")
                 shown.push_back(e);
-        for (size_t i = shown.size() > 100 ? shown.size() - 100 : 0; i < shown.size(); i++) {
+        size_t end = shown.size();
+        std::string before = puddle_param(c, "message");
+        if (!before.empty()) {
+            for (end = 0; end < shown.size() && shown[end]->id != before; end++) {
+            }
+            if (end == shown.size())
+                end = 0; /* gone, or not one of this channel's */
+        }
+        for (size_t i = end > 100 ? end - 100 : 0; i < end; i++) {
             const pool::Event *e = shown[i];
             out += (out.empty() ? "" : ",") +
                    ("{\"id\":\"" + e->id + "\",\"sender\":\"" + e->sender + "\",\"ts\":" + std::to_string(e->ts));
@@ -416,6 +424,7 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", POOL "/leave", PUDDLE_AUTH_OWNER, 1024, leave, NULL },
     { "POST", POOL "/channels/create", PUDDLE_AUTH_OWNER, 4096, create_channel, NULL },
     { "GET", POOL "/channels/{channel:id}/messages", PUDDLE_AUTH_OWNER, 0, messages, NULL },
+    { "GET", POOL "/channels/{channel:id}/messages/before/{message:event}", PUDDLE_AUTH_OWNER, 0, messages, NULL },
     { "POST", POOL "/channels/{channel:id}/send", PUDDLE_AUTH_OWNER, 64 * 1024, send, NULL },
     { "POST", POOL "/channels/{channel:id}/delete_message", PUDDLE_AUTH_OWNER, 1024, delete_message, NULL },
     { "POST", POOL "/members/{member:id}/remove", PUDDLE_AUTH_OWNER, 1024, remove_member, NULL },

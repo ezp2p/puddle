@@ -289,14 +289,29 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-pools')
+    # also when a job above didn't succeed: the first step below says whether that stops the release
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-pools') }}
     needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     concurrency:   # one dev build per branch at a time; a newer one waits rather than racing it
       group: release-${{ github.ref_type == 'tag' && github.ref_name || format('{0}-build', github.ref_name) }}
     steps:
+      # A tag needs every job. A dev build goes out without one only if GitHub never found it a machine (it ran no step, as
+      # happens with Apple silicon runners); a job that ran and failed, or timed out, still stops it.
+      - name: Check what didn't succeed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+            | select($tag or ((.steps // []) | length) > 0) | .name' jobs.json > failed
+          if [ -s failed ]; then echo "Not releasing. Failed: $(tr '\n' ' ' < failed)"; exit 1; fi
+          jq -r '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+            | "::warning::\(.name) never got a machine: released without it"' jobs.json
       - uses: actions/download-artifact@v4
         with:
           path: out
