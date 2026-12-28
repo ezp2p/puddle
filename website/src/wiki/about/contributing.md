@@ -52,8 +52,7 @@ being asked. To change one, open an issue labelled `needs decision`.
 
 ## Making a change
 
-- Branch from `dev` and open a pull request into `dev`. `master` takes only `dev` or `hotpatch/*`. Pool work goes
-  into `dev-pools`.
+- Branch from `dev` and open a pull request into `dev`. `master` takes only `dev` or `hotpatch/*`.
 - One pull request per repository for one piece of work. Don't stack them. If they depend on each other, say which
   merges first; the protocol usually does.
 - A wire change changes the wiki's [protocol](https://www.ezp2p.org/wiki/protocol/) page, the library and a test vector in `ezp2p/protocol`,

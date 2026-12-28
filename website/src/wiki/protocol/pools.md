@@ -3,7 +3,7 @@ title: "13. Pools: a community without a server"
 nav_order: 17
 ---
 
-**Status:** built in Puddle on its `dev-pools` branch ([ezp2p/puddle#52](https://github.com/ezp2p/puddle/issues/52)), not
+**Status:** built in Puddle's `dev` branch ([ezp2p/puddle#52](https://github.com/ezp2p/puddle/issues/52)), not
 released. It may still change. There are no test vectors yet ([ezp2p/protocol#6](https://github.com/ezp2p/protocol/issues/6)).
 
 A **Pool** is a community (channels, members) that no one server holds. Its members' Puddles keep and sync it between
