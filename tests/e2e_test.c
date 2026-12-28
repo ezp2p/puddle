@@ -1489,7 +1489,6 @@ int main(void)
 
         CHECK(puddle_own_pull(ctx, at) > 0);
         CHECK(pool_files_in(two.cfg.data_dir, pool) == 1);
-        CHECK(get(&two, purl) == 200 && json_has("\"name\":\"p.bin\"") && json_has("\"here\":true")); /* all of it */
         CHECK(get(&two, "/api/v1/profiles/second") == 200 && json_has("Alice at work") && json_has(hash)); /* her profile */
         snprintf(url, sizeof url, "/api/v1/media?hash=%s", hash);
         CHECK(api_bytes(&two, "GET", url, "", NULL, 0, &back, &pl) == 200 && pl == psize && memcmp(back, pic, psize) == 0);
@@ -1497,6 +1496,7 @@ int main(void)
         free(pic);
         snprintf(purl, sizeof purl, "/api/v1/pools/%s/channels/%s/messages", pool, channel);
         CHECK(get(&two, purl) == 200 && json_has("in the pool"));                      /* and the Pool, readable */
+        CHECK(get(&two, purl) == 200 && json_has("\"name\":\"p.bin\"") && json_has("\"here\":true")); /* all of it */
         /* what the second does reaches the first: a message in the Pool, a profile edited */
         char at2[64];
         snprintf(at2, sizeof at2, "127.0.0.1:%u", two.cfg.port);
