@@ -4,7 +4,7 @@
 /* libpuddle-proto: the bytes of the Puddle Protocol, once, for every program that speaks it (Puddle, Pond, Levee).
  *
  * Ids and key chains (spec/01), request signatures and answer receipts (spec/02), sealing (spec/09) and custody receipts
- * (spec/06). C-callable, OpenSSL 3.0 or later only, no other dependency, no global state but what a caller makes. The test
+ * (spec/06), and joining with a passphrase (spec/15). C-callable, OpenSSL 3.0 or later only, no other dependency, no global state but what a caller makes. The test
  * vectors in ../vectors are what it is checked against (tests/vectors_test.cpp).
  *
  * Conventions: functions return 0 on success and -1 on failure unless they say otherwise; checks that answer yes or no
@@ -365,6 +365,33 @@ int pp_unlock_seal(const unsigned char epk[32], const char *kid, const char *kin
                    unsigned char enc[PP_SEAL_ENC_LEN], unsigned char ct[32 + PP_SEAL_TAG_LEN]);
 int pp_unlock_open(const unsigned char esk[32], const char *kid, const char *kind, const unsigned char enc[PP_SEAL_ENC_LEN],
                    const unsigned char ct[32 + PP_SEAL_TAG_LEN], unsigned char kw[32]);
+
+/* ------------------------------------------------------------------ joining with a passphrase (spec/15) */
+
+/* SPAKE2-P256-SHA256-HKDF-HMAC (RFC 9382): two sides that know a passphrase agree on a key, and neither learns anything
+ * to test guesses against. `server` is RFC 9382's B (0 for the one joining, its A). */
+#define PP_PAKE_SHARE_LEN 65 /* an uncompressed P-256 point */
+#define PP_JOIN_ID_CLIENT "puddle-join-v1 client"
+#define PP_JOIN_ID_SERVER "puddle-join-v1 server"
+
+typedef struct {
+    unsigned char ke[16];             /* the shared key */
+    unsigned char ca[32], cb[32];     /* what the client, and the server, show to prove they got it */
+} pp_pake_keys;
+
+/* The passphrase as the number both sides use: scrypt (N=2^15, r=8, p=1, salt "puddle-join-v1"), mod the group's order. */
+int pp_pake_password(const char *passphrase, unsigned char w[32]);
+/* A new secret scalar, then what to send for it. */
+int pp_pake_scalar(unsigned char scalar[32]);
+int pp_pake_share(int server, const unsigned char w[32], const unsigned char scalar[32], unsigned char share[PP_PAKE_SHARE_LEN]);
+/* From our scalar and share and theirs. -1 if theirs isn't a usable point. Compare what they show with ca or cb using
+ * CRYPTO_memcmp. */
+int pp_pake_finish(int server, const unsigned char w[32], const unsigned char scalar[32], const unsigned char mine[PP_PAKE_SHARE_LEN],
+                   const unsigned char theirs[PP_PAKE_SHARE_LEN], const char *id_client, const char *id_server, pp_pake_keys *out);
+/* The invite, under the shared key: AES-256-GCM, one message to a key. `out` gets len + 16 bytes (sealing) or len - 16
+ * (opening, -1 if it isn't ours). */
+int pp_pake_seal(const unsigned char ke[16], const void *in, size_t len, unsigned char *out);
+int pp_pake_open(const unsigned char ke[16], const void *in, size_t len, unsigned char *out);
 
 #ifdef __cplusplus
 }
