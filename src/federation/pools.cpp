@@ -171,6 +171,8 @@ extern "C" char *puddle_pools_callers(puddle_ctx *ctx)
         out.append(quoted.data(), n);
         out += "}";
     }
+    for (const auto &[id, key] : peer_of(ctx)->node_callers()) /* seed nodes, which have no chain */
+        out += (out.empty() ? "{\"id\":\"" : ",{\"id\":\"") + id + "\",\"key\":\"" + puddle::pool::b64(key.data(), 32) + "\"}";
     return out.empty() ? NULL : strdup(out.c_str());
 }
 

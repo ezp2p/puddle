@@ -118,6 +118,8 @@ public:
     /* Who may call us about a Pool we seed: its members and founders-to-be we know a chain for, id -> chain. For a Levee to
      * let them in (service/levee.cpp); not ourselves. */
     std::map<std::string, std::string> callers();
+    /* The same for the pool nodes of those Pools, which have a key and no chain: id -> key. */
+    std::map<std::string, Key> node_callers();
     /* A request under /pool/v1/, already authenticated as `sender`: `path` is what follows "/pool/v1/". */
     Answer handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body);
 

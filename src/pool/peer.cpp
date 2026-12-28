@@ -862,6 +862,19 @@ std::map<std::string, std::string> Peer::callers()
     return out;
 }
 
+std::map<std::string, Key> Peer::node_callers()
+{
+    Lock hold(mu_);
+    std::map<std::string, Key> out;
+    for (auto &[id, h] : pools_) {
+        if (!seeding(h))
+            continue;
+        for (const auto &[who, n] : h.replica->state().nodes)
+            out[who] = n.sign;
+    }
+    return out;
+}
+
 Answer Peer::handle(const std::string &sender, const std::string &method, const std::string &path, const std::string &body)
 {
     Answer a;
