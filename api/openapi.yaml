@@ -127,7 +127,7 @@ paths:
   /api/v1/lagoons/add:
     post:
       tags: [lagoons]
-      summary: Register a Lagoon by the lagoon:// link it prints
+      summary: Register a Lagoon by the link it prints (the lagoon:// may be left off; no port means 443)
       requestBody:
         content:
           application/json:

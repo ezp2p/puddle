@@ -923,6 +923,14 @@ static void real_puddles(void)
         /* Lagoons (ezp2p/lagoon has the tests against a running one): none yet, and only a lagoon:// link adds one */
         CHECK(a.api("GET", "/api/v1/lagoons", "", &out) == 200 && out == "{\"lagoons\":[]}");
         CHECK(a.api("POST", "/api/v1/lagoons/add", "{\"link\":\"pool://nope\"}", &out) == 400 && out.find("bad_link") != std::string::npos);
+        /* the lagoon:// may be left off and no port means 443: nothing is there, so it is unreachable and not a bad link */
+        puddle::pool::Key node{};
+        char b32[60] = "";
+        CHECK(pp_base32_encode(node.data(), node.size(), b32, sizeof b32));
+        CHECK(a.api("POST", "/api/v1/lagoons/add",
+                    "{\"link\":\"127.0.0.1?id=" + puddle::pool::node_id(node) + "&key=" + b32 + "&seal=" + b32 + "&code=00\"}",
+                    &out) == 502 &&
+              out.find("unreachable") != std::string::npos);
         CHECK(a.api("GET", "/api/v1/lagoons/" + std::string(52, 'a'), "", &out) == 404 && out.find("no_lagoon") != std::string::npos);
         CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Real\"}", &out) == 200);
         CHECK(json_get(out, "id", &pool));

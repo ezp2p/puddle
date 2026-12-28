@@ -111,7 +111,7 @@ ColumnLayout {
             id: link
             objectName: "lagoonLinkField"
             Layout.fillWidth: true
-            placeholderText: "lagoon://…"
+            placeholderText: qsTr("The link your Lagoon printed")
             selectByMouse: true
             font.pixelSize: 12
             enabled: !root.chats.lagoonBusy

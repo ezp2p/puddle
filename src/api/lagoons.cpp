@@ -197,9 +197,10 @@ int get(const puddle_call *c, puddle_jw *)
     return answer(c, out);
 }
 
-/* {"link": "lagoon://host:port?id=&key=&seal=&code="} */
-bool parse_link(const std::string &link, Lagoon *l, std::string *code)
+/* {"link": "lagoon://host[:port]?id=&key=&seal=&code="}; the "lagoon://" may be left off, and no port means 443 */
+bool parse_link(const std::string &text, Lagoon *l, std::string *code)
 {
+    const std::string link = text.find("://") == std::string::npos ? "lagoon://" + text : text;
     if (link.rfind("lagoon://", 0) != 0)
         return false;
     size_t q = link.find('?');
