@@ -291,11 +291,22 @@ void Pools::openChannel(const QString &channelId)
     refreshMessages();
 }
 
+/* why nothing came of it: no answer, or (404, the route unknown) a Puddle elsewhere that is older than this app */
+QString Pools::unavailable(int status)
+{
+    return status == 0 ? tr("Can't reach your Puddle.")
+                       : tr("Your Puddle is an older version, without Pools. Update it, then try again.");
+}
+
 void Pools::create(const QString &name)
 {
     api_->post(QStringLiteral("/api/v1/pools/create"), QJsonObject{ { "name", name.trimmed() } }, [this](int status, const QJsonDocument &doc) {
         if (status != 200) {
-            emit joinFailed(tr("The Pool could not be made."));
+            emit joinFailed(status == 0 || status == 404
+                                ? unavailable(status)
+                                : tr("The Pool could not be made: your Puddle said %1 (%2).")
+                                      .arg(doc.object().value("error").toString(tr("no")))
+                                      .arg(status));
             return;
         }
         refreshList();
@@ -318,7 +329,7 @@ void Pools::join(const QString &link)
             emit joined(doc.object().value("id").toString());
             return;
         }
-        emit joinFailed(status == 0                                   ? tr("Can't reach your Puddle.")
+        emit joinFailed(status == 0 || status == 404                  ? unavailable(status)
                         : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. It starts pool://")
                         : code == QLatin1String("unreachable")        ? tr("Nobody sharing that Pool can be reached right now.")
                         : code == QLatin1String("already_joined")     ? tr("You are already in this Pool.")

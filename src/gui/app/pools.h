@@ -53,6 +53,7 @@ public:
     QString channelName() const { return channelName_; }
     bool hasOlder() const { return hasOlder_; }
     bool joining() const { return joining_; }
+    static QString unavailable(int status);
 
     // how someone is named: what the owner's chats know them as (a Pool itself carries no profiles)
     void setNameOf(std::function<QString(const QString &)> f) { nameOf_ = std::move(f); }

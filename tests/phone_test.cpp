@@ -190,6 +190,16 @@ int main(int argc, char **argv)
         CHECK(!QFile::exists(dest + ".part") && P.problem().isEmpty());
     }
 
+    /* a Pool made from a connected app is made on the Puddle, and the computer there has it too */
+    {
+        auto *pools = static_cast<Pools *>(P.pools());
+        QSignalSpy made(pools, &Pools::joined), failed(pools, &Pools::joinFailed);
+        pools->create("Made from away");
+        CHECK(until([&] { return made.count() + failed.count() > 0; }) && made.count() == 1);
+        auto *at_home = static_cast<JsonListModel *>(static_cast<Pools *>(A.pools())->list());
+        CHECK(until([&] { return !row(at_home, "name", "Made from away").isEmpty(); }));
+    }
+
 #ifdef PUDDLE_HAVE_CALLS
     /* ---- calls on the phone (docs/calls.md, "On a phone"): it answers Bob, sets up a leg of its own to Alice's Puddle,
      * and the Puddle passes the Opus frames between that leg and Bob ---- */
