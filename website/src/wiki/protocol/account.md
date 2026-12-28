@@ -32,6 +32,11 @@ The state is a set of **records**. Each is named by a **kind** (lowercase letter
 | `stream-read` | user id | `at` (raised) | the same, for a stream |
 | `place` | `dm:<user id>`, `group:<group id>`, `pond:<pond id>` | `profile` | which of the owner's profiles that place sees |
 | `device` | device id | `name`, `key`, `state`, `created` | a paired phone ([Devices](/wiki/protocol/devices/)) |
+| `profile` | profile id | `yaml`, `media` | one of the owner's profiles, for their other devices ([Own devices](/wiki/protocol/own-devices/)) |
+| `pond` | Pond id | `address`, `key`, `seal_key`, `unlock`, `unlock_kid` | a Pond the owner is in, likewise |
+| `pool` | Pool id | `seeders`, `keys`, `keep` | a Pool the owner is in, likewise |
+| `left` | `<kind>:<key>` | `gone` | a profile deleted, or a Pond or Pool left |
+| `puddle` | device id | `history` | one of the owner's own Puddles |
 | `call` | call id | `user`, `group`, `direction`, `reason`, `created`, `answered`, `ended` | an ended call, for the history |
 
 A program MUST keep records of kinds it doesn't know, so an older device doesn't lose what a newer one added. Fields are

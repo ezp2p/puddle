@@ -29,6 +29,7 @@ wrote, and keeps working in the same Pools and Ponds as people who haven't updat
 |---|---|---|
 | 2026-12-28 (Puddle, Pools) | Pool records say `v: 1`; unknown event kinds are kept | Records without `v` are 1. Nothing to do. |
 | 2026-12-28 (Puddle, Pools) | `member.sealed`, and `member.keys` with `strict: 1` | Key changes made before this keep accepting the old keys, as they did. |
+| 2026-12-28 (Puddle, own devices) | New account records `profile`, `pond`, `pool`, `left`; new records under `state/mirrored/` | Written from what is already there, the first time two devices talk. Older builds keep the records and ignore them. |
 
 This starts with the first build that has a Pool window. Pools made with the test builds before it, which had no window,
 are not covered.

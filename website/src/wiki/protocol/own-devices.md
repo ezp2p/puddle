@@ -25,7 +25,11 @@ it lacks, and the logs' own rules make them agree. Built in Puddle and Levee, 20
 4. The new device sees `"own": true` in `GET /device/v1/status` and fetches the identity with
    `POST /device/v1/identity`: `{"keys", "chain"}`, sealed to the request. The keys are the daily signing and encryption
    keys; the recovery phrase and the roll key are never sent. It is then off the list.
-5. It copies everything it is going to keep from that device, and saves the same Levee join as its own.
+5. It copies everything it is going to keep from that device, and saves the same Levee join as its own. Profiles,
+   Ponds and Pools follow in the next pulls.
+
+`puddled --pair` asks, once the codes match, whether the device is one of the owner's own or only uses this Puddle;
+`puddled --accept-own DIGITS` answers the first without a terminal.
 
 While it pairs, the new device sends `X-Puddle-To-Device: <d>`, and a Levee with several devices attached hands its
 `/device/v1/` requests to that one.
@@ -47,7 +51,8 @@ device and never copied.
          "levee": {"address", "id", "key", "seal", "turn_port", "turn_user", "turn_pass"},
          "account": [{"day": "YYYY-MM-DD", "hash": "<hex>"}],
          "chats": [{"chat": "<id>", "day": "YYYY-MM-DD", "hash": "<hex>"}],
-         "groups": [{"id": "<group id>", "hash": "<hex>"}]}
+         "groups": [{"id": "<group id>", "hash": "<hex>"}],
+         "pools": [{"id": "<pool id>", "log": "<log id>", "day": <days since 1970>, "hash": "<hex>"}]}
 
 `levee` is left out without one. `chats` starts at `since`.
 
@@ -68,6 +73,31 @@ A group record that differs is merged: for each member and vote the newer change
 beats joining, which beats being invited), likewise the name, and where the owner stands comes from the record changed
 last. Files that copied messages carry are fetched a chunk at a time, 64 chunks a pull, and checked against their id.
 
+## Profiles, Ponds and Pools
+
+These are kept as files of their own, so each also has a record in the [account log](/wiki/protocol/account/), which is
+copied as above. A device writes its records before it answers an index or takes another's.
+
+| Kind | Key | Fields | What a device does with it |
+|---|---|---|---|
+| `profile` | profile id | `yaml` (the profile's file), `media` (its pictures' hashes) | fetches the pictures, then keeps the file |
+| `pond` | Pond id | `address`, `key`, `seal_key`, `unlock`, `unlock_kid` | asks the Pond for `/pond/v1/info` and follows it |
+| `pool` | Pool id | `seeders`, `keys`, `keep` | holds the Pool; keys and seeders are only added to |
+| `left` | `<kind>:<key>` | `gone` | deletes that profile, or leaves that Pond or Pool |
+
+Only a `left` record takes anything away; a thing merely missing on one device is copied back to it. A device notes,
+for itself, what it and the log last agreed on for each one, to tell a change made here from one made elsewhere. A
+new device's starting profile, if the others have none by that id, is dropped rather than shared.
+
+    POST /stream/v1/own/media       {"hash": "<hex>", "offset": 0}  -> up to 512 KiB of the picture, from there
+    POST /stream/v1/own/pool/events {"id", "log", "day", "offset"} -> {"events": [{"event": {...}, "sig"}], "next": 0}
+    POST /stream/v1/own/pool/files  {"id"}                         -> {"files": ["<blob id>"]}
+    POST /stream/v1/own/pool/file   {"id", "blob"}                 -> the file's manifest
+    POST /stream/v1/own/pool/file   {"id", "blob", "chunk": 0}     -> the chunk's bytes
+
+A Pool's events and files are copied this way as well as from its seeders, because the other device may be the only
+one. The files share the 64 chunks a pull.
+
 A device compares each day's hash with its own and fetches only the days that differ. Events are kept once by their
 hash, and the account log replays in one order, so copying twice or from two sides changes nothing. A device pulls
 about once a minute while it knows of another one.
@@ -84,7 +114,8 @@ compare the hashes themselves.
 
 ## Not yet
 
-- Ponds, profiles and pictures are not copied; DMs, groups, their files and account records are.
+- Direct messages through a Pond are not copied.
+- A Pool this person seeds is reached at the one address the Pool lists for them.
 - Old days are not yet removed from a device that keeps only *n* days; it just copies no older ones.
 - Rolling the keys on one device does not reach the others.
 - Removing a device means rolling the keys and restoring the devices that stay.

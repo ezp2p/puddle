@@ -115,6 +115,7 @@ itself is in the data folder:
         groups/                            each group's state (core/group.h)
         files/                             which files are here (their names no longer say)
         pond_dms/conversations/, out/, in/ direct messages through Ponds (core/pond_dms.hpp)
+        mirrored/profile/, pond/, pool/    what this device and the account log last agreed on (core/devsync.h)
       state/levee.json, state/address.json the Levee this Puddle sits behind; the address record it last sent its friends
       state/pond_dms/blocks.tsv            who may not message the owner through Ponds
       state/profile-sums.tsv               each profile as Puddle last wrote it (a SHA-256), to notice one edited by hand
