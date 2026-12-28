@@ -18,6 +18,7 @@
 #include "events/message.h"
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <ftw.h>
 #include <netinet/in.h>
 #include <openssl/ssl.h>
@@ -497,6 +498,20 @@ static int has_provisional(node *n)
 }
 
 static int json_has(const char *needle) { return strstr(resp, needle) != NULL; }
+
+/* how many of a Pool's files are kept there */
+static int pool_files_in(const char *data_dir, const char *pool)
+{
+    char path[600];
+    snprintf(path, sizeof path, "%s/pool_files/%s", data_dir, pool);
+    DIR *d = opendir(path);
+    int n = 0;
+    for (struct dirent *e; d && (e = readdir(d));)
+        n += e->d_name[0] != '.';
+    if (d)
+        closedir(d);
+    return n;
+}
 
 static void rmtree(const char *p) { nftw(p, rm_cb, 16, FTW_DEPTH | FTW_PHYS); }
 
@@ -1428,7 +1443,79 @@ int main(void)
         snprintf(gurl, sizeof gurl, "/api/v1/conversations/%s/messages/send", gid);
         CHECK(post(&alice, gurl, msg) == 201);
 
+        /* a profile with a picture, and a Pool nobody else seeds, from before too */
+        size_t psize = 700 * 1024, pl;
+        unsigned char *pic = malloc(psize), *back = NULL;
+        for (size_t i = 0; i < psize; i++) pic[i] = (unsigned char)(i * 7 + (i >> 11));
+        memcpy(pic, "\x89PNG\r\n\x1a\n", 8);
+        CHECK(api_bytes(&alice, "POST", "/api/v1/media/upload", "", pic, psize, &back, &pl) == 201);
+        char hash[80], pool[80], channel[80], purl[300], body[300];
+        snprintf(msg, sizeof msg, "%.*s", (int)(pl < sizeof msg - 1 ? pl : sizeof msg - 1), (char *)back);
+        free(back);
+        snprintf(resp, sizeof resp, "%s", msg);
+        json_str(resp, "hash", hash, sizeof hash);
+        snprintf(body, sizeof body, "{\"id\":\"second\",\"display_name\":\"Alice at work\",\"avatar\":\"%s\"}", hash);
+        CHECK(post(&alice, "/api/v1/profiles/create", body) == 201);
+        CHECK(post(&alice, "/api/v1/pools/create", "{\"name\":\"Ours\"}") == 200);
+        json_str(resp, "id", pool, sizeof pool);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s", pool);
+        CHECK(get(&alice, purl) == 200);
+        const char *ch = strstr(resp, "\"channels\"");
+        CHECK(ch != NULL);
+        char channels[2048];
+        snprintf(channels, sizeof channels, "%s", ch ? ch : "");
+        snprintf(resp, sizeof resp, "%s", channels);
+        json_str(resp, "id", channel, sizeof channel);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s/channels/%s/send", pool, channel);
+        CHECK(post(&alice, purl, "{\"body\":\"in the pool\"}") == 200);
+
+        /* and a file in it, two chunks */
+        unsigned char *pf = malloc(400 * 1024), *up = NULL;
+        size_t ul;
+        for (size_t i = 0; i < 400 * 1024; i++) pf[i] = (unsigned char)(i * 11 + (i >> 7));
+        CHECK(post(&alice, "/api/v1/files/uploads/create", "{\"size\":409600}") == 201);
+        char ptok[80];
+        json_str(resp, "upload", ptok, sizeof ptok);
+        snprintf(body, sizeof body, "/api/v1/files/uploads/%s/chunks/0", ptok);
+        CHECK(api_bytes(&alice, "POST", body, "", pf, 400 * 1024, &up, &ul) == 200);
+        free(up);
+        snprintf(body, sizeof body, "/api/v1/files/uploads/%s/finish", ptok);
+        CHECK(post(&alice, body, "{}") == 201);
+        char pfid[80], pmsg[400];
+        json_str(resp, "id", pfid, sizeof pfid);
+        snprintf(pmsg, sizeof pmsg, "{\"files\":[{\"id\":\"%s\",\"name\":\"p.bin\",\"mime\":\"application/octet-stream\"}]}", pfid);
+        CHECK(post(&alice, purl, pmsg) == 200);
+        free(pf);
+
         CHECK(puddle_own_pull(ctx, at) > 0);
+        CHECK(pool_files_in(two.cfg.data_dir, pool) == 1);
+        CHECK(get(&two, "/api/v1/profiles/second") == 200 && json_has("Alice at work") && json_has(hash)); /* her profile */
+        snprintf(url, sizeof url, "/api/v1/media?hash=%s", hash);
+        CHECK(api_bytes(&two, "GET", url, "", NULL, 0, &back, &pl) == 200 && pl == psize && memcmp(back, pic, psize) == 0);
+        free(back);
+        free(pic);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s/channels/%s/messages", pool, channel);
+        CHECK(get(&two, purl) == 200 && json_has("in the pool"));                      /* and the Pool, readable */
+        CHECK(get(&two, purl) == 200 && json_has("\"name\":\"p.bin\"") && json_has("\"here\":true")); /* all of it */
+        /* what the second does reaches the first: a message in the Pool, a profile edited */
+        char at2[64];
+        snprintf(at2, sizeof at2, "127.0.0.1:%u", two.cfg.port);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s/channels/%s/send", pool, channel);
+        CHECK(post(&two, purl, "{\"body\":\"from the second\"}") == 200);
+        CHECK(post(&two, "/api/v1/profiles/second/edit", "{\"display_name\":\"Alice, renamed\"}") == 200);
+        CHECK(puddle_own_pull(puddle_server_context(alice.srv), at2) >= 0);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s/channels/%s/messages", pool, channel);
+        CHECK(get(&alice, purl) == 200 && json_has("from the second"));
+        CHECK(get(&alice, "/api/v1/profiles/second") == 200 && json_has("Alice, renamed") && json_has(hash));
+        /* deleting and leaving carry over; nothing comes back */
+        CHECK(post(&alice, "/api/v1/profiles/second/delete", "{}") == 204);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s/leave", pool);
+        CHECK(post(&alice, purl, "{}") == 204);
+        CHECK(puddle_own_pull(ctx, at) >= 0);
+        CHECK(puddle_own_pull(puddle_server_context(alice.srv), at2) >= 0);
+        CHECK(get(&two, "/api/v1/profiles/second") == 404 && get(&alice, "/api/v1/profiles/second") == 404);
+        snprintf(purl, sizeof purl, "/api/v1/pools/%s", pool);
+        CHECK(get(&two, purl) == 404 && get(&alice, purl) == 404);
         puddle_stream_state st;
         CHECK(stream_state(&two, bob.uid, &st) && st == PUDDLE_STREAM_ACTIVE);          /* her friends came over */
         snprintf(url, sizeof url, "/api/v1/conversations/%s/messages", bob.uid);

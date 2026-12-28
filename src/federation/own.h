@@ -14,7 +14,7 @@
  *   POST /stream/v1/own/chunk  {"id","chunk"}                 -> one chunk's bytes
  *
  * Copied: the account log (friends, blocks, invites, read markers, ...), direct chats, groups and the files they carry.
- * Not yet: Ponds, profiles and pictures. */
+ * Profiles with their pictures, the Ponds and the Pools come over too (federation/own_mirror.h). Not yet: Pond DMs. */
 
 #include "http/router.h"
 

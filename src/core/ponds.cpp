@@ -1,4 +1,5 @@
 #include "core/ponds.h"
+#include "core/devsync.h"
 
 #include "base/encoding.h"
 #include "base/hash.h"
@@ -2243,6 +2244,39 @@ int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal
     return 0;
 }
 
+int puddle_ponds_export(puddle_ponds *p, const char *id, char **json)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end())
+        return 1;
+    const Pond &pd = it->second;
+    std::string out = build(1024, [&](puddle_jw *w) {
+        puddle_jw_object(w);
+        puddle_jw_str(w, "address", pd.address.c_str());
+        puddle_jw_str(w, "key", pd.key.c_str());
+        puddle_jw_str(w, "seal_key", pd.seal_key.c_str());
+        if (!pd.unlock.empty()) {
+            puddle_jw_str(w, "unlock", pd.unlock.c_str());
+            puddle_jw_str(w, "unlock_kid", pd.unlock_kid.c_str());
+        }
+        puddle_jw_end_object(w);
+    });
+    *json = out.empty() ? NULL : strdup(out.c_str());
+    return *json ? 0 : -1;
+}
+
+void puddle_ponds_adopt_unlock(puddle_ponds *p, const char *id, const char *unlock, const char *unlock_kid)
+{
+    std::lock_guard<std::mutex> g(p->mu);
+    auto it = p->ponds.find(id);
+    if (it == p->ponds.end() || !it->second.unlock.empty() || !unlock[0])
+        return;
+    it->second.unlock = unlock;
+    it->second.unlock_kid = unlock_kid;
+    save_pond(p, it->second);
+}
+
 int puddle_ponds_remove(puddle_ponds *p, const char *id)
 {
     std::lock_guard<std::mutex> g(p->mu);
@@ -2250,6 +2284,7 @@ int puddle_ponds_remove(puddle_ponds *p, const char *id)
     if (it == p->ponds.end())
         return -1;
     puddle_blob_remove_all(p->storage, pond_dir(p, id).c_str());
+    puddle_own_left(p->storage, "pond", id); /* the owner's other devices leave it too */
     p->ponds.erase(it);
     p->version++;
     return 0;

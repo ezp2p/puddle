@@ -119,6 +119,13 @@ int puddle_profiles_save(puddle_profiles *p, const puddle_profile *pr, int creat
 /* Delete the profile and its file. 0, 1 no such profile, -1. */
 int puddle_profiles_remove(puddle_profiles *p, const char *id);
 
+/* A profile as its file says it (malloc'd; free() it), the same text for the same profile: what the owner's other devices
+ * are sent. 0, 1 no such profile, -1. */
+int puddle_profiles_export(puddle_profiles *p, const char *id, char **yaml);
+/* Keep the profile another of the owner's devices sent as that text, making or replacing it. Pictures it names that aren't
+ * here are dropped, so bring those first. 0, or -1 with why. */
+int puddle_profiles_import(puddle_profiles *p, const char *id, const char *yaml, char *err, size_t errlen);
+
 /* The profiles that changed since Puddle last wrote them itself: their files were edited by hand while it was stopped (or
  * Puddle has not kept track of them before). Their ids, sorted, into `ids` (up to `cap`); returns how many. From then on
  * they count as written, so call it once at startup and tell every place showing them. What a profile is compared by is
@@ -161,6 +168,8 @@ typedef struct {
     char place[PUDDLE_PLACE_MAX];
     char profile[PUDDLE_PROFILE_ID_MAX + 1];
 } puddle_assignment;
+/* Read the choices again: the account log has events from another device. 0 or -1. */
+int puddle_assignments_reload(puddle_assignments *a);
 /* Every choice (malloc'd; free() it), and how many. 0 or -1. */
 int puddle_assignments_list(puddle_assignments *a, puddle_assignment **out, size_t *n);
 

@@ -96,6 +96,15 @@ public:
     bool keeps_files(const std::string &pool);
     void keep_files(const std::string &pool, bool on);
 
+    /* ---- the owner's other devices (federation/own_mirror.h) ---- */
+    /* What another of them needs to hold this Pool too: its keys, the seeders we were told of, what we keep of its files.
+     * The same for the same contents. "" if we have none by that id. */
+    std::string export_record(const std::string &pool);
+    /* Take that in: the Pool is made if we lack it, and what is already held is added to, never taken away. */
+    bool adopt(const std::string &pool, const std::string &record);
+    /* Events the other device holds, as it lists them. How many were new. */
+    size_t copied(const std::string &pool, const std::vector<std::string> &items);
+
     std::vector<std::string> pools();
     const std::string &self() const { return me_.id; }
     /* Our key was rolled: sign with `pub` from now on, and tell every Pool's seeders, proven by the new chain. */

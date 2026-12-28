@@ -74,6 +74,10 @@ int puddle_pond_trust(puddle_ctx *ctx, const char *pond, const char *check_code,
 
 /* The profile chosen for "pond:<id>" changed: tell that Pond, soon (its follower carries it). 0, or -1 if we are not in it. */
 int puddle_pond_profile_push(puddle_ctx *ctx, const char *pond);
+/* Another of the owner's devices is in this Pond (`record`: puddle_ponds_export's): follow it here too. 0, or -1. */
+int puddle_pond_adopt(puddle_ctx *ctx, const char *pond, const char *record, size_t len);
+/* The owner left it on another device: stop following and forget it here. The Pond has been told already. */
+void puddle_pond_drop(puddle_ctx *ctx, const char *pond);
 
 /* Our keys rolled: give every Pond our new chain. */
 void puddle_ponds_keys_rolled(puddle_ctx *ctx);

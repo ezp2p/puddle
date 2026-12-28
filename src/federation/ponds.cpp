@@ -1523,16 +1523,66 @@ int puddle_pond_unlock(puddle_ctx *ctx, const char *pond, const char **code)
     return rc;
 }
 
+static void forget_pond(puddle_ctx *ctx, const char *pond)
+{
+    stop_following(ctx, pond);
+    if (ctx->files && ctx->config)
+        for (auto &[k, h] : read_held(ctx, pond))
+            let_go(ctx, pond, h);
+}
+
+void puddle_pond_drop(puddle_ctx *ctx, const char *pond)
+{
+    if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, NULL) != 0)
+        return;
+    forget_pond(ctx, pond);
+    puddle_ponds_remove(ctx->ponds, pond);
+}
+
+int puddle_pond_adopt(puddle_ctx *ctx, const char *pond, const char *record, size_t len)
+{
+    puddle_span v;
+    const auto text = [&](const char *name, size_t cap) {
+        std::vector<char> out(cap);
+        if (puddle_json_member(record, len, name, &v) != 0 || puddle_json_string(v, out.data(), cap) != 0)
+            return std::string();
+        return std::string(out.data());
+    };
+    const std::string address = text("address", PUDDLE_ADDR_MAX), key = text("key", 65), seal = text("seal_key", 65),
+                      unlock = text("unlock", 65), kid = text("unlock_kid", 33);
+    if (!ctx->ponds)
+        return -1;
+    if (puddle_ponds_conn(ctx->ponds, pond, NULL) != 0) {
+        puddle_pond_conn conn;
+        memset(&conn, 0, sizeof conn);
+        snprintf(conn.id, sizeof conn.id, "%s", pond);
+        if (puddle_address_parse(address.c_str(), &conn.address) != 0 || key.size() != 64 || seal.size() != 64 ||
+            puddle_hex_decode(key.c_str(), conn.key, 32) != 0 || puddle_hex_decode(seal.c_str(), conn.seal_key, 32) != 0)
+            return -1;
+        Call call;
+        puddle_net_reply r;
+        member_call(ctx, conn, "GET", "/pond/v1/info", "", 1u << 20, 20, call, &r);
+        char id[PUDDLE_USER_ID_LEN + 1] = "";
+        const bool ok = r.result == PUDDLE_NET_OK && r.status == 200 &&
+                        puddle_ponds_add(ctx->ponds, &conn.address, conn.seal_key, r.body, r.body_len, id) == 0;
+        puddle_net_reply_free(&r);
+        if (!ok || strcmp(id, pond) != 0)
+            return -1;
+        puddle_log(PUDDLE_LOG_INFO, "pond %.12s…: one of your devices is in it, so this one is too", pond);
+    }
+    puddle_ponds_adopt_unlock(ctx->ponds, pond, unlock.c_str(), kid.c_str());
+    if (ctx->pond_followers)
+        start_one(ctx->pond_followers, pond);
+    return 0;
+}
+
 int puddle_pond_leave(puddle_ctx *ctx, const char *pond, const char **code)
 {
     if (!ctx->ponds || puddle_ponds_conn(ctx->ponds, pond, NULL) != 0) {
         *code = "no_pond";
         return -1;
     }
-    stop_following(ctx, pond);
-    if (ctx->files && ctx->config)
-        for (auto &[k, h] : read_held(ctx, pond))
-            let_go(ctx, pond, h);
+    forget_pond(ctx, pond);
     puddle_net_reply r;
     const char *ignored;
     if (owner_call(ctx, pond, "POST", "/pond/v1/leave", "", 4096, &r, &ignored) && r.status != 204)

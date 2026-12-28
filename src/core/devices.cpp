@@ -198,6 +198,15 @@ static int load(puddle_devices *d, char *err, size_t errlen)
     return 0;
 }
 
+int puddle_devices_reload(puddle_devices *d)
+{
+    std::lock_guard<std::mutex> hold(d->mu);
+    char err[200];
+    d->n = 0;
+    d->damaged = false;
+    return load(d, err, sizeof err);
+}
+
 puddle_devices *puddle_devices_open(const char *data_dir, char *err, size_t errlen)
 {
     puddle_storage *st = puddle_storage_open_files(data_dir, err, errlen);

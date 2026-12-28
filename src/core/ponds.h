@@ -136,6 +136,12 @@ int puddle_ponds_trust(puddle_ponds *p, const char *id, const unsigned char seal
 /* Forget a Pond, and everything kept of it. 0, or -1 if there was none. */
 int puddle_ponds_remove(puddle_ponds *p, const char *id);
 
+/* What another of the owner's devices needs to be in this Pond too, a JSON object (malloc'd; free() it): where it is, its
+ * keys, and the key this Puddle keeps to unlock it. The same for the same contents. 0, 1 no such Pond, -1. */
+int puddle_ponds_export(puddle_ponds *p, const char *id, char **json);
+/* For one held already: take over the unlock key, if we have none. */
+void puddle_ponds_adopt_unlock(puddle_ponds *p, const char *id, const char *unlock, const char *unlock_kid);
+
 /* A number that changes whenever anything kept here does: the app polls it to know when to look again. */
 uint64_t puddle_ponds_version(puddle_ponds *p);
 
