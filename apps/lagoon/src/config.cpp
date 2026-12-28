@@ -77,10 +77,11 @@ bool load_config(const std::string &file, Config *c, std::string *err)
     if (!c->address.empty()) {
         puddle_address a;
         if (puddle_address_parse(c->address.c_str(), &a) != 0) {
-            *err = "address: " + c->address + " is not host:port";
+            *err = "address: " + c->address + " is not host or host:port";
             return false;
         }
-        if (c->address.rfind(':') == std::string::npos || c->address.back() == ']') /* no port said: ours */
+        /* no port said: ours, which goes without saying when it is 443 */
+        if (c->port != PUDDLE_DEFAULT_PORT && (c->address.rfind(':') == std::string::npos || c->address.back() == ']'))
             c->address += ":" + std::to_string(c->port);
     }
     return true;

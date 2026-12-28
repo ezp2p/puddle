@@ -1,6 +1,6 @@
 # lagoond as a container image (README.md, "With Docker").
 #
-#   LAGOON_ADDRESS=lagoon.example.org:8450 docker compose up -d
+#   LAGOON_ADDRESS=lagoon.example.org docker compose up -d
 #   docker compose exec lagoon lagoond --link     # the lagoon:// link to give your Puddle
 #
 # Everything the Lagoon keeps (its key, its certificate, the Pools) is in the /data volume.
@@ -29,6 +29,6 @@ USER lagoon
 WORKDIR /data
 ENV HOME=/data LAGOON_DATA=/data
 VOLUME /data
-EXPOSE 8450
+EXPOSE 443
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["lagoond"]

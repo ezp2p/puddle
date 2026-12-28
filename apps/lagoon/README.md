@@ -17,11 +17,12 @@ A Lagoon is owned by one Puddle, which registers it, says which Pools it holds a
 
 ```sh
 git clone https://github.com/ezp2p/lagoon && cd lagoon
-LAGOON_ADDRESS=lagoon.example.org:8450 docker compose up -d
+LAGOON_ADDRESS=lagoon.example.org docker compose up -d
 docker compose exec lagoon lagoond --link     # the lagoon:// link: give it to your Puddle
 ```
 
-It needs its own address and an open TCP port. It makes a self-signed certificate; nothing checks it, since everything it
+It needs its own address and an open TCP port, 443 unless you set another (`LAGOON_PORT`, and then say it in the address
+too). Outside a container, listening on 443 needs root or `setcap cap_net_bind_service=+ep lagoond`. It makes a self-signed certificate; nothing checks it, since everything it
 carries is sealed to keys.
 
 ## Commands

@@ -425,6 +425,20 @@ static void upgrades()
     CHECK(found > 0);
 }
 
+/* 443 unless told, and an address needs no port then */
+static void settings()
+{
+    lagoon::Config c;
+    std::string err;
+    setenv("LAGOON_ADDRESS", "lagoon.example.org", 1);
+    CHECK(lagoon::load_config("", &c, &err) && c.port == 443 && c.address == "lagoon.example.org");
+    setenv("LAGOON_PORT", "9000", 1);
+    c = {};
+    CHECK(lagoon::load_config("", &c, &err) && c.address == "lagoon.example.org:9000");
+    unsetenv("LAGOON_ADDRESS");
+    unsetenv("LAGOON_PORT");
+}
+
 int main(int argc, char **argv)
 {
     if (getenv("LAGOON_TEST_DEBUG"))
@@ -434,6 +448,7 @@ int main(int argc, char **argv)
     if (argc == 3 && std::string(argv[1]) == "--write-fixture") {
         write_fixture(argv[2]);
     } else {
+        settings();
         upgrades();
         with_puddles();
     }

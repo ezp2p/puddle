@@ -1,6 +1,6 @@
 # Lagoon configuration. Every setting can also come from the environment (LAGOON_LISTEN, LAGOON_PORT, LAGOON_ADDRESS,
 # LAGOON_DATA), which wins. Run: lagoond -c lagoon.yaml
-address: lagoon.example.org:8450   # host and port as your Puddle and the Pools' members reach it
+address: lagoon.example.org        # host, and :port if it isn't 443, as your Puddle and the Pools' members reach it
 listen: "::"                       # all IPv4 and IPv6 interfaces
-port: 8450
+port: 443
 # data_dir: /var/lib/lagoon        (default: ~/.local/share/lagoon)

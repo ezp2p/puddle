@@ -9,8 +9,8 @@ namespace lagoon {
 
 struct Config {
     std::string listen = "::"; /* the address it listens on ("::" is IPv4 and IPv6 both) */
-    uint16_t port = 8450;
-    std::string address; /* "host:port" as others reach it; what its link says */
+    uint16_t port = 443;
+    std::string address; /* "host[:port]" as others reach it; what its link says. No port means 443 */
     std::string data_dir;
 };
 

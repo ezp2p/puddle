@@ -26,7 +26,7 @@ static int usage(FILE *out)
                  "  --release  forget which Puddle owns it, so another can register it. The Pools it holds are kept.\n"
                  "  --status   which Puddle owns it, and its id\n"
                  "\n"
-                 "Settings (lagoon.yaml, or the environment): listen (LAGOON_LISTEN, default ::), port (LAGOON_PORT, 8450),\n"
+                 "Settings (lagoon.yaml, or the environment): listen (LAGOON_LISTEN, default ::), port (LAGOON_PORT, 443),\n"
                  "address (LAGOON_ADDRESS: host:port as others reach it), data_dir (LAGOON_DATA).\n");
     return out == stderr ? 2 : 0;
 }
