@@ -418,12 +418,17 @@ static void set_in_voice(Pond &pd, const InVoice &who)
 
 /* One file of a message, as the Pond says it (the Pond's docs/design.md, "Files"), written cleaned to `w`: false if it breaks a
  * rule (then the message's files are left out, and its words kept). */
+static bool hex_id(const std::string &id)
+{
+    return id.size() == PUDDLE_POND_FILE_ID_LEN &&
+           std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
 static bool clean_file(puddle_span v, puddle_jw *w)
 {
     std::string id, name, mime, preview;
     int64_t size, n;
-    if (!get_text(v, "id", PUDDLE_POND_FILE_ID_LEN, 0, id) || id.size() != PUDDLE_POND_FILE_ID_LEN ||
-        !std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
+    if (!get_text(v, "id", PUDDLE_POND_FILE_ID_LEN, 0, id) || !hex_id(id) ||
         !get_text(v, "name", 255, 0, name) || name.empty() || name.size() > 255 || name.find_first_of("/\\") != std::string::npos ||
         name == "." || name == ".." || !get_int(v, "size", &size) || size < 1 || !get_text(v, "mime", 127, 0, mime))
         return false;
@@ -445,6 +450,13 @@ static bool clean_file(puddle_span v, puddle_jw *w)
     if (get_text(v, "preview", 1400, 0, preview) && !preview.empty() &&
         std::all_of(preview.begin(), preview.end(), [](char c) { return isalnum((unsigned char)c) || c == '+' || c == '/' || c == '='; }))
         puddle_jw_str(w, "preview", preview.c_str());
+    /* protocol 17: a picture's smaller copy */
+    std::string thumb;
+    if (mime.compare(0, 6, "image/") == 0 && get_text(v, "thumb", PUDDLE_POND_FILE_ID_LEN, 0, thumb) && thumb != id &&
+        hex_id(thumb) && get_int(v, "thumb_size", &n) && n > 0 && n <= PUDDLE_POND_THUMB_MAX) {
+        puddle_jw_str(w, "thumb", thumb.c_str());
+        puddle_jw_num(w, "thumb_size", n);
+    }
     puddle_jw_end_object(w);
     return true;
 }
@@ -2695,6 +2707,7 @@ int puddle_ponds_files(puddle_ponds *p, const char *id, puddle_pond_file_fn fn, 
     struct One {
         int64_t channel, message, size;
         std::string file;
+        int kind; /* PUDDLE_POND_PLAIN... */
     };
     std::vector<One> all;
     {
@@ -2707,16 +2720,21 @@ int puddle_ponds_files(puddle_ponds *p, const char *id, puddle_pond_file_fn fn, 
                 puddle_span arr = {m.files.data(), m.files.size()}, item;
                 size_t cur = 0;
                 while (!m.files.empty() && puddle_json_array_next(arr, &cur, &item) == 1) {
-                    One o{c.id, m.id, 0, ""};
+                    One o{c.id, m.id, 0, "", PUDDLE_POND_PLAIN};
                     get_int(item, "size", &o.size);
                     get_text(item, "id", PUDDLE_POND_FILE_ID_LEN, 0, o.file);
+                    One t{c.id, m.id, 0, "", PUDDLE_POND_THUMB};
+                    if (get_text(item, "thumb", PUDDLE_POND_FILE_ID_LEN, 0, t.file) && !t.file.empty() && get_int(item, "thumb_size", &t.size)) {
+                        o.kind = PUDDLE_POND_STOOD_IN;
+                        all.push_back(std::move(t));
+                    }
                     all.push_back(std::move(o));
                 }
             }
     }
     std::stable_sort(all.begin(), all.end(), [](const One &a, const One &b) { return a.message > b.message; });
     for (auto &o : all)
-        if (fn(user, o.channel, o.message, o.file.c_str(), o.size) != 0)
+        if (fn(user, o.channel, o.message, o.file.c_str(), o.size, o.kind) != 0)
             break;
     return 0;
 }

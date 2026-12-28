@@ -302,6 +302,10 @@ int puddle_file_refs_parse(const char *json, size_t len, puddle_file_ref **out, 
             if (puddle_base64_decode(f->key, raw, sizeof raw, &rl) != 0 || rl != 32)
                 goto bad;
         }
+        /* a Pond's thumbnail: one that is no file id is as if not said */
+        if (puddle_json_member(item.p, item.len, "thumb", &v) == 0 &&
+            (puddle_json_string(v, f->thumb, sizeof f->thumb) != 0 || !puddle_file_id_valid(f->thumb)))
+            f->thumb[0] = 0;
         if (!puddle_file_ref_ok(f))
             goto bad;
         count++;
@@ -336,6 +340,8 @@ void puddle_file_refs_write(puddle_jw *w, const puddle_file_ref *files, size_t n
             puddle_jw_str(w, "preview", f->preview);
         if (f->key[0])
             puddle_jw_str(w, "key", f->key);
+        if (f->thumb[0])
+            puddle_jw_str(w, "thumb", f->thumb);
         puddle_jw_end_object(w);
     }
     puddle_jw_end_array(w);

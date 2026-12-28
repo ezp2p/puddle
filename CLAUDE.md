@@ -2,6 +2,8 @@
 
 Self-hosted chat that runs on the user's own computer. C core, Qt 6 (QML) desktop app.
 
+Read `AGENTS.md` first: it links the contributor guide and the rules that hold for every change.
+
 ## Vocabulary
 
 Use these terms the way the owner does, in code, docs and conversation.
