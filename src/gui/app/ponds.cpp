@@ -60,7 +60,7 @@ QString Ponds::why(int status, const QJsonDocument &json, const QString &doing) 
     if (code == QLatin1String("invite_refused"))
         return tr("That invite doesn't work any more. Ask for a new one.");
     if (code == QLatin1String("bad_link"))
-        return tr("That isn't a Pond invite. It starts pond://");
+        return tr("That isn't a Pond invite. Paste all of it.");
     if (code == QLatin1String("unreachable"))
         return tr("The Pond can't be reached right now.");
     if (code == QLatin1String("not_a_pond"))

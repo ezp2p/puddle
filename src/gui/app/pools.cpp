@@ -330,7 +330,7 @@ void Pools::join(const QString &link)
             return;
         }
         emit joinFailed(status == 0 || status == 404                  ? unavailable(status)
-                        : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. It starts pool://")
+                        : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. Paste all of it.")
                         : code == QLatin1String("unreachable")        ? tr("Nobody sharing that Pool can be reached right now.")
                         : code == QLatin1String("already_joined")     ? tr("You are already in this Pool.")
                                                                       : tr("That invite doesn't work any more. Ask for a new one."));

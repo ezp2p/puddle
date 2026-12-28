@@ -532,7 +532,7 @@ Pane {
                             id: leveeLink
                             objectName: "leveeLinkField"
                             Layout.fillWidth: true
-                            placeholderText: "levee://…"
+                            placeholderText: qsTr("The link your Levee printed")
                             selectByMouse: true
                             font.pixelSize: 12
                             enabled: !page.chats.leveeBusy

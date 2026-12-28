@@ -178,7 +178,7 @@ int puddle_address_parse(const char *text, puddle_address *out)
     return 0;
 }
 
-/* A Puddle address (`pond` 0: "puddle://" may be left off) or a Pond invite (`pond` 1: "pond://" and an invite, both needed). */
+/* A Puddle address (`pond` 0) or a Pond invite (`pond` 1: an invite is needed). The scheme may be left off either. */
 static int parse_link(const char *text, int pond, puddle_link *out, char *err, size_t errlen)
 {
     const char *SCHEME = pond ? "pond://" : "puddle://";
@@ -195,8 +195,8 @@ static int parse_link(const char *text, int pond, puddle_link *out, char *err, s
     const char *a = text;
     if (strncmp(a, SCHEME, scheme_len) == 0) {
         a += scheme_len;
-    } else if (pond) {
-        seterr(err, errlen, "that is not a Pond invite; it starts pond://");
+    } else if (pond && strstr(a, "://")) {
+        seterr(err, errlen, "that is not a Pond invite");
         return -1;
     } else if (strncmp(a, "pond://", 7) == 0) {
         seterr(err, errlen, "that is a Pond invite: join it with the + under the Ponds");

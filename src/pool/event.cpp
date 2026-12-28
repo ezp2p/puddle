@@ -236,8 +236,9 @@ std::string format_link(const Link &l)
     return s;
 }
 
-bool parse_link(const std::string &text, Link *out)
+bool parse_link(const std::string &given, Link *out)
 {
+    const std::string text = given.find("://") == std::string::npos ? "pool://" + given : given; /* may be left off */
     if (text.size() > 8192 || text.compare(0, 7, "pool://") != 0)
         return false;
     size_t q = text.find('?');

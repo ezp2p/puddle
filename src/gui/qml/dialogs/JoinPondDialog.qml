@@ -14,7 +14,8 @@ Dialog {
     required property var chats
     readonly property var ponds: chats.ponds
     readonly property var pools: chats.pools
-    readonly property bool poolLink: link.text.trim().startsWith("pool://")
+    // the scheme may be left off: a Pool's invite is the one that names a pool
+    readonly property bool poolLink: link.text.trim().startsWith("pool://") || (link.text.indexOf("://") < 0 && /[?&]pool=/.test(link.text))
     readonly property bool busy: ponds.joining || pools.joining
 
     // the entry form, while the Pond asks for one: {intro, questions}; and where the application stands
@@ -81,7 +82,7 @@ Dialog {
             objectName: "pondLink"
             visible: dlg.stage === "link"
             Layout.fillWidth: true
-            placeholderText: "pond://… or pool://…"
+            placeholderText: qsTr("The invite you were given")
             onAccepted: dlg.join()
             FieldMenu {}
         }
