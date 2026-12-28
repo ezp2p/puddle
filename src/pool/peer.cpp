@@ -664,6 +664,16 @@ std::string Peer::invite(const std::string &pool, int64_t lifetime_ms, int uses)
     return l.invite_sig.empty() ? "" : format_link(l);
 }
 
+bool Peer::may_invite(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    Remote self;
+    if (!h || !h->replica->seeder(me_.id, &self))
+        return false;
+    return h->replica->state().members.find(me_.id)->second.auth;
+}
+
 int Peer::join(const std::string &link, std::string *pool, std::string *why)
 {
     Link l;

@@ -316,11 +316,21 @@ void Pools::create(const QString &name)
 
 void Pools::join(const QString &link)
 {
+    sendJoin(QJsonObject{ { "link", link.trimmed() } });
+}
+
+void Pools::joinWithPassphrase(const QString &address, const QString &passphrase)
+{
+    sendJoin(QJsonObject{ { "address", address.trimmed() }, { "passphrase", passphrase.trimmed() } });
+}
+
+void Pools::sendJoin(const QJsonObject &body)
+{
     if (joining_)
         return;
     joining_ = true;
     emit joiningChanged();
-    api_->post(QStringLiteral("/api/v1/pools/join"), QJsonObject{ { "link", link.trimmed() } }, [this](int status, const QJsonDocument &doc) {
+    api_->post(QStringLiteral("/api/v1/pools/join"), body, [this](int status, const QJsonDocument &doc) {
         joining_ = false;
         emit joiningChanged();
         const QString code = doc.object().value("error").toString();
@@ -331,6 +341,8 @@ void Pools::join(const QString &link)
         }
         emit joinFailed(status == 0 || status == 404                  ? unavailable(status)
                         : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. Paste all of it.")
+                        : code == QLatin1String("bad_address")        ? tr("That isn't an address. Give it as host or host:port.")
+                        : code == QLatin1String("wrong_passphrase")   ? tr("That passphrase or code didn't work there. Check it and the address.")
                         : code == QLatin1String("unreachable")        ? tr("Nobody sharing that Pool can be reached right now.")
                         : code == QLatin1String("already_joined")     ? tr("You are already in this Pool.")
                                                                       : tr("That invite doesn't work any more. Ask for a new one."));
@@ -369,6 +381,21 @@ void Pools::invite()
             emit inviteMade(doc.object().value("link").toString());
         else
             emit failed(tr("Only an admin who is sharing the Pool can make an invite."));
+    });
+}
+
+void Pools::setPassphrase(const QString &passphrase)
+{
+    post(base() + "/passphrase", QJsonObject{ { "passphrase", passphrase.trimmed() } }, tr("The passphrase could not be changed."));
+}
+
+void Pools::makeCode()
+{
+    api_->post(base() + "/passphrase", QJsonObject{ { "generate", true } }, [this](int status, const QJsonDocument &doc) {
+        if (status == 200)
+            emit codeMade(doc.object().value("code").toString());
+        else
+            emit failed(tr("Only an admin who is sharing the Pool can make a code."));
     });
 }
 

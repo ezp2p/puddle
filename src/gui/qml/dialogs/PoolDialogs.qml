@@ -12,7 +12,7 @@ Item {
     required property var chats
     readonly property var pools: chats.pools
 
-    function showInvite(link) { inviteLink.text = link; invite.open() }
+    function showInvite(link) { inviteLink.text = link; newPassphrase.text = ""; code.text = ""; invite.open() }
     function askAddress() { address.text = ""; addressDialog.open(); address.forceActiveFocus() }
     function newChannel() { named.ask(qsTr("New channel"), "", name => root.pools.createChannel(name)) }
     function rename() { named.ask(qsTr("Rename Pool"), pools.currentName, name => root.pools.rename(name)) }
@@ -35,7 +35,49 @@ Item {
             spacing: 8
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Good for a week. Anyone holding it can join and read the Pool, so send it only to those you mean to.") }
             TextField { id: inviteLink; objectName: "poolInviteLink"; Layout.fillWidth: true; readOnly: true; selectByMouse: true }
+
+            // or without the long link: the address and something short to type (spec/15)
+            Label {
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                wrapMode: Text.Wrap
+                text: qsTr("Or give them the address %1 with a passphrase of yours, or a code that works once.").arg(inviteLink.text.replace(/^pool:\/\//, "").split("?")[0])
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField {
+                    id: newPassphrase
+                    objectName: "poolPassphrase"
+                    Layout.fillWidth: true
+                    placeholderText: root.pools.hasPassphrase ? qsTr("A passphrase is set") : qsTr("A passphrase")
+                    onAccepted: if (text.trim() !== "") setPassphrase.clicked()
+                }
+                Button {
+                    id: setPassphrase
+                    objectName: "setPoolPassphrase"
+                    text: qsTr("Set")
+                    enabled: newPassphrase.text.trim() !== ""
+                    onClicked: { root.pools.setPassphrase(newPassphrase.text); newPassphrase.text = "" }
+                }
+                Button {
+                    objectName: "removePoolPassphrase"
+                    visible: root.pools.hasPassphrase
+                    text: qsTr("Remove")
+                    onClicked: { root.pools.setPassphrase(""); code.text = "" }
+                }
+            }
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; opacity: 0.75; text: qsTr("Anyone who knows the passphrase and the address can join, so avoid one that is easy to guess.") }
+            RowLayout {
+                Layout.fillWidth: true
+                Button { objectName: "makePoolCode"; text: qsTr("Make a one-time code"); onClicked: root.pools.makeCode() }
+                TextField { id: code; objectName: "poolCode"; Layout.fillWidth: true; visible: text !== ""; readOnly: true; selectByMouse: true }
+            }
         }
+    }
+
+    Connections {
+        target: root.pools
+        function onCodeMade(made) { code.text = made }
     }
 
     Dialog {

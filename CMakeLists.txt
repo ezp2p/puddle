@@ -107,6 +107,7 @@ add_library(puddle_pool STATIC
   src/pool/crypt.cpp
   src/pool/event.cpp
   src/pool/files.cpp
+  src/pool/joining.cpp
   src/pool/peer.cpp
   src/pool/replica.cpp)
 target_link_libraries(puddle_pool PUBLIC puddle_storage)

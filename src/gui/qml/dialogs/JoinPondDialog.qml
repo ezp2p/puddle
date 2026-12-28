@@ -17,6 +17,9 @@ Dialog {
     // the scheme may be left off: a Pool's invite is the one that names a pool
     readonly property bool poolLink: link.text.trim().startsWith("pool://") || (link.text.indexOf("://") < 0 && /[?&]pool=/.test(link.text))
     readonly property bool busy: ponds.joining || pools.joining
+    // a bare address has no invite in it: a Pool lets in whoever also gives its passphrase or a code
+    readonly property bool bareAddress: link.text.trim() !== "" && link.text.indexOf("?") < 0
+    readonly property bool byPassphrase: bareAddress && passphrase.text.trim() !== ""
 
     // the entry form, while the Pond asks for one: {intro, questions}; and where the application stands
     property var form: null
@@ -25,11 +28,12 @@ Dialog {
     property var answers: ({})
     property string problem: ""
 
-    function show(invite) { link.text = invite || ""; stage = "link"; form = null; answers = ({}); problem = ""; poolName.text = ""; open(); link.forceActiveFocus() }
+    function show(invite) { link.text = invite || ""; passphrase.text = ""; stage = "link"; form = null; answers = ({}); problem = ""; poolName.text = ""; open(); link.forceActiveFocus() }
     function join() {
         if (link.text.trim() === "" || busy) return
         problem = ""
-        if (poolLink) pools.join(link.text)
+        if (byPassphrase) pools.joinWithPassphrase(link.text, passphrase.text)
+        else if (poolLink) pools.join(link.text)
         else ponds.join(link.text, appearAs.profile)
     }
     function createPool() { if (poolName.text.trim() !== "") { problem = ""; pools.create(poolName.text) } }
@@ -82,13 +86,22 @@ Dialog {
             objectName: "pondLink"
             visible: dlg.stage === "link"
             Layout.fillWidth: true
-            placeholderText: qsTr("The invite you were given")
+            placeholderText: qsTr("The invite you were given, or an address")
             onAccepted: dlg.join()
             FieldMenu {}
         }
-        AppearAs { id: appearAs; visible: dlg.stage === "link" && !dlg.poolLink; chats: dlg.chats; Layout.fillWidth: true }
+        TextField {
+            id: passphrase
+            objectName: "joinPassphrase"
+            visible: dlg.stage === "link" && dlg.bareAddress
+            Layout.fillWidth: true
+            placeholderText: qsTr("A Pool's passphrase or code")
+            onAccepted: dlg.join()
+            FieldMenu {}
+        }
+        AppearAs { id: appearAs; visible: dlg.stage === "link" && !dlg.poolLink && !dlg.byPassphrase; chats: dlg.chats; Layout.fillWidth: true }
         Label {
-            visible: dlg.stage === "link" && dlg.poolLink
+            visible: dlg.stage === "link" && (dlg.poolLink || dlg.byPassphrase)
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             opacity: 0.75

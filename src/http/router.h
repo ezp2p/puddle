@@ -44,7 +44,8 @@ extern "C" {
 typedef enum {
     PUDDLE_AUTH_OWNER, PUDDLE_AUTH_PEER, PUDDLE_AUTH_CHAIN, PUDDLE_AUTH_CHAIN_OPEN, PUDDLE_AUTH_CHAIN_ANON,
     PUDDLE_AUTH_LOCAL, PUDDLE_AUTH_DEVICE, PUDDLE_AUTH_PAIR,
-    PUDDLE_AUTH_SELF, PUDDLE_AUTH_POOL, PUDDLE_AUTH_POOL_JOIN
+    PUDDLE_AUTH_SELF, PUDDLE_AUTH_POOL, PUDDLE_AUTH_POOL_JOIN,
+    PUDDLE_AUTH_ANYONE /* a stranger, unsigned: joining with a passphrase, whose handler proves what it must */
 } puddle_auth_kind;
 
 /* An answer that is a file, not JSON: a handler fills this, with `data` (malloc'd; the router sends and frees it) or with an

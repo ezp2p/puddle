@@ -226,17 +226,19 @@ paths:
   /api/v1/pools/join:
     post:
       tags: [pools]
-      summary: Join with a pool:// link
+      summary: Join with a pool:// link, or an address and a passphrase or one-time code (spec/15)
       requestBody:
         content:
           application/json:
             schema:
               type: object
-              required: [link]
               properties:
                 link: { type: string }
+                address: { type: string, description: "host[:port] of a seeding admin, used with passphrase instead of link" }
+                passphrase: { type: string }
       responses:
         "200": { description: "{id}" }
+        "409": { description: "wrong_passphrase (also: none set there), invite_refused or already_joined" }
   /api/v1/pools/{pool}:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -245,6 +247,24 @@ paths:
       summary: "One Pool: me (our id), founders, channels, members (founder, auth), pool nodes (never a member's address)"
       responses:
         "200": { description: OK }
+  /api/v1/pools/{pool}/passphrase:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Let people join with the address and a passphrase. The owner must be an Auth Puddle and seed
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                passphrase: { type: string, description: "Replaces the Pool's passphrase; empty takes it and unused codes away" }
+                generate: { type: boolean, description: "Instead, make a code good once, for a week" }
+      responses:
+        "200": { description: "{code}, when generate" }
+        "204": { description: Set or removed }
+        "409": { description: Not an admin who seeds }
   /api/v1/pools/{pool}/invite:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }

@@ -1,7 +1,10 @@
 #include "api/api.h"
 #include "api/request.hpp"
+#include "core/account.h"
 #include "core/devsync.h"
 #include "core/link.h"
+#include "http/client.h"
+#include "pool/joining.hpp"
 #include "pool/peer.hpp"
 #include "storage/files.h"
 
@@ -76,6 +79,32 @@ static int list_pools(const puddle_call *c, puddle_jw *)
     return answer(c, "{\"pools\":[" + out + "]}");
 }
 
+static puddle_account *account(const puddle_call *c)
+{
+    puddle_account *a = puddle_account_of(c->ctx->storage);
+    if (!a)
+        throw Error::internal();
+    return a;
+}
+
+static bool has_passphrase(const puddle_call *c, const std::string &pool)
+{
+    struct Find {
+        const std::string &pool;
+        bool found = false;
+    } find{ pool };
+    puddle_account_each(
+        account(c), "join",
+        [](void *user, const char *, const char *json, size_t len) {
+            Find *f = (Find *)user;
+            pool::JoinRecord r;
+            f->found = pool::parse_join_record(std::string(json, len), &r) && r.pool == f->pool && r.hint.empty();
+            return f->found ? 1 : 0;
+        },
+        &find);
+    return find.found;
+}
+
 static int get_pool(const puddle_call *c, puddle_jw *)
 {
     std::string out;
@@ -95,6 +124,7 @@ static int get_pool(const puddle_call *c, puddle_jw *)
         out = summary(peer(c), r);
         out.pop_back();
         out += std::string(",\"keep_files\":") + flag(peer(c).keeps_files(r.id()));
+        out += std::string(",\"passphrase\":") + flag(has_passphrase(c, r.id()));
         std::string founders;
         for (const std::string &id : s.founders)
             founders += (founders.empty() ? "\"" : ",\"") + id + "\"";
@@ -127,12 +157,56 @@ static int create_pool(const puddle_call *c, puddle_jw *)
     return answer(c, "{\"id\":\"" + id + "\"}");
 }
 
-/* {"link": "pool://..."} */
+/* one POST of a join by passphrase; the answer, or "" if they would not give one */
+static std::string ask(const puddle_call *c, const puddle_address &at, const char *target, const std::string &body)
+{
+    puddle_net_opts o = {};
+    o.unsigned_request = 1; /* who is asking is nobody's business until the passphrase holds */
+    puddle_net_reply r = {};
+    puddle_net_request(&at, "POST", target, body.data(), body.size(), c->ctx->identity, "", &o, &r);
+    std::string out;
+    if (r.result == PUDDLE_NET_OK && r.status == 200 && r.body)
+        out.assign(r.body, r.body_len);
+    bool answered = r.result == PUDDLE_NET_OK;
+    puddle_net_reply_free(&r);
+    if (!answered)
+        throw Error(502, "unreachable");
+    return out;
+}
+
+static std::string trimmed(std::string s)
+{
+    size_t a = s.find_first_not_of(" \t\r\n"), z = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, z - a + 1);
+}
+
+/* The invite behind an address and a passphrase (spec/15). A wrong passphrase and a place with none look the same. */
+static std::string invite_from(const puddle_call *c, const std::string &address, const std::string &passphrase)
+{
+    puddle_address at;
+    std::string text = trimmed(address);
+    if (text.rfind("pool://", 0) == 0)
+        text.erase(0, 7);
+    if (puddle_address_parse(text.c_str(), &at) != 0)
+        throw Error(400, "bad_address");
+    pool::JoinClient client;
+    std::string start, finish, link;
+    if (!client.begin(trimmed(passphrase), &start))
+        throw Error::internal();
+    if (!client.answer(ask(c, at, "/join/v1/start", start), &finish) ||
+        !client.invite(ask(c, at, "/join/v1/finish", finish), &link))
+        throw Error(409, "wrong_passphrase");
+    return link;
+}
+
+/* {"link": "pool://..."}, or {"address": "host[:port]", "passphrase"} */
 static int join_pool(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
     std::string id, why;
-    if (peer(c).join(b.string("link", 8192), &id, &why) != 0) {
+    peer(c);
+    std::string link = b.has("link") ? b.string("link", 8192) : invite_from(c, b.string("address", 600), b.string("passphrase", 600));
+    if (peer(c).join(link, &id, &why) != 0) {
         if (why == "bad_link")
             throw Error(400, "bad_link");
         if (why == "offline")
@@ -140,6 +214,66 @@ static int join_pool(const puddle_call *c, puddle_jw *)
         throw Error(409, why == "already_joined" ? "already_joined" : "invite_refused");
     }
     return answer(c, "{\"id\":\"" + id + "\"}");
+}
+
+static void drop_join_records(const puddle_call *c, const std::string &pool, bool codes)
+{
+    struct Find {
+        std::string pool;
+        bool codes;
+        std::vector<std::string> ids;
+    } find{ pool, codes, {} };
+    puddle_account_each(
+        account(c), "join",
+        [](void *user, const char *key, const char *json, size_t len) {
+            Find *f = (Find *)user;
+            pool::JoinRecord r;
+            if (pool::parse_join_record(std::string(json, len), &r) && r.pool == f->pool && !r.hint.empty() == f->codes)
+                f->ids.push_back(key);
+            return 0;
+        },
+        &find);
+    for (const std::string &id : find.ids)
+        puddle_account_remove(account(c), "join", id.c_str());
+}
+
+static void keep_join_record(const puddle_call *c, const std::string &id, const std::string &passphrase, pool::JoinRecord r)
+{
+    if (!pool::join_password(passphrase, &r.w))
+        throw Error::internal();
+    std::string text = pool::join_record_text(r);
+    if (puddle_account_put(account(c), "join", id.c_str(), text.data(), text.size()) != 0)
+        throw Error::internal();
+}
+
+/* {"passphrase": "..."} sets the Pool's passphrase ("" takes it away); {"generate": true} makes a code good once, for a week.
+ * Only who could make an invite may: they seed the Pool and are an Auth Puddle. */
+static int passphrase(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    pool::JoinRecord r;
+    r.pool = puddle_param(c, "pool");
+    look(c, [](Replica &) {});
+    if (b.has("generate")) {
+        did(peer(c).may_invite(r.pool));
+        std::string code = pool::join_code();
+        if (code.empty())
+            throw Error::internal();
+        r.once = true;
+        r.hint = pool::join_hint(code);
+        r.expires = puddle_ctx_now_ms(c->ctx) + 7LL * 24 * 3600 * 1000;
+        keep_join_record(c, pool::random_hex(16), code, r);
+        return answer(c, "{\"code\":\"" + code + "\"}");
+    }
+    std::string phrase = trimmed(b.string("passphrase", 600));
+    if (phrase.empty()) {
+        drop_join_records(c, r.pool, false);
+        drop_join_records(c, r.pool, true);
+        return 204;
+    }
+    did(peer(c).may_invite(r.pool));
+    keep_join_record(c, r.pool, phrase, r);
+    return 204;
 }
 
 /* {"expires_in": seconds, 0 never (a week if not said), "uses": how many may join with it, 0 any (if not said)} */
@@ -430,6 +564,7 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", "/api/v1/pools/join", PUDDLE_AUTH_OWNER, 16384, join_pool, NULL },
     { "GET", POOL, PUDDLE_AUTH_OWNER, 0, get_pool, NULL },
     { "POST", POOL "/invite", PUDDLE_AUTH_OWNER, 1024, invite, NULL },
+    { "POST", POOL "/passphrase", PUDDLE_AUTH_OWNER, 4096, passphrase, NULL },
     { "POST", POOL "/seed", PUDDLE_AUTH_OWNER, 1024, seed, NULL },
     { "POST", POOL "/rename", PUDDLE_AUTH_OWNER, 4096, rename_pool, NULL },
     { "POST", POOL "/keep_files", PUDDLE_AUTH_OWNER, 1024, keep_files, NULL },

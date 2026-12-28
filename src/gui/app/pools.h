@@ -30,6 +30,7 @@ class Pools : public QObject {
     Q_PROPERTY(bool isFounder READ isFounder NOTIFY infoChanged)
     Q_PROPERTY(bool seeding READ seeding NOTIFY infoChanged)
     Q_PROPERTY(bool keepFiles READ keepFiles NOTIFY infoChanged)
+    Q_PROPERTY(bool hasPassphrase READ hasPassphrase NOTIFY infoChanged) // one lets people in (spec/15)
     Q_PROPERTY(QString channel READ channel NOTIFY channelChanged)
     Q_PROPERTY(QString channelName READ channelName NOTIFY channelChanged)
     Q_PROPERTY(bool hasOlder READ hasOlder NOTIFY hasOlderChanged)
@@ -49,6 +50,7 @@ public:
     bool isFounder() const { return info_.value("founders").toArray().contains(myId()); }
     bool seeding() const { return info_.value("seeding").toBool(); }
     bool keepFiles() const { return info_.value("keep_files").toBool(); }
+    bool hasPassphrase() const { return info_.value("passphrase").toBool(); }
     QString channel() const { return channel_; }
     QString channelName() const { return channelName_; }
     bool hasOlder() const { return hasOlder_; }
@@ -67,6 +69,9 @@ public:
     Q_INVOKABLE void close();
     Q_INVOKABLE void create(const QString &name); // joined(id) once made
     Q_INVOKABLE void join(const QString &link);   // joined(id), or joinFailed(why)
+    Q_INVOKABLE void joinWithPassphrase(const QString &address, const QString &passphrase); // as join
+    Q_INVOKABLE void setPassphrase(const QString &passphrase); // "" takes it (and unused codes) away
+    Q_INVOKABLE void makeCode();                               // codeMade(code), good once
     Q_INVOKABLE void leave();
     Q_INVOKABLE void invite();                    // inviteMade(link); needs us to seed
     Q_INVOKABLE void setSeeding(bool on, const QString &address = QString()); // needAddress() when we have none to give
@@ -91,10 +96,12 @@ signals:
     void joined(const QString &poolId);
     void joinFailed(const QString &why);
     void inviteMade(const QString &link);
+    void codeMade(const QString &code);
     void needAddress();
     void failed(const QString &what);
 
 private:
+    void sendJoin(const QJsonObject &body);
     QString base() const; // "/api/v1/pools/<current>"
     void post(const QString &path, const QJsonObject &body, const QString &failure);
     void refreshList();

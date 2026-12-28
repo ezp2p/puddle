@@ -372,6 +372,17 @@ int main(int argc, char **argv)
         CHECK(until([&] { return find("poolInviteDialog") != nullptr || find("poolInviteLink") != nullptr; }, 5000));
         const QString link = invite.value(0).value(0).toString();
         CHECK(link.startsWith("pool://"));
+        /* a passphrase and a one-time code, from the same place */
+        QSignalSpy codes(pa, &Pools::codeMade);
+        CHECK(clickName("makePoolCode"));
+        CHECK(until([&] { return codes.count() == 1 && codes.value(0).value(0).toString().size() == 14; }, 10000));
+        find("poolPassphrase")->setProperty("text", "purple ducks");
+        CHECK(clickName("setPoolPassphrase"));
+        CHECK(until([&] { return pa->hasPassphrase(); }, 10000));
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            QTest::qWait(500);
+            win->grabWindow().save(shot + "-passphrase.png");
+        }
         key(Qt::Key_Escape);
 
         QSignalSpy joined(pb, &Pools::joined);

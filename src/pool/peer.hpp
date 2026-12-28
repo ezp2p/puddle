@@ -63,6 +63,7 @@ public:
                        const std::string &first_channel = "general");
     /* A link that invites, through this peer (which must be seeding). "" if we are not an Auth Puddle or don't seed. */
     std::string invite(const std::string &pool, int64_t lifetime_ms, int uses);
+    bool may_invite(const std::string &pool); /* we seed it and are an Auth Puddle */
     /* Join through the link's seeder. 0, or -1 with why. */
     int join(const std::string &link, std::string *pool, std::string *why);
     /* A node: hold this Pool, listed in it by node.add, finding it through `seeder`. */

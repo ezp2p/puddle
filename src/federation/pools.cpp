@@ -2,7 +2,9 @@
 
 #include "base/json.h"
 #include "base/seal.h"
+#include "core/account.h"
 #include "http/client.h"
+#include "pool/joining.hpp"
 #include "pool/peer.hpp"
 
 #include <atomic>
@@ -43,9 +45,12 @@ struct Net : puddle::pool::Transport {
 };
 
 struct Pools {
+    ~Pools() { puddle_bucket_free(join_bucket); }
     Net net;
     std::unique_ptr<Peer> peer;
     Key key{};
+    puddle::pool::JoinServer joins;
+    puddle_bucket *join_bucket = puddle_bucket_new(0.1, 10); /* each attempt is a guess: few of them */
     explicit Pools(puddle_ctx *ctx) : net(ctx) {}
 };
 
@@ -95,6 +100,69 @@ int join_key(puddle_ctx *ctx, const unsigned char *body, size_t len, const char 
     return 1;
 }
 
+/* the passphrases and codes that can let someone in now: of Pools we administer and share */
+puddle::pool::JoinServer::Records join_records(puddle_ctx *ctx)
+{
+    struct All {
+        Peer *peer;
+        puddle::pool::JoinServer::Records out;
+    } all{ peer_of(ctx), {} };
+    puddle_account *a = puddle_account_of(ctx->storage);
+    if (!a)
+        return {};
+    puddle_account_each(
+        a, "join",
+        [](void *user, const char *key, const char *json, size_t len) {
+            All *all = (All *)user;
+            puddle::pool::JoinRecord r;
+            if (puddle::pool::parse_join_record(std::string(json, len), &r) && all->peer->may_invite(r.pool))
+                all->out.push_back({ key, r });
+            return 0;
+        },
+        &all);
+    return all.out;
+}
+
+/* POST /join/v1/{start,finish}: anyone may ask; with nothing to offer it is a route that isn't there (pool/joining.hpp) */
+int join_serve(const puddle_call *call, puddle_jw *)
+{
+    puddle_ctx *ctx = call->ctx;
+    Pools *p;
+    {
+        std::lock_guard<std::mutex> hold(g_mu);
+        auto it = g_pools.find(ctx);
+        if (it == g_pools.end())
+            return 404;
+        p = it->second.get();
+    }
+    std::string body((const char *)call->body, call->body_len), reply;
+    int64_t now = puddle_ctx_now_ms(ctx);
+    if (!strcmp(call->req->path, "/join/v1/start")) {
+        puddle::pool::JoinServer::Records records = join_records(ctx);
+        if (records.empty() || !puddle_bucket_take(p->join_bucket, now))
+            return 404;
+        reply = p->joins.start(body, records, now);
+    } else {
+        reply = p->joins.finish(body, now, [ctx](const std::string &id, const puddle::pool::JoinRecord &r) {
+            /* for one person, today */
+            std::string link = peer_of(ctx)->invite(r.pool, 24LL * 3600 * 1000, 1);
+            if (!link.empty() && r.once)
+                puddle_account_remove(puddle_account_of(ctx->storage), "join", id.c_str());
+            return link;
+        });
+    }
+    if (reply.empty())
+        return 404;
+    unsigned char *data = (unsigned char *)malloc(reply.size());
+    if (!data)
+        return 500;
+    memcpy(data, reply.data(), reply.size());
+    call->blob->data = data;
+    call->blob->len = reply.size();
+    snprintf(call->blob->mime, sizeof call->blob->mime, "application/json");
+    return 200;
+}
+
 int serve(const puddle_call *call, puddle_jw *)
 {
     static const char prefix[] = "/pool/v1/";
@@ -142,6 +210,8 @@ void run(puddle_ctx *ctx, Worker *w)
 } // namespace
 
 extern "C" const puddle_route puddle_pool_routes[] = {
+    { "POST", "/join/v1/start", PUDDLE_AUTH_ANYONE, 4096, join_serve, NULL },
+    { "POST", "/join/v1/finish", PUDDLE_AUTH_ANYONE, 4096, join_serve, NULL },
     { "POST", "/pool/v1/{pool:id}/join", PUDDLE_AUTH_POOL_JOIN, 128 * 1024, serve, join_key },
     { "GET", "/pool/v1/{pool:id}/summary", PUDDLE_AUTH_POOL, 0, serve, NULL },
     { "GET", "/pool/v1/{pool:id}/logs/{log:id}", PUDDLE_AUTH_POOL, 0, serve, NULL },
