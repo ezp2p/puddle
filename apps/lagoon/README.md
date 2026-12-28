@@ -1,18 +1,53 @@
 # lagoon
 
-A dedicated seed node for [Pools](https://www.ezp2p.org/wiki/pools/): a headless daemon that keeps a Pool's content
-and serves it to members, so that their own Puddles are spared. The protocol calls this a **pool node**. It holds no
-Pool keys, so it can't read the names, messages or files it carries.
+A dedicated seed for [Pools](https://www.ezp2p.org/wiki/pools/): a headless daemon, run on a server, that keeps a Pool's
+content and serves it to members, so that the Pool stays available while their own computers are off. The protocol calls
+this a **pool node**.
 
-**Not built yet.** There is no code here to run. The open design questions are in the
-[issues](https://github.com/ezp2p/lagoon/issues).
+It is **blind**: it holds no Pool key, so it can't read the names, messages or files it carries. It does see what anyone
+holding a Pool's events sees: who the members are, who wrote when and in which channel, sizes and addresses.
 
-## Docs
+A Lagoon is owned by one Puddle, which registers it, says which Pools it holds and asks how it is doing
+([protocol](https://www.ezp2p.org/wiki/protocol/lagoon/)). Puddle never runs it: it is a program of its own.
 
-On the website wiki:
+**Early.** The Puddle side is still being built
+([ezp2p/puddle#221](https://github.com/ezp2p/puddle/issues/221)).
 
-- [Protocol: Pools](https://www.ezp2p.org/wiki/protocol/pools/): how members' Puddles and pool nodes sync a Pool
-- [Pool decisions](https://www.ezp2p.org/wiki/decisions/pools/)
+## With Docker
+
+```sh
+git clone https://github.com/ezp2p/lagoon && cd lagoon
+LAGOON_ADDRESS=lagoon.example.org:8450 docker compose up -d
+docker compose exec lagoon lagoond --link     # the lagoon:// link: give it to your Puddle
+```
+
+It needs its own address and an open TCP port. It makes a self-signed certificate; nothing checks it, since everything it
+carries is sealed to keys.
+
+## Commands
+
+| | |
+|---|---|
+| `lagoond` | run it |
+| `lagoond --link` | a one-time link to register it with your Puddle; an older one stops working |
+| `lagoond --status` | its id and which Puddle owns it |
+| `lagoond --release` | forget its owner, so another Puddle can register it |
+
+Settings are in [`lagoon.yaml.example`](lagoon.yaml.example), or the environment.
+
+## Build and test
+
+Needs CMake, a C++20 compiler, OpenSSL 3 and libyaml. The Pool code, storage and HTTPS are Puddle's, built from the
+submodule `third_party/puddle`.
+
+```sh
+git clone --recurse-submodules https://github.com/ezp2p/lagoon && cd lagoon
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
+ctest --test-dir build
+```
+
+A change to what is kept in the data folder reads every older form and adds a fixture: `tests/lagoon_test.cpp`,
+"upgrades".
 
 ## Contributing
 

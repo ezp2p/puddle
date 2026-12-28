@@ -1,0 +1,16 @@
+# A Lagoon (README.md, "With Docker"):
+#
+#   LAGOON_ADDRESS=lagoon.example.org:8450 docker compose up -d
+#   docker compose exec lagoon lagoond --link     # the lagoon:// link to give your Puddle
+services:
+  lagoon:
+    image: ghcr.io/ezp2p/lagoon:${LAGOON_TAG:-dev}
+    restart: unless-stopped
+    environment:
+      LAGOON_ADDRESS: ${LAGOON_ADDRESS:?set LAGOON_ADDRESS, host and port as others reach this Lagoon}
+    ports:
+      - "8450:8450"
+    volumes:
+      - lagoon:/data
+volumes:
+  lagoon:
