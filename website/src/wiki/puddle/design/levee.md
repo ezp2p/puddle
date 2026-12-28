@@ -17,7 +17,7 @@ Built 2026-11-21. Decided with the owner:
 | Joining | `leveectl join` on the Levee makes a `levee://` link, good once; the owner pastes it in Settings, "Levee". |
 | Live or mailbox | Both: requests pass straight through while the Puddle is attached; the one-way ones are spooled while it is not, with a custody receipt to the sender. |
 | What goes out | Everything, through the Levee: nobody the Puddle talks to learns its home address. |
-| Strangers | The Levee knows the Puddle's friends and phones (`peers`, sealed to it) and refuses anyone else, except first contacts (a stream request, a phone pairing), which are rate-limited. |
+| Strangers | The Levee knows the Puddle's friends and phones (`peers`, sealed to it) and refuses anyone else, except first contacts (a stream request, a phone pairing, joining a Pool by its link), which are rate-limited. Members of Pools the Puddle seeds are let in for the Pool routes only. |
 | Files | Left at the Levee, sealed under a key only the message carries, until each friend has fetched them; then deleted. Asking again is answered by putting it there again. |
 | Calls | Through a TURN relay on the Levee, in the first build. Its UDP ports are published directly, beside the proxy. |
 | Pond voice | Through the relay too, by default, so Ponds don't learn the Puddle's address; the owner may send it straight to the Pond instead (shorter, but the Pond sees the address). |
@@ -110,11 +110,33 @@ How it is built:
 Levee's `tests/e2e_test.cpp` runs it end to end: a message from Bob given up on while Alice is away, Bob told, Alice
 told, and the message sent again once she is back.
 
+## Pools
+
+A Puddle behind a Levee can be in a Pool, and seed one. The Levee stays blind: it holds no Pool key, passes the requests
+on to the Puddle, and keeps nothing of the Pool's.
+
+- **Going out** needs nothing of its own: Pool requests go through `send` like any other.
+- **Coming in.** A Pool's members are mostly not the owner's friends. While the Puddle seeds a Pool, what it sends to
+  `/levee/v1/peers` also has `"pool": [{id, chain}]`, its members. The Levee lets those in for `/pool/v1/...` and nothing
+  else: no streams, files or call relay. `POST /pool/v1/{pool}/join` is a first contact. The Puddle sends the new list
+  before it answers a join, since the newcomer's next request follows at once.
+- **What the Levee learns:** the ids and public keys of the members of the Pools its Puddle seeds. Not the Pool, its
+  name or anything said in it.
+- **While the Puddle is off** nothing of a Pool is held for it: members get it from the other seeders, and it catches up
+  when it is back.
+- **Changes take up to 40 seconds** to reach the Levee (someone who joined through another seeder, or seeding just
+  turned on), the length of one wait on the inbox. The other side just tries again.
+- **Older versions:** an older Levee ignores `pool`, so a newer Puddle behind it can join and post but not seed until the
+  Levee is updated.
+
+Not yet: a Levee that seeds by itself (holding a blind copy, so a Pool stays available while its members are off), and
+pool nodes calling a Puddle behind a Levee (they have keys, not chains).
+
 ## Tests
 
 The Levee repository's `tests/e2e_test.cpp` runs a real `puddled` behind a real `leveed` and befriends another: joining,
 talking both ways, a call through the relay, a message taken while the Puddle is away and handed over when it is back, one the
-Levee gave up on (both sides told, and sent again), a file fetched from the Levee while its sender is off, and leaving. Puddle's `ui_test` checks the Settings section, and `outbox_test` what is
+Levee gave up on (both sides told, and sent again), a file fetched from the Levee while its sender is off, a Pool seeded behind it and one joined from behind it, and leaving. Puddle's `ui_test` checks the Settings section, and `outbox_test` what is
 remembered of a custody receipt and what a notice that the Levee gave up does.
 
 ## Not yet

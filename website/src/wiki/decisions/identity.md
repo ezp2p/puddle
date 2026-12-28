@@ -81,12 +81,15 @@ wire, [sealing](/wiki/decisions/streams/) now covers every body.
 
 ### Is it the same identity everywhere?
 
-**Decided:** yes. A Puddle shows a different profile in each place (a friend, each group, each Pond), but it is the
-same Puddle with the same user id. Someone who shares two places with you can see both profiles, and nobody is told
+**Decided:** yes. A Puddle shows a different profile in each place (a friend, each group, each Pond or Pool), but it is
+the same Puddle with the same user id. A Pool has no identities or signing keys of its own. Someone who shares two places with you can see both profiles, and nobody is told
 when two of your profiles meet.
 
 **Why:** profiles are about how you present yourself, not about hiding who you are. Someone who wants two identities
 that can't be linked runs two Puddles. Several identities in one Puddle is ezp2p/puddle#91.
+
+This is a known privacy risk for some people ([threat model](/wiki/about/threat-model/)), weighed and accepted as part
+of the design. It is open to discussion in a [GitHub issue](https://github.com/ezp2p/puddle/issues).
 
 ### Which profile does a place see?
 

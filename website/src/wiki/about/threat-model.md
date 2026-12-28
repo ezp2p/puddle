@@ -29,6 +29,11 @@ It also does not protect you from:
 - **The people you talk to.** They can keep, copy and pass on what you send them.
 - **Being seen to communicate.** Whoever carries your traffic can see who you talk to, when and how much. Friends you
   connect to directly learn your network address.
+- **Being recognised from one place to another.** You have one user id everywhere: with friends, in groups, and in every
+  Pond and Pool. People who share two of those places with you, or compare notes, can tell it is you, even if you show
+  them different profiles. If that is a risk for you, run a separate Puddle for what must not be linked. This is
+  [a choice we made](/wiki/decisions/identity/), and you can argue with it in a
+  [GitHub issue](https://github.com/ezp2p/puddle/issues).
 - **A stolen key**, until you change your keys. Someone who also recorded your traffic could open it.
 
 The stronger protections we thought about, and why we left them out, are in

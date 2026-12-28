@@ -134,6 +134,22 @@ The link names one seeder, by address, signing key and sealing key (both base32)
 The joiner sends `{chain, event, sig}` with its `member.join` to `POST /pool/v1/<pool>/join`. **Any** seeder can admit
 them: the Auth Puddle need not be online.
 
+An event whose `type` a peer doesn't know, from a member, is kept, passed on and named in `seen` like any
+other, and changes nothing there: it is from a newer build ([upgrades](/wiki/puddle/design/upgrades/)).
+
+## Changing keys
+
+A member who rolls their keys publishes, in the admin log:
+
+1. `member.sealed` (`chain`, `ids`: at most 300 per event, as many events as it takes): every message and `redact` of
+   theirs, in every channel, that an earlier key signed.
+2. `member.keys` (`chain`, `strict: 1`), signed with the newest key. It follows the lists through `seen`, so nobody holds it
+   without them.
+
+Once it is held, of what an earlier key of theirs signed: an admin event counts only if `member.keys` follows it, a message
+or `redact` only if listed, and an invite only for a join it follows. Times are not consulted. `member.keys` without
+`strict` (from before this) changes nothing about old keys.
+
 ## Routes
 
 Every request is signed and sealed, and every answer to an admitted caller carries a receipt (parts 02 and 09). Only
@@ -146,6 +162,7 @@ seeders answer. Anyone who is not a member or a listed node gets `404`, the remo
 | `GET /pool/v1/{pool}/logs/{log}` | `{days: [{day, hash}]}`; `day` is `ts / 86400000` |
 | `POST /pool/v1/{pool}/events/pull` | `{log, day, have}` to `{events, more, want}`; `have` and `want` are the first 16 hex of ids |
 | `POST /pool/v1/{pool}/events/push` | `{events: [{event, sig}]}`, at most 100 |
+| `POST /pool/v1/{pool}/bad` | `{blob, n}` or `{event}`: what you sent didn't check out. A hint: the peer checks its own copy |
 | `GET /pool/v1/{pool}/files/{blob}` | a file's manifest |
 | `GET /pool/v1/{pool}/files/{blob}/{n}` | one sealed chunk, `application/octet-stream` |
 | `POST /pool/v1/{pool}/files/{blob}` | offer a file (the manifest), answered by `{want: [n]}` |
@@ -162,7 +179,20 @@ A day's hash is the SHA-256 of its event ids, sorted, each followed by `\n`. A l
   pulls the days that differ. What the other side lacks, it asks for in `want` and is pushed. A lost push needs no queue.
 - **Several at once.** A peer that doesn't seed shares the days it is missing among up to 3 seeders. A damaged or forged
   event fails its signature and is taken from someone else.
+- **Catching up.** Each peer takes the days it lacks in an order of its own, so those catching up together hold different
+  ones and can serve each other. A seeder with a channel it holds nothing of asks several seeders.
+- **Bad data.** A seeder checks a chunk against the manifest before serving it, and drops and refetches one that fails.
 - **Choosing.** Members go to pool nodes before members' Puddles, stay with one, and move when it stops answering.
+
+## What is kept
+
+A peer keeps only what an honest Puddle could have written:
+
+- An admin event, if what it follows includes what made its sender a member (`member.join`, or `pool.create`), and, for a
+  kind only an Auth Puddle may write, what made them one (`auth.add`, `founder.add`, `pool.create`). A `member.join` needs
+  its inviter to have been one. This depends only on the events themselves, so every peer agrees. A kind a peer doesn't
+  know needs membership only.
+- A message or `redact`, if its sender was a member at its time. Otherwise it is set aside and may be offered again.
 
 ## What is passed on
 
@@ -191,8 +221,8 @@ The message lists them in the clear as `blobs: [{id, size}]`; name, type, size a
 
 - Nothing yet needs a founder's signature but `founder.add`, and founders don't sign a statement of the Pool's current
   state: a peer that is shown only part of the log can't tell that it is behind.
-- Profiles; voice; roles and permissions; partial history and a disk cap; rate limits; seeding from behind a Levee;
-  upgrades between versions.
+- Profiles; voice; roles and permissions; partial history and a disk cap; rate limits; a Levee that seeds by
+  itself (a Puddle behind a Levee can seed: see the Levee design); upgrades between versions.
 - No forward secrecy within a key: whoever gets a Pool key reads all it covers, and everything older.
 - A key changes only once an Auth Puddle is online after a removal. Until then messages use the old one, which the removed
   member holds (though no seeder will serve them).
