@@ -362,12 +362,27 @@ int main(int argc, char **argv)
         key(Qt::Key_Return);
         CHECK(until([&] { return said(pa, "is this thing on"); }, 10000));
 
-        /* an invite needs us to be sharing it */
+        /* an invite needs us to be seeding it: turned on in Pool Settings, which the name's menu leads to */
+        CHECK(clickName("poolHeader"));
+        CHECK(clickName("poolSeedingItem"));
+        CHECK(until([&] { return find("poolSeedSwitch") != nullptr; }, 5000));
         CHECK(clickName("poolSeedSwitch"));
         CHECK(until([&] { return pa->seeding(); }, 10000));
-        QSignalSpy invite(pa, &Pools::inviteMade);
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            until([] { return false; }, 500);
+            win->grabWindow().save(shot + "-pool-seeding.png");
+        }
+        CHECK(clickName("poolSection_overview"));
+        CHECK(until([&] { return find("poolNameSetting") != nullptr; }, 5000));
+        CHECK(clickName("closePoolSettings"));
+        CHECK(until([&] { return find("poolSeedSwitch") == nullptr; }, 5000));
         CHECK(clickName("poolHeader"));
-        CHECK(clickName("poolInvite"));
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            until([] { return false; }, 500);
+            win->grabWindow().save(shot + "-pool-menu.png");
+        }
+        QSignalSpy invite(pa, &Pools::inviteMade);
+        CHECK(clickName("poolInvite")); /* the menu is still down */
         CHECK(until([&] { return invite.count() == 1; }, 10000));
         CHECK(until([&] { return find("poolInviteDialog") != nullptr || find("poolInviteLink") != nullptr; }, 5000));
         const QString link = invite.value(0).value(0).toString();

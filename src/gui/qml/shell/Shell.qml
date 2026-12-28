@@ -562,7 +562,8 @@ Pane {
                 chats: shell.chats
                 onInviteRequested: shell.pools.invite()
                 onNewChannelRequested: poolDialogs.newChannel()
-                onRenameRequested: poolDialogs.rename()
+                onSettingsRequested: section => poolSettings.show(section)
+                onAppSettingsRequested: shell.openLog()
                 onAboutRequested: poolDialogs.about()
                 onLeaveRequested: leaveConfirm.ask(qsTr("Leave %1?").arg(shell.pools.currentName),
                                                    qsTr("You will need a new invite to join again. What your Puddle kept of it is forgotten."),
@@ -674,6 +675,7 @@ Pane {
     JoinPondDialog { id: joinPondDialog; chats: shell.chats }
     PondSettings { id: pondSettings; chats: shell.chats }
     PoolDialogs { id: poolDialogs; chats: shell.chats }
+    PoolSettings { id: poolSettings; chats: shell.chats }
 
     ProfileCard {
         id: profileCard

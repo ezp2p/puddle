@@ -392,6 +392,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/dialogs/PoolDialogs.qml
         src/gui/qml/shell/PoolMembers.qml
         src/gui/qml/shell/PoolSidebar.qml
+        src/gui/qml/shell/PoolSettings.qml
         src/gui/qml/chat/PoolPage.qml
         src/gui/qml/dialogs/TrustPondDialog.qml
         src/gui/qml/dialogs/HandOverDialog.qml

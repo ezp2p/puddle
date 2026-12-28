@@ -5,7 +5,8 @@ import "../components"
 import "../theme"
 
 // The left-hand list while a Pool is open, laid out as a Pond's (PondSidebar.qml): its name, which drops down the Pool's menu,
-// then its channels, and at the foot whether this Puddle shares it.
+// then its channels, and you at the foot. Its settings, seeding
+// among them, are in PoolSettings.qml.
 Rectangle {
     id: bar
 
@@ -15,7 +16,8 @@ Rectangle {
     readonly property var pools: chats.pools
     signal inviteRequested()
     signal newChannelRequested()
-    signal renameRequested()
+    signal settingsRequested(string section)
+    signal appSettingsRequested()
     signal aboutRequested()
     signal leaveRequested()
 
@@ -70,24 +72,23 @@ Rectangle {
                         onActivated: { dropdown.close(); bar.inviteRequested() }
                     }
                     PondMenuRow {
+                        objectName: "poolSettingsItem"
+                        label: qsTr("Pool Settings")
+                        glyph: "settings"
+                        onActivated: { dropdown.close(); bar.settingsRequested(bar.pools.isAuth ? "overview" : "seeding") }
+                    }
+                    PondMenuRow {
+                        objectName: "poolSeedingItem"
+                        label: bar.pools.seeding ? qsTr("Seeding: on") : qsTr("Seeding: off")
+                        glyph: "download"
+                        onActivated: { dropdown.close(); bar.settingsRequested("seeding") }
+                    }
+                    PondMenuRow {
                         objectName: "poolNewChannel"
                         visible: bar.pools.isAuth
                         label: qsTr("New channel")
                         glyph: "plus"
                         onActivated: { dropdown.close(); bar.newChannelRequested() }
-                    }
-                    PondMenuRow {
-                        objectName: "poolRename"
-                        visible: bar.pools.isAuth
-                        label: qsTr("Rename Pool")
-                        glyph: "pencil"
-                        onActivated: { dropdown.close(); bar.renameRequested() }
-                    }
-                    PondMenuRow {
-                        objectName: "poolKeepFiles"
-                        label: bar.pools.keepFiles ? qsTr("Stop keeping every file") : qsTr("Keep every file")
-                        glyph: "download"
-                        onActivated: { dropdown.close(); bar.pools.setKeepFiles(!bar.pools.keepFiles) }
                     }
                     PondMenuRow {
                         objectName: "poolCopyMyId"
@@ -155,34 +156,28 @@ Rectangle {
             }
         }
 
-        // whether this Puddle is one the others get the Pool from
-        Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
-        RowLayout {
+        // you, and the app's Settings, as at the foot of a Pond's list
+        Rectangle {
+            objectName: "poolSelf"
             Layout.fillWidth: true
-            Layout.margins: 12
-            spacing: 8
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Label { text: qsTr("Share this Pool"); font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    font.pixelSize: 11
-                    opacity: 0.65
-                    text: bar.pools.seeding ? qsTr("Others can fetch it from your Puddle, and see its address.")
-                                            : qsTr("Off: your Puddle only fetches from others.")
+            implicitHeight: 56
+            color: "transparent"
+            Rectangle { width: parent.width; height: 1; color: Theme.hairline }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
+                Avatar { chats: bar.chats; name: bar.chats.myName; hash: bar.chats.myAvatar; size: 32 }
+                Label { textFormat: Text.PlainText; text: bar.chats.myName !== "" ? bar.chats.myName : qsTr("You"); font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                ToolButton {
+                    objectName: "poolAppSettingsButton"
+                    icon.source: Theme.icon("settings"); icon.width: Theme.iconSize; icon.height: Theme.iconSize
+                    display: AbstractButton.IconOnly
+                    Accessible.name: qsTr("Settings")
+                    ToolTip.text: qsTr("Settings"); ToolTip.visible: hovered
+                    onClicked: bar.appSettingsRequested()
                 }
-            }
-            Switch {
-                objectName: "poolSeedSwitch"
-                checked: bar.pools.seeding
-                enabled: bar.pools.isMember
-                onClicked: {
-                    bar.pools.setSeeding(checked)
-                    checked = Qt.binding(() => bar.pools.seeding) // it says what is so, not what was asked
-                }
-                Accessible.name: qsTr("Share this Pool")
             }
         }
     }
