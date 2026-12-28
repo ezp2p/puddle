@@ -138,6 +138,10 @@ struct puddle_ctx {
     /* a file sent from behind a Levee has been fetched whole from `sender`'s Levee: tell it (spec/06) */
     void (*levee_file_fetched)(struct puddle_ctx *ctx, const char *sender, const char *file);
     void *pond_dms_worker;                 /* what sends and fetches them (federation/pond_dms.h); NULL = none */
+    /* Pools (the wiki's protocol/pools): a puddle::pool::Peer (pool/peer.hpp); NULL = none */
+    void *pools;
+    void *pools_worker;                    /* what keeps them up to date (federation/pools.h); NULL = not running */
+    puddle_peer_key_fn pool_key;           /* POOL routes: the key of a member or node of a Pool we hold; `user` is the context */
     puddle_replay *replay;                 /* one nonce memory for the whole Puddle */
     puddle_bucket *anon_bucket;            /* work done for strangers before they are authenticated; NULL = unlimited */
     puddle_keyed *access_limit;            /* requests for a stream, per requester; NULL = unlimited */

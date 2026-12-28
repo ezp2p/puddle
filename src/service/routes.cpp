@@ -9,6 +9,7 @@
 #include "federation/keysync.h"
 #include "federation/messages.h"
 #include "federation/own.h"
+#include "federation/pools.h"
 #include "federation/profiles_api.h"
 
 #include <stdlib.h>
@@ -30,6 +31,8 @@ const puddle_route *puddle_all_routes(size_t *count)
             { puddle_file_api_routes, &puddle_file_api_routes_count },
             { puddle_pond_api_routes, &puddle_pond_api_routes_count },
             { puddle_device_routes, &puddle_device_routes_count },
+            { puddle_pool_api_routes, &puddle_pool_api_routes_count },
+            { puddle_pool_routes, &puddle_pool_routes_count },
             { puddle_levee_routes, &puddle_levee_routes_count },
             { puddle_inbound_routes, &puddle_inbound_routes_count },
             { puddle_message_routes, &puddle_message_routes_count },

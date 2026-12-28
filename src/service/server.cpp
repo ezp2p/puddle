@@ -43,6 +43,7 @@
 #include "federation/sender.h"
 #include "core/ponds.h"
 #include "federation/ponds.h"
+#include "federation/pools.h"
 #include "federation/calls.h"
 #include "wire/wireprofile.h"
 
@@ -456,6 +457,7 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
         seterr(err, errlen, "cannot keep this device's id");
         goto fail;
     }
+    puddle_pools_open(&s->ctx);
     s->router = (puddle_router){ .ctx = &s->ctx };
     s->router.routes = puddle_all_routes(&s->router.count);
     {
@@ -573,7 +575,8 @@ void puddle_server_destroy(puddle_server *s)
     puddle_roll_slot_free(s->roll_slot);
     puddle_pond_followers_stop(s->ctx.pond_followers); /* if it ran and was not stopped */
     puddle_pdm_stop(&s->ctx);
-    puddle_levee_worker_stop(&s->ctx);
+    puddle_levee_worker_stop(&s->ctx); /* before the Pools, which it asks who may call */
+    puddle_pools_close(&s->ctx);       /* before the store and storage it keeps through */
     puddle_calls_stop(s->ctx.calls);
     puddle_ponds_close(s->ponds);
     puddle_transfers_close(s->transfers); /* stops its worker, which uses the streams and the files */
@@ -731,6 +734,7 @@ int puddle_server_run(puddle_server *s)
         puddle_log(PUDDLE_LOG_ERROR, "cannot start the outbox; nothing will be sent to other Puddles");
     s->ctx.pond_followers = puddle_pond_followers_start(&s->ctx);
     puddle_pdm_start(&s->ctx);
+    puddle_pools_start(&s->ctx);
     puddle_levee_worker_start(&s->ctx, &s->router); /* attached to our Levee, if we are behind one */
     /* copying from the owner's other devices (federation/own.h), once a minute, on a thread of its own */
     std::mutex own_mu;
@@ -836,6 +840,7 @@ int puddle_server_run(puddle_server *s)
     puddle_pond_followers_stop(s->ctx.pond_followers); /* ends their requests that are waiting on the Ponds */
     s->ctx.pond_followers = NULL;
     puddle_pdm_stop(&s->ctx);
+    puddle_pools_stop(&s->ctx);
     {
         std::lock_guard<std::mutex> g(own_mu);
         own_stop = true;

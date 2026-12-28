@@ -33,6 +33,7 @@ tags:
   - { name: conversations, description: DMs and groups alike, and their messages }
   - { name: groups, description: Group chats }
   - { name: ponds, description: "Community servers the owner is in: their channels and messages, through this Puddle (docs/ponds.md)" }
+  - { name: pools, description: "Pools the owner is in: peer-to-peer communities (the wiki's protocol/pools)" }
   - { name: identity, description: This Puddle's keys }
   - { name: profiles, description: "The owner's profiles: files beside puddle.yaml, each shown only where the owner chooses (docs/profiles.md)" }
   - { name: invites, description: Links that are accepted automatically }
@@ -116,6 +117,303 @@ paths:
       parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { allOf: [{ $ref: "page.yaml" }, { properties: { items: { items: { $ref: "objects/stream.yaml" } } } }] } } } }
+  /api/v1/pools:
+    get:
+      tags: [pools]
+      summary: The Pools the owner is in
+      responses:
+        "200": { description: "{pools: [{id, name, member, auth, seeding}]}" }
+  /api/v1/pools/create:
+    post:
+      tags: [pools]
+      summary: Make a Pool; the owner and anyone named with them are its founders
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                founders:
+                  type: array
+                  items: { type: string }
+                  description: "User ids. Each is a founder once they join; more can be added later"
+      responses:
+        "200": { description: "{id}" }
+  /api/v1/pools/join:
+    post:
+      tags: [pools]
+      summary: Join with a pool:// link
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [link]
+              properties:
+                link: { type: string }
+      responses:
+        "200": { description: "{id}" }
+  /api/v1/pools/{pool}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: "One Pool: me (our id), founders, channels, members (founder, auth), pool nodes (never a member's address)"
+      responses:
+        "200": { description: OK }
+  /api/v1/pools/{pool}/invite:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: A pool:// link. The owner must be an Auth Puddle and seed
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_in: { type: integer, description: "Seconds; 0 never; a week if absent" }
+                uses: { type: integer, description: "0 or absent: any number" }
+      responses:
+        "200": { description: "{link}" }
+  /api/v1/pools/{pool}/members/{member}/add_founder:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Founder: make another, who has joined or not yet. It can't be taken back"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/rename:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: rename the Pool, or a channel"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                channel: { type: string }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/keep_files:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Keep every file of this Pool, not only those opened (Auth Puddles do unless told not to)"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/files/fetch:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Fetch a file of a message and put it with our own files"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message, blob]
+              properties:
+                message: { type: string }
+                blob: { type: string }
+      responses:
+        "200": { description: "{state: fetching} (ask again) or {state: here, file}, read from /api/v1/files/{file}/content" }
+  /api/v1/pools/{pool}/seed:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Start or stop seeding this Pool
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+                address: { type: string, description: "host:port; else what the Puddle advertises" }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/leave:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Leave, and forget the Pool. The last founder of a Pool with other members can't (409 last_founder)"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/channels/create:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: add a channel"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/channels/{channel}/messages:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: The newest 100 messages
+      responses:
+        "200": { description: "{messages: [{id, sender, ts, body, ref, files: [{blob, name, mime, size, here}]}]}; {locked: true} in place of the words for one we hold no key for" }
+  /api/v1/pools/{pool}/channels/{channel}/messages/before/{message}:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+      - { name: message, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: The 100 messages before one
+      responses:
+        "200": { description: "As .../messages; empty when there are none, or that message isn't in the channel" }
+  /api/v1/pools/{pool}/channels/{channel}/send:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Send a message
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, description: "May be left out with files" }
+                ref: { type: string }
+                files:
+                  type: array
+                  items: { type: object, description: "{id of a finished upload, name, mime}" }
+      responses:
+        "200": { description: "{id}" }
+  /api/v1/pools/{pool}/channels/{channel}/delete_message:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Delete your own message, or any as an Auth Puddle
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/members/{member}/remove:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: remove a member"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/members/{member}/ban:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: ban a member"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/members/{member}/unban:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: lift a ban"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/members/{member}/add_auth:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: make a member an Auth Puddle"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/members/{member}/remove_auth:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: member, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: stop a member being an Auth Puddle"
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/nodes/add:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: list a dedicated pool node"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, seal, address]
+              properties:
+                key: { type: string, description: "Ed25519, base64" }
+                seal: { type: string, description: "X25519, base64" }
+                address: { type: string }
+      responses:
+        "200": { description: "{id}" }
+  /api/v1/pools/{pool}/nodes/remove:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: unlist a pool node"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node]
+              properties:
+                node: { type: string }
+      responses:
+        "204": { description: Done }
   /api/v1/streams/request:
     post:
       tags: [streams]

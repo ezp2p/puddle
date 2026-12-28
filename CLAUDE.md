@@ -19,6 +19,9 @@ Use these terms the way the owner does, in code, docs and conversation.
 - **Pond**: a Discord-style community server (channels, many members). Runs as its own daemon on
   a different code base (`../pond`, MariaDB); it is not a Puddle. A Puddle joins one with a `pond://` invite and follows it
   (`docs/ponds.md`); the app talks only to its own Puddle. Text channels, with files, so far.
+- **Pool**: a Pond without a server (ezp2p/puddle#52): channels held and synced by its members' Puddles. An **Auth Puddle**
+  administers it; a **seeder** is a member who opted in to keep its content and serve it (only seeders show an address); a
+  **pool node** is a daemon that only seeds (not written yet; it holds no Pool keys). Wiki: `protocol/pools`.
 - **Levee**: a relay a Puddle can sit behind (`ezp2p/levee`; the Puddle's side is the wiki's `puddle/design/levee`). It runs on a server with a public
   address; the Puddle connects out to it, needs no open ports, and sends and receives everything through it. It holds
   what arrives while the Puddle is offline, and decrypts and signs nothing. Not a normal user service: a headless daemon
@@ -45,6 +48,18 @@ or looks like it conflicts with this list, ask rather than guess.
   else, with the verb in the path (`dm/delete`, `user/unblock`). No PUT, PATCH, DELETE or HEAD in
   the specs.
 
+## Upgrades
+
+Nobody recreates a Pool or a Pond to update. Every release, dev builds included, opens what the one before it wrote and
+goes on working in the same Pools and Ponds as those still on it (the wiki's `puddle/design/upgrades`).
+
+- Changing a format (the data folder, a Pool's record or events, the Pool routes, the Pond database or protocol) means: a
+  way up from every earlier version, and a line in the table on that wiki page.
+- The data folder: `storage/migrate.h`. Pools: `tests/fixtures/pools/` holds data earlier builds wrote, which `pools_test`
+  must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its `db.cpp`.
+- Events and Pool records are never rewritten (they are signed): new code reads old ones, and an event of a kind a build
+  doesn't know is kept and passed on.
+
 ## Where things are
 
 - The Puddle is C++20 (C-callable headers), in layers under `src/`; every include names its folder (`"core/identity.h"`).
@@ -53,6 +68,8 @@ or looks like it conflicts with this list, ask rather than guess.
   Stream, Conversation, Message, Group), `http/` (TLS, server, router, client), `api/` (owner routes),
   `federation/` (stream routes), `service/` (the assembled Puddle, and `puddled`'s `main`). The plan for
   finishing the layering is at the end of the wiki's `puddle/design/cpp-port`
+- `src/pool/`: Pools (events, one Pool's state and logs, gossip and sync). Uses only `storage/`, `base/`, `platform/` and
+  libpuddle-proto, so the pool node can be built on it; `federation/pools.cpp` puts it on the wire, `api/pools.cpp` is the owner's
 - `src/service/`: `puddled`, the headless Puddle
 - `src/gui/`: `Puddle`, the desktop app (Qt Quick): `app/` is the C++ behind the window, `qml/` the screens by topic, `qml/theme/Theme.qml` every colour and size; see `src/gui/README.md`
 - `api/openapi.yaml`: API for phone clients and the desktop app. `api/federation.yaml`: streams.
@@ -76,3 +93,7 @@ or looks like it conflicts with this list, ask rather than guess.
 - `third_party/protocol`: the protocol repository as a submodule; its `lib/` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
 - `.github/workflows/build.yml`: every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them. See the wiki's `puddle/releases`
 - `Dockerfile`, `dist/docker-entrypoint.sh`: the `puddled` image, published to ghcr by `.github/workflows/docker.yml` (`:dev` on a push to dev, the version on a release tag); see the wiki's `puddle/docker`. `compose.yaml` (with `.env.example`) is the quick start for running one; `compose.test.yaml` is two Puddles for testing only
+
+## Branches
+
+- `master` takes pull requests only from `dev` or `hotpatch/*`. Ordinary work branches off `dev` and goes back into it.

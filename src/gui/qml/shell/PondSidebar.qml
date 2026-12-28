@@ -139,12 +139,32 @@ Rectangle {
                     }
                     Rectangle { width: parent.width; height: 9; color: "transparent"; Rectangle { anchors.centerIn: parent; width: parent.width - 12; height: 1; color: Theme.hairline } }
                     PondMenuRow {
+                        objectName: "aboutPond"
+                        label: qsTr("About this Pond")
+                        glyph: "file-text"
+                        onActivated: { dropdown.close(); aboutPond.open() }
+                    }
+                    PondMenuRow {
                         objectName: "leavePond"
                         label: qsTr("Leave Pond")
                         glyph: "x"
                         danger: true
                         onActivated: { dropdown.close(); bar.leaveRequested() }
                     }
+                }
+            }
+            Dialog {
+                id: aboutPond
+                title: bar.ponds.currentName
+                anchors.centerIn: Overlay.overlay
+                modal: true
+                width: Math.min(380, Overlay.overlay ? Overlay.overlay.width - 24 : 380)
+                footer: DialogButtonBox { Button { text: qsTr("Close"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole } }
+                ColumnLayout {
+                    width: aboutPond.availableWidth
+                    spacing: 8
+                    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("This is a Pond: a community server that keeps its channels.") }
+                    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: bar.ponds.currentDescription !== ""; text: bar.ponds.currentDescription; opacity: 0.75 }
                 }
             }
             Menu {

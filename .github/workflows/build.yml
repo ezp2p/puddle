@@ -288,14 +288,29 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev')
+    # also when a job above didn't succeed: the first step below says whether that stops the release
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev') }}
     needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    concurrency:   # one dev-build at a time; a newer one waits rather than racing it
-      group: release-${{ github.ref_type == 'tag' && github.ref_name || 'dev-build' }}
+      actions: read
+    concurrency:   # one dev build per branch at a time; a newer one waits rather than racing it
+      group: release-${{ github.ref_type == 'tag' && github.ref_name || format('{0}-build', github.ref_name) }}
     steps:
+      # A tag needs every job. A dev build goes out without one only if GitHub never found it a machine (it ran no step, as
+      # happens with Apple silicon runners); a job that ran and failed, or timed out, still stops it.
+      - name: Check what didn't succeed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+            | select($tag or ((.steps // []) | length) > 0) | .name' jobs.json > failed
+          if [ -s failed ]; then echo "Not releasing. Failed: $(tr '\n' ' ' < failed)"; exit 1; fi
+          jq -r '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+            | "::warning::\(.name) never got a machine: released without it"' jobs.json
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -319,19 +334,22 @@ jobs:
         if: github.ref == 'refs/heads/dev'
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+          BUILD: ${{ github.ref_name }}-build
+          TITLE: Dev build
         run: |
           cd out
           sha256sum * > SHA256SUMS
           SHORT="${GITHUB_SHA::7}"
           cat > ../notes.md <<EOF
-          The newest build of \`dev\`: commit [\`$SHORT\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), built $(date -u '+%Y-%m-%d %H:%M UTC').
-          Untested beyond the automated tests, and replaced by the next push to \`dev\`. It doesn't update itself: download it again for a newer one.
+          The newest build of \`$BRANCH\`: commit [\`$SHORT\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), built $(date -u '+%Y-%m-%d %H:%M UTC').
+          Untested beyond the automated tests, and replaced by the next push to \`$BRANCH\`. It doesn't update itself: download it again for a newer one.
 
           - **Windows**: \`Puddle-…-windows-x64.zip\`. Unzip it anywhere and run \`Puddle.exe\`. Windows may say it "protected your PC": *More info* → *Run anyway* (the build isn't signed).
           - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (it isn't notarized).
           - **Linux**: \`Puddle-…-linux-x86_64.AppImage\`. \`chmod +x\` it and run it.
           - **Linux servers**: \`puddled-…\` is the Puddle without a window (\`puddled.service\` inside runs it under systemd --user).
           EOF
-          gh release delete dev-build --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create dev-build --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Dev build ($SHORT)" --notes-file ../notes.md *
+          gh release delete "$BUILD" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$BUILD" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "$TITLE ($SHORT)" --notes-file ../notes.md *
