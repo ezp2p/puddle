@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -111,8 +112,9 @@ std::map<std::string, std::string> profiles_here(puddle_ctx *ctx)
     std::map<std::string, std::string> out;
     if (!ctx->profiles)
         return out;
-    std::vector<char[PUDDLE_PROFILE_ID_MAX + 1]> ids(puddle_profiles_ids(ctx->profiles, NULL, 0));
-    size_t n = std::min(ids.size(), puddle_profiles_ids(ctx->profiles, ids.data(), ids.size()));
+    size_t room = puddle_profiles_ids(ctx->profiles, NULL, 0);
+    auto ids = std::make_unique<char[][PUDDLE_PROFILE_ID_MAX + 1]>(room); /* a vector can't hold arrays everywhere */
+    size_t n = std::min(room, puddle_profiles_ids(ctx->profiles, ids.get(), room));
     for (size_t i = 0; i < n; i++) {
         char *yaml;
         puddle_profile p;
