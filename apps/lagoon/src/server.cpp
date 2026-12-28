@@ -45,7 +45,10 @@ bool Server::start(const Config &cfg, std::string *err)
 {
     char why[300] = "";
     tls_ = puddle_tls_context(cfg.data_dir.c_str(), why, sizeof why);
-    if (!tls_ || puddle_sock_listen(cfg.listen.c_str(), cfg.port, &listener_, why, sizeof why) != 0 ||
+    /* "::" is both families where the machine has IPv6; one without it at all gets IPv4 */
+    bool bound = tls_ && (puddle_sock_listen(cfg.listen.c_str(), cfg.port, &listener_, why, sizeof why) == 0 ||
+                          (cfg.listen == "::" && puddle_sock_listen("0.0.0.0", cfg.port, &listener_, why, sizeof why) == 0));
+    if (!bound ||
         puddle_waker_open(&stop_) != 0) {
         *err = why[0] ? why : "cannot set up the listener";
         return false;
