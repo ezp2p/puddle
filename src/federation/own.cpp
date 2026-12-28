@@ -5,11 +5,13 @@
 #include "base/json.h"
 #include "base/log.h"
 #include "core/account.h"
+#include "core/devices.h"
 #include "core/devsync.h"
 #include "core/levee.h"
 #include "core/link.h"
 #include "events/message.h"
 #include "federation/files.h"
+#include "federation/own_mirror.h"
 #include "storage/files.h"
 #include "http/client.h"
 
@@ -205,6 +207,7 @@ int index_post(const puddle_call *call, puddle_jw *w)
         return puddle_fail(w, 400, "bad_request");
     std::string device = str_member(body, call->body_len, "device"), since = str_member(body, call->body_len, "since");
     remember(ctx, device, (int)int_member(body, call->body_len, "history"));
+    puddle_own_publish(ctx); /* profiles, Ponds and Pools, as records in the account log */
 
     std::string out = "{\"device\":" + quoted(ctx->device_id) + ",\"history\":" + std::to_string(ctx->config->history_days);
     puddle_levee_state lv;
@@ -249,7 +252,7 @@ int index_post(const puddle_call *call, puddle_jw *w)
         out += std::string(first ? "" : ",") + "{\"id\":\"" + id + "\",\"hash\":\"" + hash + "\"}";
         first = false;
     }
-    out += "]}";
+    out += "]," + puddle_own_pool_index(ctx) + "}";
     return answer(call, out);
 }
 
@@ -477,14 +480,14 @@ void pull_groups(puddle_ctx *ctx, const puddle_address &addr, const std::string 
 }
 
 /* the files our messages carry that they have and we don't, a bounded number of chunks at a time */
-void pull_files(puddle_ctx *ctx, const puddle_address &addr)
+int pull_files(puddle_ctx *ctx, const puddle_address &addr)
 {
     std::string reply, err;
     puddle_span list, item;
     size_t cur = 0;
     if (!ctx->files || !ask(ctx, addr, "/stream/v1/own/files", "{}", reply, err) ||
         puddle_json_member(reply.data(), reply.size(), "files", &list) != 0)
-        return;
+        return PULL_CHUNKS;
     int budget = PULL_CHUNKS;
     while (budget > 0 && puddle_json_array_next(list, &cur, &item) == 1) {
         char id[PUDDLE_FILE_ID_LEN + 1];
@@ -514,6 +517,7 @@ void pull_files(puddle_ctx *ctx, const puddle_address &addr)
         }
         puddle_files_fetch_finish(ctx->files, id);
     }
+    return budget;
 }
 
 std::mutex pulling; /* one pull at a time */
@@ -536,6 +540,7 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
     remember(ctx, str_member(index.data(), index.size(), "device"), theirs);
 
     puddle_account *a = puddle_account_of(ctx->storage);
+    puddle_own_publish(ctx); /* what changed here, before what changed there arrives */
     std::vector<Day> mine = account_days(a);
     int added = 0;
     puddle_span list, item;
@@ -554,7 +559,11 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
         int n = puddle_account_merge(a, in.data(), in.size());
         if (n > 0) {
             added += n;
-            puddle_streams_reload(ctx->streams);
+            puddle_streams_reload(ctx->streams); /* each keeps a copy of its records, and would write it back over these */
+            if (ctx->assignments)
+                puddle_assignments_reload(ctx->assignments);
+            if (ctx->devices)
+                puddle_devices_reload(ctx->devices);
         }
     }
     pull_groups(ctx, link.address, index);
@@ -583,7 +592,13 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             });
         }
     }
-    pull_files(ctx, link.address);
+    const puddle_own_ask other = [&](const char *target, const std::string &body, std::string &out, bool binary) {
+        std::string why;
+        return ask(ctx, link.address, target, body, out, why, binary);
+    };
+    puddle_own_apply(ctx, other);
+    int left = pull_files(ctx, link.address);
+    puddle_own_pull_pools(ctx, index, other, left);
     if (added)
         puddle_log(PUDDLE_LOG_INFO, "own devices: copied %d new event%s", added, added == 1 ? "" : "s");
     return added;

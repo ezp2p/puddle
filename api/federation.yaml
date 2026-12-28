@@ -631,7 +631,7 @@ paths:
       summary: What another of your devices holds
       description: |
         Signed by the identity for itself (sender and recipient are your own id) and sealed to its key; anyone else
-        gets `404`. Sends `X-Puddle-Device`. Answers with `device`, `history`, `levee` (when behind one), a hash per day of the account log (`account`) and of each DM and group chat (`chats`), and a hash of each group's record (`groups`).
+        gets `404`. Sends `X-Puddle-Device`. Answers with `device`, `history`, `levee` (when behind one), a hash per day of the account log (`account`) and of each DM and group chat (`chats`), and a hash of each group's record (`groups`) and of each day of each Pool log (`pools`).
       requestBody:
         required: true
         content:
@@ -683,6 +683,92 @@ paths:
               type: object
               properties:
                 id: { type: string }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/media:
+    post:
+      tags: [own]
+      operationId: ownMedia
+      summary: A slice of a picture
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers up to 512 KiB of the picture, from `offset`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hash: { type: string }
+                offset: { type: integer }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/pool/events:
+    post:
+      tags: [own]
+      operationId: ownPoolEvents
+      summary: One day of a Pool's log
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers `{"events": [{"event", "sig"}], "next"}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                log: { type: string }
+                day: { type: integer }
+                offset: { type: integer }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/pool/files:
+    post:
+      tags: [own]
+      operationId: ownPoolFiles
+      summary: A Pool's files that are there whole
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. Answers `{"files": [blob]}`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+      responses:
+        "200": { description: See above }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Not there }
+
+  /stream/v1/own/pool/file:
+    post:
+      tags: [own]
+      operationId: ownPoolFile
+      summary: A Pool file's manifest, or one chunk
+      description: |
+        Signed and sealed like `/stream/v1/own/index`. The manifest without `chunk`, else that chunk.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: { type: string }
+                blob: { type: string }
+                chunk: { type: integer }
       responses:
         "200": { description: See above }
         "400": { $ref: "#/components/responses/BadRequest" }

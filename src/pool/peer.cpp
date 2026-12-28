@@ -700,6 +700,68 @@ void Peer::forget(const std::string &pool)
         puddle_record_remove(storage_, COLLECTION, pool.c_str());
 }
 
+std::string Peer::export_record(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return "";
+    std::map<std::string, Remote> boot;
+    for (const Remote &r : h->boot)
+        boot[r.id] = r;
+    std::string rec = "{\"seeders\":[";
+    size_t n = 0;
+    for (const auto &[id, r] : boot)
+        rec += (n++ ? "," : "") + remote_json(r);
+    rec += "],\"keys\":[";
+    n = 0;
+    for (const auto &[kid, k] : h->keys)
+        rec += (n++ ? "," : "") + key_json(k);
+    return rec + "],\"keep\":" + std::to_string(h->keep) + "}";
+}
+
+bool Peer::adopt(const std::string &pool, const std::string &record)
+{
+    Lock hold(mu_);
+    if (!pp_id_valid(pool.c_str()))
+        return false;
+    Held &h = pools_[pool];
+    if (!h.replica)
+        h.replica = std::make_unique<Replica>(pool, store_);
+    std::string list;
+    if (json_get_raw(record, "seeders", &list))
+        for (const std::string &s : json_items(list)) {
+            Remote r;
+            if (remote_parse(s, &r) &&
+                std::none_of(h.boot.begin(), h.boot.end(), [&](const Remote &b) { return b.id == r.id; }))
+                h.boot.push_back(r);
+        }
+    if (json_get_raw(record, "keys", &list))
+        for (const std::string &s : json_items(list)) {
+            Key k;
+            if (s.size() > 2 && unb64_key(s.substr(1, s.size() - 2), &k))
+                h.keys[key_id(k)] = k;
+        }
+    int64_t keep = -1;
+    if (json_get_int(record, "keep", &keep) && keep >= 0)
+        h.keep = (int)keep;
+    h.next_sync = 0;
+    save(pool);
+    return true;
+}
+
+size_t Peer::copied(const std::string &pool, const std::vector<std::string> &items)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return 0;
+    size_t n = take_all(*h, items, me_.id, false);
+    if (n)
+        learn_keys(pool, *h);
+    return n;
+}
+
 void Peer::rolled(const Key &pub)
 {
     struct Out {

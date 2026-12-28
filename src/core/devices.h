@@ -62,6 +62,8 @@ typedef struct puddle_devices puddle_devices;
  * outlive it. NULL + `err` if it is damaged or cannot be read. */
 puddle_devices *puddle_devices_open(const char *data_dir, char *err, size_t errlen);
 puddle_devices *puddle_devices_open_with(puddle_storage *storage, char *err, size_t errlen);
+/* Read the list again: the account log has events from another device. 0 or -1. */
+int puddle_devices_reload(puddle_devices *d);
 void puddle_devices_close(puddle_devices *d);
 
 /* A new pairing secret, replacing any other; it lasts until `*expires_ms`. 0 or -1. */

@@ -1,5 +1,6 @@
 #include "api/api.h"
 #include "api/request.hpp"
+#include "core/devsync.h"
 #include "core/link.h"
 #include "pool/peer.hpp"
 #include "storage/files.h"
@@ -197,6 +198,7 @@ static int leave(const puddle_call *c, puddle_jw *)
     peer(c).act(id, "member.leave", "");
     peer(c).tick(); /* tell the seeders before letting go */
     peer(c).forget(id);
+    puddle_own_left(c->ctx->storage, "pool", id.c_str()); /* the owner's other devices leave it too */
     return 204;
 }
 

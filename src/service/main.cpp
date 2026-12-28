@@ -72,8 +72,8 @@ static void usage(FILE *out)
             "           (a first run from a terminal does this by itself and carries on)\n"
             "  --roll   change your keys: asks for your current recovery phrase, gives you a new one, and\n"
             "           retires the old. The Puddle must not be running.\n"
-            "  --pair   connect a phone, or the desktop app, to this Puddle while it runs: shows a pairing link\n"
-            "           to paste into the app, waits for it, and asks you to accept it once its six digits match\n"
+            "  --pair   add a device while this Puddle runs: shows a pairing link to paste into it, waits for it,\n"
+            "           and once its six digits match asks whether it is one of your Puddles or only uses this one\n"
             "  --accept DIGITS\n"
             "           accept the device that shows these six digits (when --pair couldn't ask: no terminal)\n"
             "  --backup FILE\n"
@@ -566,12 +566,15 @@ static int pair_device(const puddle_config *cfg)
     puddle_net_reply_free(&r);
     if (!link[0])
         return 1;
-    printf("\nPaste this into the app (\"Connect to my Puddle\", or a phone). It works once, for ten minutes:\n\n    %s\n\n", link);
+    printf("\nPaste this into the new device. On a computer that should be a Puddle of its own, choose \"Add this to my\n"
+           "Puddle\"; to only use this one, \"Connect to my Puddle\". It works once, for ten minutes:\n\n    %s\n\n", link);
     if (!puddle_console_interactive()) {
-        printf("Then accept the device with `puddled --accept <the six digits it shows>`.\n");
+        printf("Then, with the six digits the device shows:\n"
+               "    puddled --accept-own DIGITS   one of your Puddles: it gets your identity and a copy of everything\n"
+               "    puddled --accept DIGITS       a phone or app that only uses this Puddle\n");
         return 0;
     }
-    printf("Waiting for it... (Ctrl-C to stop; `puddled --accept DIGITS` accepts it later)\n");
+    printf("Waiting for it... (Ctrl-C to stop; `puddled --accept-own DIGITS` or `--accept DIGITS` accepts it later)\n");
     fflush(stdout);
     for (int waited = 0; waited < 10 * 60; waited += 2) {
         std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -586,18 +589,44 @@ static int pair_device(const puddle_config *cfg)
             char shown[8];
             show_check(d.check, shown);
             printf("\n\"%s\" wants to use this Puddle. It should show:  %s\n\n"
-                   "Accept it? Only if the app shows the same number. [y/N] ", d.name, shown);
-            fflush(stdout);
-            char answer[16] = "";
-            if (!fgets(answer, sizeof answer, stdin) || (answer[0] != 'y' && answer[0] != 'Y')) {
-                device_verb(cfg, d.id, "decline");
-                printf("Declined.\n");
-                return 1;
+                   "Only if it shows the same number, accept it:\n"
+                   "  1  as one of your Puddles: it gets your identity and a copy of everything\n"
+                   "  2  as a phone or app that only uses this Puddle\n"
+                   "Anything else declines it.\n",
+                   d.name, shown);
+            for (;;) {
+                printf("[1/2/N] ");
+                fflush(stdout);
+                char answer[16] = "";
+                if (!fgets(answer, sizeof answer, stdin) || (answer[0] != '1' && answer[0] != '2')) {
+                    device_verb(cfg, d.id, "decline");
+                    printf("Declined.\n");
+                    return 1;
+                }
+                if (answer[0] == '2') {
+                    if (device_verb(cfg, d.id, "accept") != 0)
+                        return 1;
+                    printf("Accepted. \"%s\" uses this Puddle now.\n", d.name);
+                    return 0;
+                }
+                puddle_net_reply r2;
+                char target[160];
+                snprintf(target, sizeof target, "/api/v1/devices/%s/accept", d.id);
+                puddle_owner_request(cfg, "POST", target, "{\"own\":true}", &r2);
+                const bool ok = r2.result == PUDDLE_NET_OK && r2.status / 100 == 2;
+                const bool levee = r2.status == 409 && r2.body && strstr(r2.body, "needs_levee");
+                if (!ok && !levee)
+                    fprintf(stderr, "puddled: %s\n", r2.result != PUDDLE_NET_OK ? r2.reason : r2.body ? r2.body : "it was refused");
+                puddle_net_reply_free(&r2);
+                if (ok) {
+                    printf("Allowed. \"%s\" is now being given your identity.\n", d.name);
+                    return 0;
+                }
+                if (!levee)
+                    return 1;
+                printf("More than one Puddle of yours needs a Levee, and this one isn't behind one yet. Join one first\n"
+                       "(`puddled --join-levee 'levee://…'`), then run `puddled --pair` again. Or choose 2.\n");
             }
-            if (device_verb(cfg, d.id, "accept") != 0)
-                return 1;
-            printf("Accepted. \"%s\" uses this Puddle now.\n", d.name);
-            return 0;
         }
     }
     printf("Nothing used the link in ten minutes, so it has expired. Run `puddled --pair` again for a new one.\n");

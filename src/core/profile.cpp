@@ -1,4 +1,5 @@
 #include "core/profile.h"
+#include "core/devsync.h"
 
 #include "platform/fsutil.h"
 #include "platform/paths.h"
@@ -1092,9 +1093,59 @@ int puddle_profiles_remove(puddle_profiles *p, const char *id)
             puddle_profile_free(&p->items[i]);
             p->items.erase(p->items.begin() + (long)i);
             write_sums_locked(p);
+            puddle_own_left(p->storage, "profile", id); /* the owner's other devices delete it too */
             return 0;
         }
     return 1;
+}
+
+int puddle_profiles_export(puddle_profiles *p, const char *id, char **yaml)
+{
+    std::lock_guard<std::mutex> hold(p->mu);
+    const puddle_profile *q = id ? find_locked(p, id) : NULL;
+    if (!q)
+        return 1;
+    *yaml = strdup(to_yaml(q).c_str());
+    return *yaml ? 0 : -1;
+}
+
+int puddle_profiles_import(puddle_profiles *p, const char *id, const char *yaml, char *err, size_t errlen)
+{
+    if (!puddle_profile_id_valid(id)) {
+        seterr(err, errlen, "not a profile id");
+        return -1;
+    }
+    std::lock_guard<std::mutex> hold(p->mu);
+    puddle_profile *have = find_locked(p, id);
+    if (!have && p->items.size() >= PUDDLE_MAX_PROFILES) {
+        seterr(err, errlen, "there can be at most %d profiles", PUDDLE_MAX_PROFILES);
+        return -1;
+    }
+    /* read as any profile file is, from beside where it will go */
+    std::string path = p->dir + "/" + id + ".incoming";
+    puddle_profile got;
+    if (puddle_mkdir_p(p->dir.c_str()) != 0 || puddle_write_file_atomic(p->dir.c_str(), path.c_str(), yaml, strlen(yaml)) != 0) {
+        seterr(err, errlen, "cannot write %s: %s", path.c_str(), strerror(errno));
+        return -1;
+    }
+    int rc = load_profile_file(p->storage, path.c_str(), id, &got, err, errlen);
+    puddle_remove_file(path.c_str());
+    if (rc != 0)
+        return -1;
+    if (write_file(p->dir, &got) != 0) {
+        seterr(err, errlen, "cannot write %s: %s", file_in(p->dir, id).c_str(), strerror(errno));
+        puddle_profile_free(&got);
+        return -1;
+    }
+    if (have) {
+        puddle_profile_free(have);
+        *have = got;
+    } else {
+        p->items.push_back(got);
+        sort_items(p);
+    }
+    write_sums_locked(p);
+    return 0;
 }
 
 int puddle_profiles_add_image(puddle_profiles *p, const unsigned char *data, size_t len, puddle_media *out, char *err, size_t errlen)
@@ -1246,6 +1297,13 @@ void puddle_assignments_close(puddle_assignments *a)
     free(a->items);
     puddle_storage_close(a->owned);
     delete a;
+}
+
+int puddle_assignments_reload(puddle_assignments *a)
+{
+    std::lock_guard<std::mutex> hold(a->mu);
+    a->n = 0;
+    return puddle_account_each(a->account, KIND, load_place, a) == 0 ? 0 : -1;
 }
 
 int puddle_assignments_get(puddle_assignments *a, const char *place, char out[PUDDLE_PROFILE_ID_MAX + 1])

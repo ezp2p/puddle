@@ -29,6 +29,19 @@ void puddle_history_since(int days, int64_t now_ms, char out[11]);
  * (n of them)? 1 if it or any other keeps all. */
 int puddle_history_covered(int mine, const int *others, size_t n);
 
+/* ---- what is kept as files of its own: profiles, Pond memberships and Pools (federation/own_mirror.h) ----
+ * Each is a record in the account log too, of kind "profile", "pond" or "pool". "Mirrored" notes, on this device only, what
+ * this device and the log last agreed on for one. */
+
+/* The owner deleted the profile, or left the Pond or Pool, here: say so in the log (kind "left", keyed "<kind>:<key>"), so
+ * the other devices do too. */
+void puddle_own_left(puddle_storage *st, const char *kind, const char *key);
+int puddle_own_has_left(puddle_storage *st, const char *kind, const char *key);
+void puddle_own_back(puddle_storage *st, const char *kind, const char *key); /* made or joined again */
+/* What was agreed last, into `out` (65 bytes). 0, or 1 if nothing was. */
+int puddle_own_mirrored(puddle_storage *st, const char *kind, const char *key, char out[65]);
+int puddle_own_set_mirrored(puddle_storage *st, const char *kind, const char *key, const char *hash); /* NULL forgets it */
+
 #ifdef __cplusplus
 }
 #endif
