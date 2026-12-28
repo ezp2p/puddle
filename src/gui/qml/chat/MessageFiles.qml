@@ -84,11 +84,15 @@ ColumnLayout {
                 property real progress: -1
                 Connections {
                     target: root.chats
-                    function onFileReady(id) { if (id === tile.f.id) tile.rev++ }
+                    function onFileReady(id) { if (id === tile.f.id || id === tile.f.thumb) tile.rev++ }
                     function onFileProgress(id, p) { if (id === tile.f.id) tile.progress = p }
                 }
                 // a photo is brought into the app as soon as the Puddle has it; a video waits until it is played
-                readonly property string local: rev >= 0 && here && !video ? root.chats.fileUrl(f.id, f.name) : ""
+                // one with a thumbnail shows that until the whole of it is wanted: tapping it asks
+                readonly property bool standIn: !here && !video && f.thumb !== undefined
+                readonly property string local: rev >= 0 && !video && (here || standIn)
+                    ? root.chats.fileUrl(here ? f.id : f.thumb, here ? f.name : "thumbnail.jpg") : ""
+                readonly property bool shown: photo.status === Image.Ready
 
                 Image { // the sender's preview, blurred, until the real thing is here
                     id: preview
@@ -133,7 +137,7 @@ ColumnLayout {
                 }
                 // not here: what is happening, and a way to fetch it
                 Column {
-                    visible: !tile.here
+                    visible: !tile.here && !(tile.standIn && tile.shown && tile.f.state === "waiting")
                     anchors.centerIn: parent
                     width: parent.width - 16
                     spacing: 6
@@ -161,10 +165,16 @@ ColumnLayout {
                     }
                 }
                 TapHandler {
-                    enabled: tile.here
-                    onTapped: root.viewMedia(root.media, tile.index)
+                    enabled: tile.here || (tile.standIn && tile.shown)
+                    onTapped: {
+                        // the viewer steps through the message's pictures, so the whole of each is now wanted
+                        for (const m of root.media)
+                            if (m.thumb !== undefined && (m.state === "waiting" || m.state === "failed"))
+                                root.fetcher.fetchFile(root.messageId, m.id)
+                        root.viewMedia(root.media, tile.index)
+                    }
                 }
-                HoverHandler { cursorShape: tile.here ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                HoverHandler { cursorShape: tile.here || (tile.standIn && tile.shown) ? Qt.PointingHandCursor : Qt.ArrowCursor }
             }
         }
     }

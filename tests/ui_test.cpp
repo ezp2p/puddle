@@ -1403,6 +1403,43 @@ int main(int argc, char **argv)
             CHECK(until([&] { return find("pondTyping") == nullptr; }, 5000));
         }
 
+        /* a large picture comes with a thumbnail (protocol 17): shown in its place, the whole of it fetched only when tapped */
+        if (P.canThumbnail()) {
+            QImage noise(1600, 1200, QImage::Format_RGB32);
+            for (int y = 0; y < noise.height(); y++)
+                for (int x = 0; x < noise.width(); x++)
+                    noise.setPixel(x, y, qRgb((x * 7 + y * 13) % 256, (x * y) % 251, (x ^ y) % 256));
+            const QString path = home.path() + "/big.png";
+            CHECK(noise.save(path, "PNG"));
+            auto *pm = static_cast<JsonListModel *>(P.messages());
+            Composer bobsBox;
+            bobsBox.setProperty("chats", QVariant::fromValue<QObject *>(&B));
+            bobsBox.setProperty("target", PB.sendPath());
+            bobsBox.setProperty("thumbnails", true);
+            bobsBox.add(QUrl::fromLocalFile(path));
+            CHECK(until([&] { return bobsBox.ready(); }, 5000));
+            CHECK(bobsBox.send("a big one", QString()));
+            CHECK(until([&] { return !row(pm, "text", "a big one").isEmpty(); }, 20000));
+            auto file = [&] { return row(pm, "text", "a big one").value("files").toArray().at(0).toObject(); };
+            CHECK(until([&] { return !file().value("thumb").toString().isEmpty(); }, 20000)); /* the thumbnail is here */
+            CHECK(file().value("state").toString() == "waiting");                            /* and only it */
+            QQuickItem *photo = nullptr;
+            CHECK(until([&] {
+                for (QQuickItem *i : all("mediaImage"))
+                    if (i->isVisible() && i->property("source").toString().contains(file().value("thumb").toString()))
+                        photo = i;
+                return photo != nullptr;
+            }, 10000));
+            settle(300);
+            if (!shot.isEmpty())
+                win->grabWindow().save(shot + "-pond-thumb.png");
+            CHECK(photo && click(photo->parentItem()));
+            CHECK(until([&] { QQuickItem *v = find("viewerImage"); return v && v->property("implicitWidth").toInt() == 1600; }, 20000));
+            CHECK(until([&] { return file().value("state").toString() == "available"; }, 10000));
+            key(Qt::Key_Escape);
+            settle(200);
+        }
+
         /* editing and deleting our own message (protocol 14, docs/ponds.md, "Editing and deleting"): Up in the empty box edits
          * the last, Enter saves; "(edited)" shows, here and for Bob; Delete… in its menu asks first, and it is gone for both */
         if (P.canEditMessages()) {
