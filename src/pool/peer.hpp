@@ -81,6 +81,11 @@ public:
     /* A founder makes another, a member already or not yet. There is no taking it back. */
     bool add_founder(const std::string &pool, const std::string &who);
     bool add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address);
+    /* Take one out: any Auth Puddle, or whoever added it. */
+    bool remove_node(const std::string &pool, const std::string &node);
+    /* May we add one? A founder may, and any member while the founders let them. */
+    bool may_add_node(const std::string &pool);
+    bool allow_lagoons(const std::string &pool, bool on); /* a founder's to set */
 
     /* ---- reading: what is sealed can be read by those who hold the key it names ---- */
     bool read(const std::string &pool, const Event &message, Content *out);

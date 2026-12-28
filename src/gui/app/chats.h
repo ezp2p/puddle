@@ -64,6 +64,7 @@ class Chats : public QObject {
     // the owner's Lagoons (the wiki's protocol/lagoon), each with every Pool we are in: [{id, address, checked, reachable,
     // used, free (bytes), pools: [{id, name, assigned, admin, events, files, filesHere}]}]
     Q_PROPERTY(QVariantList lagoons READ lagoons NOTIFY lagoonsChanged)
+    Q_PROPERTY(QVariantList foundedPools READ foundedPools NOTIFY lagoonsChanged) // [{id, name, members}]: may members add Lagoons
     Q_PROPERTY(bool lagoonBusy READ lagoonBusy NOTIFY lagoonsChanged)
     Q_PROPERTY(QString lagoonError READ lagoonError NOTIFY lagoonsChanged)
     // what the Levee gave up on before this Puddle came back (docs/levee.md, "Given up"): [{from, name, received}], oldest first
@@ -124,6 +125,8 @@ public:
     bool leveeBusy() const { return leveeBusy_; }
     QString leveeError() const { return leveeError_; }
     QVariantList lagoons() const;
+    QVariantList foundedPools() const;
+    Q_INVOKABLE void allowLagoons(const QString &pool, bool members);
     bool lagoonBusy() const { return lagoonBusy_; }
     QString lagoonError() const { return lagoonError_; }
     // Settings, Lagoons: ask again (also each Lagoon how it is), register one by its lagoon:// link, give one up (`force`:

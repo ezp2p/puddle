@@ -153,20 +153,9 @@ std::vector<std::string> listed_in(const puddle_call *c, const std::string &id)
     return out;
 }
 
-bool is_auth(const puddle_call *c, const std::string &pool)
-{
-    bool auth = false;
-    Peer &p = peer(c);
-    p.with(pool, [&](Replica &r) {
-        auto me = r.state().members.find(p.self());
-        auth = me != r.state().members.end() && me->second.in && me->second.auth;
-    });
-    return auth;
-}
-
 bool unlist(const puddle_call *c, const std::string &pool, const std::string &id)
 {
-    return is_auth(c, pool) && peer(c).act(pool, "node.remove", ",\"node\":\"" + id + "\"");
+    return peer(c).remove_node(pool, id);
 }
 
 std::string json(const puddle_call *c, const Lagoon &l)
@@ -282,8 +271,8 @@ int assign(const puddle_call *c, puddle_jw *)
             listed = n != r.state().nodes.end() && n->second.address == l.address;
         }))
         throw Error(404, "no_pool");
-    if (!is_auth(c, id))
-        throw Error(409, "not_admin"); /* only an Auth Puddle adds a node */
+    if (!listed && !p.may_add_node(id))
+        throw Error(409, "not_allowed"); /* founders, unless they let members */
     if (call(c, l, "GET", "status").status != 200)
         throw Error(502, "unreachable");
     if (!listed && !p.add_node(id, l.sign, l.seal, l.address))

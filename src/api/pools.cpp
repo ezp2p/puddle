@@ -62,7 +62,9 @@ static std::string summary(Peer &p, Replica &r)
     auto me = s.members.find(self);
     bool in = me != s.members.end() && me->second.in;
     return "{\"id\":\"" + r.id() + "\",\"me\":\"" + self + "\",\"name\":" + pool::json_str(p.name(r.id(), s.name)) + ",\"member\":" + flag(in) +
-           ",\"auth\":" + flag(in && me->second.auth) + ",\"seeding\":" + flag(in && !me->second.address.empty()) + "}";
+           ",\"auth\":" + flag(in && me->second.auth) + ",\"founder\":" + flag(in && me->second.founder) +
+           ",\"members_lagoons\":" + flag(s.members_lagoons) +
+           ",\"may_add_lagoon\":" + flag(in && (me->second.founder || s.members_lagoons)) + ",\"seeding\":" + flag(in && !me->second.address.empty()) + "}";
 }
 
 static int list_pools(const puddle_call *c, puddle_jw *)
@@ -389,6 +391,15 @@ static int add_founder(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
+/* {"members": bool}: whether any member may add a Lagoon, or only founders */
+static int allow_lagoons(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    puddle_span v = b.raw("members");
+    did(peer(c).allow_lagoons(puddle_param(c, "pool"), v.len == 4 && !memcmp(v.p, "true", 4)));
+    return 204;
+}
+
 /* {"key": base64, "seal": base64, "address": "host:port"}: a dedicated pool node, as it prints itself */
 static int add_node(const puddle_call *c, puddle_jw *)
 {
@@ -408,7 +419,7 @@ static int remove_node(const puddle_call *c, puddle_jw *)
     Body b(c);
     std::string node = b.id("node");
     look(c, [](Replica &) {});
-    did(peer(c).act(puddle_param(c, "pool"), "node.remove", ",\"node\":\"" + node + "\""));
+    did(peer(c).remove_node(puddle_param(c, "pool"), node));
     return 204;
 }
 
@@ -435,6 +446,7 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", POOL "/members/{member:id}/add_auth", PUDDLE_AUTH_OWNER, 1024, add_auth, NULL },
     { "POST", POOL "/members/{member:id}/remove_auth", PUDDLE_AUTH_OWNER, 1024, remove_auth, NULL },
     { "POST", POOL "/members/{member:id}/add_founder", PUDDLE_AUTH_OWNER, 1024, add_founder, NULL },
+    { "POST", POOL "/lagoons", PUDDLE_AUTH_OWNER, 256, allow_lagoons, NULL },
     { "POST", POOL "/nodes/add", PUDDLE_AUTH_OWNER, 1024, add_node, NULL },
     { "POST", POOL "/nodes/remove", PUDDLE_AUTH_OWNER, 1024, remove_node, NULL },
 };

@@ -77,7 +77,7 @@ ColumnLayout {
                     Switch {
                         objectName: "lagoonPoolSwitch"
                         checked: pool.modelData.assigned
-                        enabled: pool.modelData.admin && !root.chats.lagoonBusy
+                        enabled: (pool.modelData.may || pool.modelData.assigned) && !root.chats.lagoonBusy
                         onToggled: checked ? root.chats.assignLagoon(lagoon.modelData.id, pool.modelData.id)
                                            : root.chats.unassignLagoon(lagoon.modelData.id, pool.modelData.id)
                     }
@@ -101,6 +101,29 @@ ColumnLayout {
                                           : qsTr("It deletes the Pools it holds for you and can be registered again."),
                                      qsTr("Remove"), () => root.chats.removeLagoon(lagoon.modelData.id, gone))
                 }
+            }
+        }
+    }
+
+    Label {
+        visible: root.chats.foundedPools.length > 0
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        font.pixelSize: 12
+        text: qsTr("Pools you founded: let any member add their own Lagoon. Otherwise only founders can.")
+    }
+    Repeater {
+        model: root.chats.foundedPools
+        RowLayout {
+            id: founded
+            required property var modelData
+            Layout.fillWidth: true
+            Label { Layout.fillWidth: true; text: founded.modelData.name || qsTr("A Pool"); elide: Text.ElideRight }
+            Switch {
+                objectName: "membersLagoonsSwitch"
+                checked: founded.modelData.members
+                enabled: !root.chats.lagoonBusy
+                onToggled: root.chats.allowLagoons(founded.modelData.id, checked)
             }
         }
     }

@@ -338,7 +338,7 @@ QVariantList Chats::lagoons() const
         for (const QJsonValue &pv : lagoonPools_) {
             const QJsonObject p = pv.toObject();
             const QString pool = p.value("id").toString();
-            QVariantMap m{ { "id", pool }, { "name", p.value("name").toString() }, { "admin", p.value("auth").toBool() },
+            QVariantMap m{ { "id", pool }, { "name", p.value("name").toString() }, { "may", p.value("may_add_lagoon").toBool() },
                            { "assigned", listed.contains(pool) } };
             for (const QJsonValue &hv : status.value("pools").toArray()) {
                 const QJsonObject held = hv.toObject();
@@ -354,6 +354,18 @@ QVariantList Chats::lagoons() const
                                 { "reachable", asked.value("reachable").toBool() },
                                 { "used", status.value("disk_used").toDouble() }, { "free", status.value("disk_free").toDouble() },
                                 { "pools", pools } });
+    }
+    return out;
+}
+
+QVariantList Chats::foundedPools() const
+{
+    QVariantList out;
+    for (const QJsonValue &v : lagoonPools_) {
+        const QJsonObject p = v.toObject();
+        if (p.value("founder").toBool())
+            out.append(QVariantMap{ { "id", p.value("id").toString() }, { "name", p.value("name").toString() },
+                                    { "members", p.value("members_lagoons").toBool() } });
     }
     return out;
 }
@@ -396,7 +408,7 @@ void Chats::lagoonDo(const QString &what, const QJsonObject &body, bool adding)
             const QString e = doc.object().value("error").toString();
             lagoonError_ = e == QLatin1String("bad_link")      ? tr("That isn't a Lagoon's link. On the Lagoon, run: lagoond --link")
                            : e == QLatin1String("refused")     ? tr("The Lagoon refused. Its link works once: make a new one.")
-                           : e == QLatin1String("not_admin")   ? tr("Only an admin of the Pool can put a Lagoon on it.")
+                           : e == QLatin1String("not_allowed") ? tr("Only the Pool's founders can put a Lagoon on it.")
                            : e == QLatin1String("unreachable") ? tr("The Lagoon can't be reached.")
                                                                : tr("That didn't work.");
         } else if (adding) {
@@ -409,6 +421,10 @@ void Chats::lagoonDo(const QString &what, const QJsonObject &body, bool adding)
 
 void Chats::addLagoon(const QString &link) { lagoonDo(QStringLiteral("/api/v1/lagoons/add"), QJsonObject{ { "link", link.trimmed() } }, true); }
 void Chats::removeLagoon(const QString &id, bool force) { lagoonDo(path("lagoons", id, "remove"), QJsonObject{ { "force", force } }); }
+void Chats::allowLagoons(const QString &pool, bool members)
+{
+    lagoonDo(path("pools", pool, "lagoons"), QJsonObject{ { "members", members } });
+}
 void Chats::assignLagoon(const QString &id, const QString &pool) { lagoonDo(path("lagoons", id, "pools/add"), QJsonObject{ { "pool", pool } }); }
 void Chats::unassignLagoon(const QString &id, const QString &pool)
 {

@@ -538,15 +538,31 @@ void Replica::fold()
                     it->second = words(e);
             } else if (t == "channel.delete") {
                 s.channels.erase(e.get("channel"));
-            } else if (t == "node.add") {
+            } else if (t == "lagoons.allow") {
+                int64_t on = 0;
+                if (me->founder && json_get_int(e.text, "on", &on))
+                    s.members_lagoons = on == 1;
+            } else if (t == "node.add" || t == "lagoon.add") {
+                /* the same entry: "node.add" from an Auth Puddle, "lagoon.add" from any member, which builds from before it
+                 * keep and pass on. Whether it counts is settled below. One member's can't be taken over by another. */
                 Remote r;
                 r.node = true;
                 r.id = e.get("node");
                 r.address = e.get("address");
-                if (unb64_key(e.get("key"), &r.sign) && unb64_key(e.get("seal"), &r.seal) && node_id(r.sign) == r.id)
+                auto held = s.node_by.find(r.id);
+                const Member *holder = held == s.node_by.end() ? nullptr : find(held->second);
+                if (holder && holder->in && held->second != e.sender && !me->founder)
+                    continue;
+                if (unb64_key(e.get("key"), &r.sign) && unb64_key(e.get("seal"), &r.seal) && node_id(r.sign) == r.id) {
                     s.nodes[r.id] = r;
-            } else if (t == "node.remove") {
-                s.nodes.erase(e.get("node"));
+                    s.node_by[r.id] = e.sender;
+                }
+            } else if (t == "node.remove" || t == "lagoon.remove") {
+                auto held = s.node_by.find(e.get("node"));
+                if (held != s.node_by.end() && (me->auth || held->second == e.sender)) {
+                    s.nodes.erase(held->first);
+                    s.node_by.erase(held);
+                }
             } else if (t == "key.new") {
                 Epoch k{ e.id, e.get("k"), {}, e.sender, e.ts };
                 std::string prev;
@@ -588,6 +604,14 @@ void Replica::fold()
             }
         }
         if (undo == voided || pass == VOID_PASSES - 1) {
+            /* A node goes with whoever added it, and one a member added waits while only founders may. */
+            for (auto it = s.nodes.begin(); it != s.nodes.end();) {
+                const Member *by = find(s.node_by[it->first]);
+                if (by && by->in && (by->founder || s.members_lagoons))
+                    ++it;
+                else
+                    it = s.nodes.erase(it);
+            }
             if (!s.keys.empty() && !exits.empty()) {
                 std::set<std::string> knew = ancestors(s.keys.back().event);
                 s.stale_key = std::any_of(exits.begin(), exits.end(), [&](const std::string &x) { return !knew.count(x); });

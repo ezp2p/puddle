@@ -486,7 +486,9 @@ bool Peer::act(const std::string &pool, const std::string &type, const std::stri
     auto m = s.members.find(me_.id);
     if (m == s.members.end() || !m->second.in)
         return false;
-    if (type != "member.leave" && type != "member.keys" && type != "seeder.on" && type != "seeder.off" && !m->second.auth)
+    static const char *const anyones[] = { "member.leave", "member.keys",   "seeder.on",    "seeder.off",
+                                           "lagoon.add",   "lagoon.remove", "lagoons.allow" }; /* some checked by the caller */
+    if (!m->second.auth && std::none_of(std::begin(anyones), std::end(anyones), [&](const char *k) { return type == k; }))
         return false;
     return publish(*h, pool, type, fields, stamp(h->replica->latest_admin()), nullptr);
 }
@@ -523,9 +525,54 @@ bool Peer::add_founder(const std::string &pool, const std::string &who)
 
 bool Peer::add_node(const std::string &pool, const Key &sign, const Key &seal, const std::string &address)
 {
-    return act(pool, "node.add",
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h || !may_add_node(pool))
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(me_.id);
+    /* an Auth Puddle's is a "node.add", which builds from before "lagoon.add" know too */
+    return act(pool, m->second.auth ? "node.add" : "lagoon.add",
                ",\"node\":\"" + node_id(sign) + "\",\"key\":" + key_json(sign) + ",\"seal\":" + key_json(seal) +
                    ",\"address\":" + json_str(address));
+}
+
+bool Peer::may_add_node(const std::string &pool)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(me_.id);
+    return m != s.members.end() && m->second.in && (m->second.founder || s.members_lagoons);
+}
+
+bool Peer::remove_node(const std::string &pool, const std::string &node)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(me_.id);
+    auto by = s.node_by.find(node);
+    if (m == s.members.end() || !m->second.in || by == s.node_by.end() || (!m->second.auth && by->second != me_.id))
+        return false;
+    return act(pool, m->second.auth ? "node.remove" : "lagoon.remove", ",\"node\":" + json_str(node));
+}
+
+bool Peer::allow_lagoons(const std::string &pool, bool on)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(me_.id);
+    if (m == s.members.end() || !m->second.founder)
+        return false;
+    return act(pool, "lagoons.allow", on ? ",\"on\":1" : ",\"on\":0");
 }
 
 bool Peer::seed(const std::string &pool, const std::string &address)

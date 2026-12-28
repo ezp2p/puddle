@@ -124,6 +124,18 @@ paths:
       summary: The owner's Lagoons, and the Pools each is listed in
       responses:
         "200": { description: "{lagoons: [{id, address, pools: [pool id]}]}" }
+  /api/v1/pools/{pool}/lagoons:
+    post:
+      tags: [lagoons]
+      summary: Founders only. Whether any member may add a Lagoon to the Pool, or only founders
+      parameters:
+        - { name: pool, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [members], properties: { members: { type: boolean } } }
+      responses:
+        "204": { description: Set }
   /api/v1/lagoons/add:
     post:
       tags: [lagoons]

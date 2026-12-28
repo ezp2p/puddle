@@ -561,6 +561,49 @@ static void more_founders(void)
 }
 
 /* sealed: only members read/* sealed: only members read, and one who has gone reads nothing written after */
+/* Who may add a seed node: founders, and any member while they allow it; it goes with whoever added it */
+static void lagoons(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get() };
+    std::string pool = a->peer->create("Lagoons"), why, got;
+    CHECK(a->peer->seed(pool, a->address));
+    for (Sim *s : { b.get(), c.get() }) {
+        CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+        run(all, 2);
+    }
+    Key one{}, two{}, seal{};
+    one[0] = 1;
+    two[0] = 2;
+    auto listed = [&](Sim &at, const Key &node) {
+        bool yes = false;
+        at.peer->with(pool, [&](Replica &r) { yes = r.state().nodes.count(node_id(node)) != 0; });
+        return yes;
+    };
+    CHECK(!b->peer->add_node(pool, one, seal, "one.example"));
+    CHECK(!b->peer->allow_lagoons(pool, true)); /* not theirs to say */
+    CHECK(a->peer->add_node(pool, two, seal, "two.example"));
+    CHECK(a->peer->allow_lagoons(pool, true));
+    run(all, 3);
+    CHECK(b->peer->add_node(pool, one, seal, "one.example"));
+    CHECK(!c->peer->remove_node(pool, node_id(one))); /* neither theirs nor an admin's */
+    run(all, 3);
+    for (Sim *s : all)
+        CHECK(listed(*s, one) && listed(*s, two));
+    CHECK(a->peer->allow_lagoons(pool, false)); /* b's waits */
+    run(all, 3);
+    for (Sim *s : all)
+        CHECK(!listed(*s, one) && listed(*s, two));
+    CHECK(a->peer->allow_lagoons(pool, true));
+    run(all, 3);
+    CHECK(listed(*a, one));
+    CHECK(b->peer->act(pool, "member.leave", "")); /* and goes when b does */
+    run(all, 3);
+    CHECK(!listed(*a, one) && listed(*a, two));
+}
+
 static void sealed(void)
 {
     Net net;
@@ -1237,6 +1280,7 @@ int main(int argc, char **argv)
     admins();
     founders();
     more_founders();
+    lagoons();
     sealed();
     files();
     any_order();

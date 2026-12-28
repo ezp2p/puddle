@@ -52,7 +52,10 @@ struct State {
     Sealed name;
     std::map<std::string, Member> members;
     std::map<std::string, Sealed> channels; /* id -> name; deleted ones are not here */
+    bool members_lagoons = false; /* founders let any member add a seed node (lagoons.allow); if not, only founders do */
+    /* The seed nodes that count: whoever added each is still in, and may. */
     std::map<std::string, Remote> nodes;
+    std::map<std::string, std::string> node_by; /* node id -> who added it */
     std::vector<Epoch> keys; /* oldest first: the last is the one to write with */
     std::vector<Grant> grants;
     bool stale_key = false; /* someone has gone who knows the current key */
