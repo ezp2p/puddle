@@ -10,6 +10,15 @@ The design is in [Protocol: Pools](/wiki/protocol/pools/). Voice is under [Calls
 **Decided:** only its members. Names, messages and files are encrypted end to end and at rest. Dedicated pool nodes hold
 and pass on content they can't read.
 
+## What is Lagoon?
+
+**Decided:** the dedicated pool node, a program of its own ([`ezp2p/lagoon`](https://github.com/ezp2p/lagoon)). It holds a
+Pool's data and seeds it for that Pool, and nothing else of anyone's Puddle. It is separate from Nimbus, which backs up a
+Puddle. *(2026-12-28)*
+
+**Planned:** it runs on a server, is registered with a Puddle, and is monitored, managed and assigned to a Pool from
+there. See [Lagoon](/wiki/lagoon/). Not built yet.
+
 ## Who keeps files?
 
 **Decided:** Auth Puddles and pool nodes keep all of them. An Auth Puddle can opt out, for example to take load off their

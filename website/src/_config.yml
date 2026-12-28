@@ -46,6 +46,9 @@ wikis:
   - id: pools
     title: Pools
     repo: ezp2p/puddle
+  - id: lagoon
+    title: Lagoon
+    repo: ezp2p/lagoon
   - id: levee
     title: Levee
     repo: ezp2p/levee

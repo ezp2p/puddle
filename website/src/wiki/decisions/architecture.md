@@ -15,6 +15,9 @@ kept as they were, so the reasoning can be followed; where they differ, this pag
 **Changed 2026-12-24:** there is no Puddle Master and no thin client. See [No master](#no-master-every-device-is-a-puddle),
 which is newer than the rest of this page.
 
+**Changed 2026-12-28:** Nimbus is a separate, optional backup node for a Puddle, for sending backups to a cloud service
+and keeping conversations long term. The desktop app doesn't bundle it.
+
 ## In short
 
 | Part | Does | Holds keys | Reads history |
@@ -41,8 +44,9 @@ which is newer than the rest of this page.
 - **Puddle is mainly a client.** It holds the keys and is the only thing that decrypts.
 - **Nimbus is a blind Puddle host.** It stores history it can't read, stands in when no Puddle Master is on, and is
   where clients pull history from.
-- **The desktop app bundles Nimbus** and uses it for its own storage, so "just run Puddle on your laptop" still works,
-  and a dedicated Nimbus is the same thing somewhere else.
+- ~~**The desktop app bundles Nimbus** and uses it for its own storage.~~ **Replaced 2026-12-28:** Nimbus is a separate
+  backup node. The desktop app keeps its own storage, in the same format, so "just run Puddle on your laptop" still
+  works.
 - **Nimbus can act as the master for history**, pulling the latest from the Levee, so history is complete even with
   every device off.
 - **Clients get the latest from the Nimbus or the Puddle Master**, and from the Levee only when neither is available.
@@ -112,7 +116,7 @@ every member shares; copying it into the owner's log would keep it twice.
 
 **Decided:** everything a Puddle or a Nimbus keeps is encrypted, on every install. *(2026-11-30, ezp2p/puddle#42)*
 
-**Why:** a Nimbus holds other people's history, and the desktop's own storage is a Nimbus. One rule everywhere is
+**Why:** a Nimbus holds other people's history, and a desktop's own storage uses the same format. One rule everywhere is
 simpler to build, explain and check than "encrypted only where it matters".
 
 ### Whole records under the history key, stored under keyed tags

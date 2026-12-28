@@ -152,7 +152,8 @@ needs), and the account log that replaces `state/`.
 Nimbus never sees chat ids, who is in a chat, or what was said; it sees how much is stored and when. Deliveries that
 arrive while every device is off wait in its inbox, sealed as they came.
 
-**The desktop's own storage is a Nimbus**, bundled in the app, so the same format is used on a laptop and on a server.
+**Nimbus is a separate, optional backup node**, not part of the desktop app. It keeps the same format a Puddle keeps on its
+own disk.
 
 ## The case for, as discussed
 
