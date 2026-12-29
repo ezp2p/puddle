@@ -161,8 +161,8 @@ another thread writes without taking the lock. Those files are unchanged tonight
 `base/`, `pool/`, and the parts of `platform/` and `storage/` under them are now in `ezp2p/protocol` under `common/`,
 so Puddle and Lagoon build on one copy ([protocol#30](https://github.com/ezp2p/protocol/issues/30)). Puddle adds its own
 files to the same CMake targets. The Pool library's tests and fixtures moved with it. Nothing on the wire or on disk
-changed. HTTPS, the rate limit, links, YAML and reading the config are still Puddle's, so Lagoon still carries Puddle as a
-submodule for those.
+changed. HTTPS (the server and one signed request out), sockets, addresses, the rate limit and YAML reading followed,
+so `lagoond` builds without Puddle. Signing with a member's identity and a Puddle's Levee handling stay in Puddle.
 
 ## What is left
 
