@@ -220,11 +220,15 @@ add_library(puddle_federation STATIC
 target_link_libraries(puddle_federation PUBLIC puddle_wire puddle_events puddle_http puddle_pool)
 # Calls (docs/calls.md) need libdatachannel. Without it a Puddle still builds, and has none: friends are told `no_calls`.
 option(PUDDLE_CALLS "Calls with friends, with libdatachannel" ON)
-if(PUDDLE_CALLS)
+# A project that builds Puddle inside it, with its own libdatachannel, names that target in PUDDLE_DATACHANNEL.
+if(PUDDLE_CALLS AND NOT PUDDLE_DATACHANNEL)
   find_package(LibDataChannel QUIET)
+  if(LibDataChannel_FOUND)
+    set(PUDDLE_DATACHANNEL LibDataChannel::LibDataChannel)
+  endif()
 endif()
-if(PUDDLE_CALLS AND LibDataChannel_FOUND)
-  target_link_libraries(puddle_federation PUBLIC LibDataChannel::LibDataChannel)
+if(PUDDLE_CALLS AND PUDDLE_DATACHANNEL)
+  target_link_libraries(puddle_federation PUBLIC ${PUDDLE_DATACHANNEL})
   target_compile_definitions(puddle_federation PUBLIC PUDDLE_HAVE_CALLS) # PUBLIC: the app sets up a phone's leg too
   message(STATUS "calls: with libdatachannel")
 else()
