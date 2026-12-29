@@ -53,7 +53,7 @@ if(LAGOON_BUILD_TESTS)
   include(FetchContent)
   FetchContent_Declare(puddle
     GIT_REPOSITORY https://github.com/ezp2p/puddle.git
-    GIT_TAG 5f6be50c00e6ea8d0a66211d4e109c871bc8ef38
+    GIT_TAG 53df00970285c7237f15dd38bb3af4d6049bd810
     EXCLUDE_FROM_ALL)
   FetchContent_MakeAvailable(puddle)
 endif()
