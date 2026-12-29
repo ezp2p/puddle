@@ -12,6 +12,7 @@ using App = QGuiApplication;
 
 #include "app/backend.h"
 #include "app/composer.h"
+#include "app/localonly.h"
 #include "app/qrimage.h"
 
 int main(int argc, char **argv)
@@ -28,8 +29,12 @@ int main(int argc, char **argv)
 
     qmlRegisterType<Composer>("Puddle.Files", 1, 0, "Composer"); // the files waiting to go with a message
 
+    QrCode qrCode;
+    qmlRegisterSingletonInstance("Puddle.Files", 1, 0, "QrCode", &qrCode);
+
     Backend backend; // declared before the engine so it outlives the QML objects using it
     QQmlApplicationEngine engine;
+    loadLocalOnly(engine);
     engine.addImageProvider(QStringLiteral("qr"), new QrImageProvider); // the engine owns it
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

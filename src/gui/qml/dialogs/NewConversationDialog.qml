@@ -314,6 +314,7 @@ Popup {
                     FieldMenu {}
                 }
                 Button { text: qsTr("Copy"); onClicked: pop.backend.copyText(pop.backend.myLink) }
+                LinkCode { objectName: "myAddressCode"; link: pop.backend.myLink }
             }
         }
     }

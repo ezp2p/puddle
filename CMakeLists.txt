@@ -259,6 +259,8 @@ if(PUDDLE_BUILD_GUI)
       src/gui/app/composer.h
       src/gui/app/phone.cpp
       src/gui/app/phone.h
+      src/gui/app/localonly.cpp
+      src/gui/app/localonly.h
       src/gui/app/qrimage.cpp
       src/gui/app/qrimage.h
       src/gui/app/callmodel.cpp
@@ -326,14 +328,17 @@ if(PUDDLE_BUILD_GUI)
       endif()
     endfunction()
     puddle_call_sound(puddle)
-    # the QR code of a pairing link; without libqrencode the link is shown as text only
+    # the QR codes of links; without libqrencode a link is shown as text only
     find_library(QRENCODE_LIBRARY qrencode)
     find_path(QRENCODE_INCLUDE qrencode.h)
-    if(QRENCODE_LIBRARY AND QRENCODE_INCLUDE)
-      target_compile_definitions(puddle PRIVATE PUDDLE_HAVE_QRENCODE)
-      target_include_directories(puddle PRIVATE ${QRENCODE_INCLUDE})
-      target_link_libraries(puddle PRIVATE ${QRENCODE_LIBRARY})
-    endif()
+    function(puddle_qr_codes t)
+      if(QRENCODE_LIBRARY AND QRENCODE_INCLUDE)
+        target_compile_definitions(${t} PRIVATE PUDDLE_HAVE_QRENCODE)
+        target_include_directories(${t} PRIVATE ${QRENCODE_INCLUDE})
+        target_link_libraries(${t} PRIVATE ${QRENCODE_LIBRARY})
+      endif()
+    endfunction()
+    puddle_qr_codes(puddle)
     file(GLOB PUDDLE_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS src/gui/assets/icons/tabler/*.svg)
     # Theme is a singleton: the colours and sizes everything else reads
     set_source_files_properties(src/gui/qml/theme/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -344,6 +349,7 @@ if(PUDDLE_BUILD_GUI)
       OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/qml/Puddle
       QML_FILES
         src/gui/qml/Main.qml
+        src/gui/qml/components/LinkCode.qml
         src/gui/qml/components/Money.js
         src/gui/qml/components/MessageText.qml
         src/gui/qml/components/MarkdownKeys.qml
@@ -508,6 +514,8 @@ if(PUDDLE_BUILD_GUI)
       target_sources(ui_test PRIVATE src/gui/app/callaudio.cpp src/gui/app/callaudio.h src/gui/app/callvideo.cpp src/gui/app/callvideo.h)
       puddle_call_sound(backend_test)
       puddle_call_sound(ui_test)
+      target_sources(ui_test PRIVATE src/gui/app/localonly.cpp src/gui/app/localonly.h src/gui/app/qrimage.cpp src/gui/app/qrimage.h)
+      puddle_qr_codes(ui_test)
 
       # A call's sound without devices: the jitter buffer, Opus there and back, and the echo canceller (callaudio.h).
       add_executable(callaudio_test tests/callaudio_test.cpp src/gui/app/callaudio.cpp src/gui/app/callaudio.h)
