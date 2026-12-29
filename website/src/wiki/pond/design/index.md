@@ -21,8 +21,8 @@ later (see "Not yet" at the end).
   It sets up a new Pond, names it, manages channels and invites, and lists or removes members. `pondd` does not
   have to be stopped while it runs.
 - **MariaDB** holds everything: the Pond's settings, channels, members, invites, messages and the event log.
-- **Redis** is not used yet. It comes in when one Pond runs as several `pondd` processes and they need to tell each
-  other about new events, or share rate limits. Until then the events table is the only way news travels.
+- **Redis** (or Valkey) is only for a Pond run as several `pondd` processes: what they would otherwise keep in memory goes
+  there ([Scaling a Pond](/wiki/pond/scaling/)). The events table is how news travels either way.
 
 The Pond's own files live in `data_dir`. They are its key (`pond.key`, mode 0600), the TLS certificate and key
 (`cert.pem`, `key.pem`), the files members send (`files/`, see "Files"), and pictures (`pictures/`: the icon and members'
@@ -877,6 +877,8 @@ threads: 0                # threads answering requests; 0 is one per CPU
 events_wait_ms: 25000     # how long a request for events is held open (the tests shorten it)
 voice:                    # voice channels (voice.md); "voice: false" turns them off
   max_in_channel: 0       # people in one voice channel; 0 is no limit
+  own: true               # the Pond carries voice itself; false with `redis` unless said
+# redis: {host: ..., port: 6379}   # only for several pondds (scaling.md)
 database:
   host: 127.0.0.1         # "localhost" is the client library's default Unix socket
   port: 3306
@@ -977,4 +979,4 @@ to report.
 - The message log forgetting by itself after a time, and `pondctl` reading the log (it can show, delete and purge one message).
 - Messages signed by their authors, so a Pond could not forge one. Today members trust the Pond for what it shows,
   as they trust a Discord server.
-- Redis, and several `pondd` processes. The client for Redis is already built in; nothing uses it yet.
+- The Pond's own voice with several `pondd` processes: voice then needs voice servers ([Scaling a Pond](/wiki/pond/scaling/)).

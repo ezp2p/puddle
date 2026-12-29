@@ -11,6 +11,7 @@ A [Pond]({{ '/pond/' | relative_url }}) is a community server that people join f
   reverse proxy.
 
 - [Docker]({{ '/wiki/pond/docker/' | relative_url }}): the Pond's containers, and what is kept where.
+- [Scaling]({{ '/wiki/pond/scaling/' | relative_url }}): several `pondd` processes, with Redis or Valkey, on Kubernetes.
 - [Design]({{ '/wiki/pond/design/' | relative_url }}): how a Pond works, with direct messages, voice channels, and the
   protocol it speaks.
 
