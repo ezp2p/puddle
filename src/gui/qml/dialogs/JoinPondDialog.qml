@@ -115,7 +115,7 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             opacity: 0.75
-            text: qsTr("You will be its founder. To invite people, share it from your Puddle first.")
+            text: qsTr("You will be its founder. To invite people, turn on seeding first.")
         }
         TextField {
             id: poolName

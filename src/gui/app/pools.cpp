@@ -354,7 +354,7 @@ void Pools::join(const QString &link)
         }
         emit joinFailed(status == 0 || status == 404                  ? unavailable(status)
                         : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. Paste all of it.")
-                        : code == QLatin1String("unreachable")        ? tr("Nobody sharing that Pool can be reached right now.")
+                        : code == QLatin1String("unreachable")        ? tr("Nobody seeding that Pool can be reached right now.")
                         : code == QLatin1String("already_joined")     ? tr("You are already in this Pool.")
                                                                       : tr("That invite doesn't work any more. Ask for a new one."));
     });
@@ -391,7 +391,7 @@ void Pools::invite()
         if (status == 200)
             emit inviteMade(doc.object().value("link").toString());
         else
-            emit failed(tr("Only an admin who is sharing the Pool can make an invite."));
+            emit failed(tr("To invite people, you need to be an admin of the Pool, with seeding on."));
     });
 }
 
@@ -406,7 +406,7 @@ void Pools::makeCode()
         if (status == 200)
             emit codeMade(doc.object().value("code").toString());
         else
-            emit failed(tr("Only an admin who is sharing the Pool can make a code."));
+            emit failed(tr("Only an admin who is seeding the Pool can make a code."));
     });
 }
 
@@ -422,7 +422,7 @@ void Pools::setSeeding(bool on, const QString &address)
         else if (code == QLatin1String("bad_address"))
             emit failed(tr("That isn't an address. Give it as host:port."));
         else if (status != 204)
-            emit failed(tr("Sharing could not be changed."));
+            emit failed(tr("Seeding could not be changed."));
         refresh();
     });
 }

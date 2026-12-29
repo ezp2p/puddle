@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "../components"
 import "../theme"
 
-// The small things a Pool asks for: the invite to pass on, the address to share from, a channel's or the Pool's name, and
+// The small things a Pool asks for: the invite to pass on, the address to seed at, a new channel's name, and
 // what a Pool is.
 Item {
     id: root
@@ -15,7 +15,6 @@ Item {
     function showInvite(link) { inviteLink.text = link; newPassphrase.text = ""; code.text = ""; invite.open() }
     function askAddress() { address.text = ""; addressDialog.open(); address.forceActiveFocus() }
     function newChannel() { named.ask(qsTr("New channel"), "", name => root.pools.createChannel(name)) }
-    function rename() { named.ask(qsTr("Rename Pool"), pools.currentName, name => root.pools.rename(name)) }
     function about() { aboutDialog.open() }
 
     Dialog {
@@ -89,7 +88,7 @@ Item {
         width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
         footer: DialogButtonBox {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-            Button { text: qsTr("Share"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { text: qsTr("Start seeding"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
         }
         onAccepted: if (address.text.trim() !== "") root.pools.setSeeding(true, address.text)
         ColumnLayout {
@@ -126,7 +125,7 @@ Item {
         Label {
             width: aboutDialog.availableWidth
             wrapMode: Text.Wrap
-            text: qsTr("This is a Pool: it has no server. Its members' Puddles keep it between them, and those who share it pass it to the others. Messages and files are encrypted; who is in it, and who wrote when, is not.")
+            text: qsTr("This is a Pool: it has no server. Its members' Puddles keep it between them, and those who seed it pass it to the others. Messages and files are encrypted; who is in it, and who wrote when, is not.")
         }
     }
 }
