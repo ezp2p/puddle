@@ -506,13 +506,22 @@ int main(int argc, char **argv)
         CHECK(puddle_unlock_setup(&alice.cfg, "a passphrase to type", 0, hk, err, sizeof err) == 0);
         CHECK(start(hk));
         CHECK(until([&] { return unlockOf() == "no"; }) && !phone.canUnlock());
+        /* A request made just as a Puddle restarts can go out on a connection to the one that stopped, and fail: the app says so
+         * and the person presses again. So does this. */
+        auto pressed = [&](const std::function<void()> &press, const std::function<bool()> &done) {
+            for (int i = 0; i < 5; i++) {
+                press();
+                if (until(done, 3000))
+                    return true;
+            }
+            return false;
+        };
         {   /* not allowed: a phone can't give itself a way in */
             int st = -1;
             P.api()->post("/device/v1/unlock", QJsonObject{ { "key", QString(64, QLatin1Char('a')) } }, [&](int s, const QJsonDocument &) { st = s; });
             CHECK(until([&] { return st != -1; }) && st == 404);
         }
-        A.allowUnlock(devId, true);
-        CHECK(until([&] { return unlockOf() == "set" && phone.canUnlock(); }));
+        CHECK(pressed([&] { A.allowUnlock(devId, true); }, [&] { return unlockOf() == "set" && phone.canUnlock(); }));
 
         static std::atomic<int> stop;
         std::atomic<int> rc;
@@ -526,8 +535,9 @@ int main(int argc, char **argv)
         lock();
         CHECK(until([&] { return phone.locked(); }));
         CHECK(phone.state() == "ready" && phone.canUnlock());
-        phone.unlock();
-        CHECK(until([&] { return rc == 0; }));
+        CHECK(pressed([&] { phone.unlock(); }, [&] { return rc == 0; }));
+        if (rc != 0)
+            stop = 1; /* or a failure here waits on a locked Puddle for ever */
         locked.join();
         CHECK(rc == 0 && !memcmp(got, hk, 32));
         CHECK(start(got));
@@ -547,8 +557,7 @@ int main(int argc, char **argv)
         CHECK(rc == 1);
         CHECK(start(hk));
         /* taken away: the keyring no longer has it, and the phone forgets its key */
-        A.allowUnlock(devId, false);
-        CHECK(until([&] { return unlockOf() == "no" && !phone.canUnlock(); }));
+        CHECK(pressed([&] { A.allowUnlock(devId, false); }, [&] { return unlockOf() == "no" && !phone.canUnlock(); }));
         puddle_storage *st = puddle_storage_open_files(alice.cfg.data_dir, err, sizeof err);
         CHECK(st && !puddle_keyring_has_device(st, devId.toUtf8().constData()));
         puddle_storage_close(st);
@@ -559,8 +568,7 @@ int main(int argc, char **argv)
         CHECK(start(hk));
         CHECK(until([&] { return !phone.locked(); }));
         /* removing the phone takes its way in with it */
-        A.allowUnlock(devId, true);
-        CHECK(until([&] { return unlockOf() == "set" && phone.canUnlock(); }));
+        CHECK(pressed([&] { A.allowUnlock(devId, true); }, [&] { return unlockOf() == "set" && phone.canUnlock(); }));
     }
 
     /* ---- removed on the computer: the phone is shut out, and says why ---- */
