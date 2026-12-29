@@ -275,8 +275,11 @@ The connection is the one a Pond's voice channel uses ([Voice channels](/wiki/po
 - A voice frame goes as it is sealed. A sealed video unit goes as one H.264 unit: `00 00 00 01`, then `65` if a decoder
   can start there and `61` if not, the sealed bytes with emulation prevention, and `80`.
 
-The server sees who is in a room, when, how much they send and their addresses. There is no replay protection yet: a
-server could send a member an old frame of the same key again.
+The server sees who is in a room, when, how much they send and their addresses.
+
+A listener MUST open a frame only under the Pool's current key, or the one before it for up to 15 s after it moves on,
+and MUST NOT play a counter twice for the same sender, salt and kind. It keeps a window of recent counters (4096) and
+drops anything older. A frame it never heard, from an earlier session under the same key, can still be played to it.
 
 ## Not yet
 
