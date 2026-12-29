@@ -1,6 +1,7 @@
 #include "federation/keysync.h"
 
 #include "core/levee.h"
+#include "pool/peer.hpp"
 
 #include "federation/access.h"
 #include "http/client.h"
@@ -388,6 +389,8 @@ int puddle_sync_resume(puddle_ctx *ctx)
         now_state.seq = 0; /* the first record: people were told where we are when the stream began */
         save_state(ctx, &now_state, now);
     } else if (strcmp(saved.address, now_state.address) != 0 || strcmp(saved.levee, now_state.levee) != 0) {
+        if (ctx->pools)
+            static_cast<puddle::pool::Peer *>(ctx->pools)->refresh_seeding_address(now_state.address);
         now_state.seq = saved.seq + 1;
         if (save_state(ctx, &now_state, now) != 0)
             puddle_log(PUDDLE_LOG_WARN, "cannot save our address record; friends will not be told it changed");
