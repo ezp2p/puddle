@@ -456,7 +456,11 @@ int puddle_pool_voice_join(puddle_ctx *ctx, const char *pool_id, const char *cha
             return 0;
     }
     std::vector<PoolPerson> here;
-    const std::string server = meeting_place(ctx, pool_id, channel, &here);
+    std::string server = meeting_place(ctx, pool_id, channel, &here);
+    for (int tries = 0; server.empty() && tries < 3; tries++) { /* one just made: the servers may not have heard of it yet */
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        server = meeting_place(ctx, pool_id, channel, &here);
+    }
     if (server.empty())
         return *code = "unreachable", -1;
     VoicePtr v = pool_room(cs, pool_id, channel, server);
