@@ -70,6 +70,7 @@ public:
     void forget(const std::string &pool);
     /* Seed at `address`, or stop (""). */
     bool seed(const std::string &pool, const std::string &address);
+    void refresh_seeding_address(const std::string &address);
     bool message(const std::string &pool, const std::string &channel, const std::string &body, const std::string &ref,
                  std::string *id = nullptr, const std::vector<FileRef> &files = {});
     bool redact(const std::string &pool, const std::string &channel, const std::string &message_id);

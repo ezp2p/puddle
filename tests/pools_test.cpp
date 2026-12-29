@@ -2,6 +2,8 @@
 #include "base/json.h"
 #include "core/config.h"
 #include "core/identity.h"
+#include "core/levee.h"
+#include "federation/keysync.h"
 #include "http/client.h"
 #include "platform/net.h"
 #include "pool/peer.hpp"
@@ -240,6 +242,51 @@ static bool in(Sim &s, const std::string &pool, const std::string &id)
     bool yes = false;
     s.peer->with(pool, [&](Replica &r) { yes = r.welcome(id); });
     return yes;
+}
+
+static void seeding_address(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends);
+    puddle_config cfg{};
+    snprintf(cfg.advertise, sizeof cfg.advertise, "%s", a->address.c_str());
+    puddle_ctx ctx{};
+    ctx.config = &cfg;
+    ctx.storage = a->storage;
+    ctx.pools = a->peer.get();
+    puddle_sync_resume(&ctx);
+    std::string pool = a->peer->create("Seeds"), quiet = a->peer->create("Quiet");
+    CHECK(a->peer->seed(pool, a->address));
+    auto check = [&](const std::string &expected) {
+        char where[PUDDLE_ADDR_MAX];
+        CHECK(puddle_my_address(&cfg, where, sizeof where) && where == expected);
+        puddle_sync_resume(&ctx);
+        CHECK(a->peer->with(pool, [&](Replica &r) { CHECK(r.state().members.at(a->signer.id).address == expected); }));
+        CHECK(a->peer->with(quiet, [&](Replica &r) { CHECK(r.state().members.at(a->signer.id).address.empty()); }));
+    };
+    puddle_levee_state lv{};
+    lv.joined = 1;
+    CHECK(puddle_address_parse("relay.example:8443", &lv.address) == 0);
+    CHECK(puddle_levee_save(ctx.storage, &lv) == 0);
+    check(lv.address.address);
+    lv.joined = 0;
+    CHECK(puddle_levee_save(ctx.storage, &lv) == 0);
+    check(a->address);
+    snprintf(cfg.advertise, sizeof cfg.advertise, "new.example:8443");
+    check(cfg.advertise);
+    check(cfg.advertise); /* unchanged: no duplicate */
+    cfg.advertise[0] = 0;
+    snprintf(cfg.address, sizeof cfg.address, "0.0.0.0");
+    puddle_sync_resume(&ctx); /* no usable address: do not turn seeding off */
+    CHECK(a->peer->with(pool, [&](Replica &r) {
+        CHECK(r.state().members.at(a->signer.id).address == "new.example:8443");
+        std::vector<std::string> addresses;
+        for (const Event *e : r.log(pool))
+            if (e->type == "seeder.on")
+                addresses.push_back(e->get("address"));
+        CHECK(addresses == std::vector<std::string>({a->address, lv.address.address, a->address, "new.example:8443"}));
+    }));
 }
 
 static void friends_pool(void)
@@ -1218,6 +1265,7 @@ int main(int argc, char **argv)
         return failures != 0;
     }
     newer_events();
+    seeding_address();
     old_keys();
     junk();
     upgrades();

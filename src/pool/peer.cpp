@@ -535,6 +535,20 @@ bool Peer::seed(const std::string &pool, const std::string &address)
     return address.empty() ? act(pool, "seeder.off", "") : act(pool, "seeder.on", ",\"address\":" + json_str(address));
 }
 
+/* Publish a new seeder.on only where we already seed. Earlier addresses remain in the signed log. */
+void Peer::refresh_seeding_address(const std::string &address)
+{
+    if (address.empty())
+        return; /* no public address available; an empty seed() would turn seeding off */
+    Lock hold(mu_);
+    for (auto &[pool, h] : pools_) {
+        const auto &members = h.replica->state().members;
+        auto me = members.find(me_.id);
+        if (me != members.end() && me->second.in && !me->second.address.empty() && me->second.address != address)
+            seed(pool, address);
+    }
+}
+
 bool Peer::message(const std::string &pool, const std::string &channel, const std::string &body, const std::string &ref,
                    std::string *id, const std::vector<FileRef> &files)
 {
