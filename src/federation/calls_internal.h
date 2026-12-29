@@ -4,6 +4,7 @@
 #define PUDDLE_CALLS_INTERNAL_H
 
 #include "federation/calls.h"
+#include "federation/voiceguard.h"
 #include "core/account.h"
 #include "pool/crypt.hpp"
 
@@ -200,6 +201,7 @@ struct puddle_calls {
         bool busy = false;
     };
     std::map<std::string, PoolRooms> pool_rooms;
+    puddle::voice::Guard voice_guard;        /* what a Pool's room may play */
 };
 
 namespace callsx {
