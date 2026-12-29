@@ -16,6 +16,8 @@ and pass on content they can't read.
 Pool's data and seeds it for that Pool, and nothing else of anyone's Puddle. It is separate from Nimbus, which backs up a
 Puddle. *(2026-12-28)*
 
+**Decided:** it is bound to a Puddle with a one-time `lagoon://` link, as a Levee is. *(2026-12-28, ezp2p/lagoon#3)*
+
 **Planned:** it runs on a server, is registered with a Puddle, and is monitored, managed and assigned to a Pool from
 there. See [Lagoon](/wiki/lagoon/). Not built yet.
 

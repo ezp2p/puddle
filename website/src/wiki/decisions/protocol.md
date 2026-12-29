@@ -42,6 +42,10 @@ agreeing proved the text complete. The plan was to revisit when Levee was built.
 signatures, receipts, custody receipts, sealing and pieces, and nothing that is one program's own. Puddle, Pond and
 Levee all use it. The vectors stay, and the library is checked against them on every build.
 
+**Then: the Pool library too** *(2026-12-29)*. Puddle and Lagoon both hold Pools, so the code for it, and the parts of
+Puddle's base, platform and storage layers under it, moved to `common/` in `ezp2p/protocol`, beside libpuddle-proto
+(which stays OpenSSL only). Pond and Levee don't build it.
+
 ### Where does it live?
 
 **Decided:** `ezp2p/protocol`, a repository of its own, so it is versioned and reviewed apart from any one program.

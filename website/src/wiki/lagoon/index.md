@@ -3,7 +3,8 @@ title: Lagoon
 nav_order: 0
 ---
 
-> **Lagoon isn't built yet.** There is nothing to install. This page says what it is meant to be, and may change.
+> **Lagoon is early.** The program is in [`ezp2p/lagoon`](https://github.com/ezp2p/lagoon); registering and managing
+> it from Puddle isn't built yet. This page says what it is meant to be, and may change.
 
 A Lagoon is a dedicated seed for [Pools]({{ '/pools/' | relative_url }}): a small program you run on a server, which
 keeps a Pool's content and serves it to the Pool's members. The Pool stays available while members' own computers are
@@ -12,7 +13,7 @@ off, and their Puddles are spared the work. The [protocol](/wiki/protocol/pools/
 ## How it is meant to work
 
 1. You run a Lagoon on a cloud service or any server that is usually on.
-2. You register it with your Puddle. A Lagoon section in Puddle's settings lists your Lagoons, and is where you monitor
+2. The Lagoon prints a one-time `lagoon://` link, which you paste into your Puddle or scan as a QR code. A Lagoon section in Puddle's settings lists your Lagoons, and is where you monitor
    and manage them.
 3. From Puddle, you assign a Lagoon to a Pool. It then holds that Pool's content and seeds it.
 
@@ -31,5 +32,6 @@ a separate backup node, so you can send your backups to a cloud service and keep
 
 ## Following the work
 
-The code will be in [`ezp2p/lagoon`](https://github.com/ezp2p/lagoon), and the open questions are in its
-[issues](https://github.com/ezp2p/lagoon/issues).
+The code is in [`ezp2p/lagoon`](https://github.com/ezp2p/lagoon), and the open questions are in its
+[issues](https://github.com/ezp2p/lagoon/issues). What it says to its owner's Puddle is
+[protocol part 14](/wiki/protocol/lagoon/).

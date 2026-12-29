@@ -9,7 +9,7 @@ Pools need no installation of their own: they are part of Puddle. They're on `de
 [dev build](https://github.com/ezp2p/puddle/releases/tag/dev-build) (or the `ghcr.io/ezp2p/puddle:dev` image) until a
 release has them. [Install Puddle]({{ '/wiki/puddle/installation/' | relative_url }}), then:
 
-- **Make one**: the plus button on the left, "Make a Pool…". To invite people, share it from your Puddle first.
+- **Make one**: the plus button on the left, "Make a Pool…". To invite people, turn on seeding first: the Pool's name, then "Seeding".
 - **Join one**: paste its `pool://` invite in the same window.
 
 If the desktop app is connected to a Puddle running somewhere else, that Puddle has to be up to date too: the Pool is

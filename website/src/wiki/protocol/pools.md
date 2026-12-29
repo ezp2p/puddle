@@ -52,11 +52,20 @@ signature, outside them, is `<kid>:<base64>`: Ed25519 over `puddle-pool-event-v1
 | `pool.rename` | admin | `k`, `enc` | an Auth Puddle |
 | `channel.create`, `channel.rename`, `channel.delete` | admin | `channel`, `k`, `enc` (the name), `nonce` (create) | an Auth Puddle |
 | `node.add`, `node.remove` | admin | `node`, `key`, `seal`, `address` (add) | an Auth Puddle |
+| `lagoon.add`, `lagoon.remove` | admin | as `node.add`, `node.remove` | any member (remove: only their own) |
+| `lagoons.allow` | admin | `on` (1 or 0) | a founder |
+| `channel.voice` | admin | `channel`, `voice` (a choice, see [Voice rooms](#voice-rooms)) | an Auth Puddle |
+| `voice.add`, `voice.remove` | admin | `node`, `key`, `seal`, `address`, `location` (add) | as [Voice rooms](#voice-rooms) says |
 | `key.new` | admin | `k`, `prev` | an Auth Puddle |
 | `key.grant` | admin | `k`, `to` | an Auth Puddle |
 | `founder.add` | admin | `member` | a founder |
 | `message` | channel | `k`, `enc`, `blobs` | a member |
 | `redact` | channel | `ref` | the message's author, or an Auth Puddle |
+
+A node listed by `node.add` or `lagoon.add` counts only while whoever added it is in the Pool, and is a founder or the last
+`lagoons.allow` says `on: 1` (it starts off). One member's node can't be taken over by another, except by a founder. An
+Auth Puddle adds with `node.add`, which builds from before `lagoon.add` also read; those keep `lagoon.add` and pass it on,
+and don't call that node or answer it.
 
 Keys for signing come with the Pool: a member's chain (part 01) is in their `member.join`, so any peer can check any event
 without asking anyone. An event signed by any key in its author's chain verifies.
@@ -217,11 +226,63 @@ The message lists them in the clear as `blobs: [{id, size}]`; name, type, size a
 - **Serving.** A seeder serves and accepts only files of messages it passes on, so a deleted message's file goes no
   further, and peers drop their copy.
 
+## Voice rooms
+
+A **voice channel** is a `channel.create` with `"kind":"voice"` and `"voice"`, its choice of server. It takes messages
+like any channel, so a build that doesn't know the field shows a text channel.
+
+A **voice server** (a Lagoon carrying voice) forwards a room's media. It is listed by `voice.add`, not as a node: nobody
+syncs from it for being listed there. `node` is its id (as a pool node's), `key` and `seal` its keys, `address` where it
+is reached, and `location` an ISO 3166-2 code for a country (`AU`) or a country and state or region (`AU-WA`), or empty.
+Who may add one follows the rule for adding a pool node. Its id may read the Pool's admin log, so it knows who is a
+member; it need keep no messages or files.
+
+| Choice | Servers it allows |
+|---|---|
+| `""` | every one listed |
+| `AU` | those whose location is in that country |
+| `AU-WA` | those with that location |
+| a server id | that one |
+
+**Meeting.** Nobody assigns a server. A member orders the allowed ones by the SHA-256 of `<channel>\n<server id>`, joins
+the first that says someone is in the room, or else the first that answers. While in a room they look again about every
+10 s, move to an earlier one that has people, and move if theirs is no longer allowed. A room is on one server.
+
+**Routes**, signed and sealed like the others. The server answers `404` to anyone it doesn't admit (not a member, not a
+voice channel, or a channel whose choice doesn't allow it), and lets go of someone who no longer is admitted.
+
+| Route under `/pool/v1/{pool}/voice/` | Body | Answer |
+|---|---|---|
+| `who` | `{channel}` | `{here: [{member, slot, muted, deafened, camera, screen}]}`, flags `0` or `1` |
+| `join` | `{channel, sdp, udp}` | `{session, sdp, udp, slot}`, or `409 {"error":"full"}` |
+| `state` | `{session, muted?, deafened?, camera?, screen?}` | `204` |
+| `watch` | `{session, tracks: {v1: member, "<member>/screen" or null, ..}}` | `204` |
+| `leave` | `{session}` | `204` |
+
+The connection is the one a Pond's voice channel uses ([Voice channels](/wiki/pond/design/voice/)): an Opus track, H.264
+`video` and `screen` tracks, `v1` to `v16` for those watched, and a `frames` data channel carrying every other voice.
+
+**Sealed frames.** Every Opus frame and every H.264 access unit is sealed before it is sent, in the manner of SFrame
+([RFC 9605](https://www.rfc-editor.org/rfc/rfc9605)):
+
+    ciphertext || tag (16) || counter (4, big-endian) || salt (8) || kid (8)
+
+- `kid` is the first 8 bytes of the Pool key's id (HKDF-SHA256 of the key, info `puddle-pool-key-id`).
+- The frame key is HKDF-SHA256 of the Pool key with info `puddle-pool-voice-v1`, then salt
+  `<pool>\n<channel>\n<sender id>\n<salt in hex>`, as the library's `pp_hkdf_sha256` takes them.
+- ChaCha20-Poly1305; the nonce is 8 zero bytes and the counter; the additional data is one byte: `a` voice, `c`
+  camera, `s` screen. A sender draws a new salt for every connection, and the counter never repeats under it.
+- A voice frame goes as it is sealed. A sealed video unit goes as one H.264 unit: `00 00 00 01`, then `65` if a decoder
+  can start there and `61` if not, the sealed bytes with emulation prevention, and `80`.
+
+The server sees who is in a room, when, how much they send and their addresses. There is no replay protection yet: a
+server could send a member an old frame of the same key again.
+
 ## Not yet
 
 - Nothing yet needs a founder's signature but `founder.add`, and founders don't sign a statement of the Pool's current
   state: a peer that is shown only part of the log can't tell that it is behind.
-- Profiles; voice; roles and permissions; partial history and a disk cap; rate limits; a Levee that seeds by
+- Profiles; a room over two voice servers; who may speak in a Pool's room; roles and permissions; partial history and a disk cap; rate limits; a Levee that seeds by
   itself (a Puddle behind a Levee can seed: see the Levee design); upgrades between versions.
 - No forward secrecy within a key: whoever gets a Pool key reads all it covers, and everything older.
 - A key changes only once an Auth Puddle is online after a removal. Until then messages use the old one, which the removed

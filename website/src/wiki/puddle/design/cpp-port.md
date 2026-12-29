@@ -156,6 +156,14 @@ Checked with: all 37 tests, twice, plus a ThreadSanitizer build (`-fsanitize=thr
 races TSan does report are in test code only, where `tests/outbox_test.c` and `tests/tlsserver.h` read counters
 another thread writes without taking the lock. Those files are unchanged tonight.
 
+### 10. The shared code moved to the protocol repository (2026-12-29)
+
+`base/`, `pool/`, and the parts of `platform/` and `storage/` under them are now in `ezp2p/protocol` under `common/`,
+so Puddle and Lagoon build on one copy ([protocol#30](https://github.com/ezp2p/protocol/issues/30)). Puddle adds its own
+files to the same CMake targets. The Pool library's tests and fixtures moved with it. Nothing on the wire or on disk
+changed. HTTPS, the rate limit, links, YAML and reading the config are still Puddle's, so Lagoon still carries Puddle as a
+submodule for those.
+
 ## What is left
 
 - **Sockets and files (the rest of the platform layer):** sockets, `poll` and `getaddrinfo` (`client`, `server`,

@@ -113,6 +113,10 @@ may know the owner's friends; it keeps the list in its data folder and never pas
 `addresses` and `levee` are for telling a sender the Levee gave up on their request (below), and for taking such a
 notice from a peer's Levee. A Levee that gets a `peers` list without them sends no notices and takes none.
 
+A Puddle that seeds a [Pool](/wiki/protocol/pools/) also sends `"pool": [...]`: who may call it about that Pool, and for
+nothing else, only under `/pool/v1/`. A member is `{"id", "chain"}`; a pool node, which has no chain, is `{"id", "key"}`
+(its signing key, base64), taken only if `id` is that key's pool node id. A Levee from before nodes skips them.
+
 **While the Puddle is attached** (below), the request is handed over at
 once and the Levee waits up to 8 seconds for the Puddle's answer (less than a caller waits for any reply), which it passes back byte for byte: status, body and
 the headers `X-Puddle-Receipt`, `Content-Type`, `Content-Range`. Nothing else in the stream protocol changes: the

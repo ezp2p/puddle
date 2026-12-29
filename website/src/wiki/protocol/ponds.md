@@ -99,6 +99,33 @@ holds the history, so it is the Pond, not the author's Puddle, that changes it; 
   A Puddle that copied a message before it was edited or deleted may still hold it: deleting is a request to hide, not an
   erase, as between Puddles (Puddle's [`docs/storage.md`](/wiki/puddle/design/storage/)).
 
+## Voice servers
+
+With the feature `voice_servers`, a Pond's voice may be carried by other servers than the Pond
+([design](/wiki/puddle/design/voice-servers/)). `/info` lists them as `voice_servers: [{id, address, location}]`, the id
+`pond` being the Pond itself, and a voice channel has `voice_server`, its choice (`""` any, `AU`, `AU-WA`, or an id).
+Joining is the same request. The answer's SDP names the server that carries the room, and it is `409 no_voice_server`
+when none the channel allows is there.
+
+**Between a Pond and its voice server.** The Pond calls; the voice server never does. They share a 32-byte secret, given
+once in a link, `voice://host[:port]?secret=<64 hex>`.
+
+`POST /voice-server/v1` over HTTPS, the certificate not checked. The body is a 12-byte nonce, then
+ChaCha20-Poly1305 ciphertext and tag. The key is HKDF-SHA256 of the secret (the 64 characters) with info
+`puddle-voice-server-v1`. The additional data is `request`, and for the answer `answer ` and the request's nonce. The
+text is JSON with `ts` (ms) and `op`. A request more than 5 minutes off, seen before or not opening is `404`.
+
+| `op` | Fields | Answer |
+|---|---|---|
+| `who` | `silenced: [member]` | `{location, here: [{channel, member, slot, muted, deafened, camera, screen, server_muted, speak, video}]}` |
+| `join` | `member, channel, sdp, udp, ip, speak, video` | `{status, error, session, sdp, udp, slot}` |
+| `state`, `watch`, `leave` | `member, session`, and as the member's request | `{ok}` |
+| `allow`, `remove` | `member, channel` (and `speak, video`) | `{ok}` |
+| `mute` | `member, muted` | `{ok}` |
+| `disconnect` | `member` | `{ok}` |
+
+A voice server lets everyone go when its Pond has said nothing for 60 s.
+
 ## Later (protocol, not built)
 
 - **Messages signed by their authors**, so a Pond can't forge what a member said (members trust the Pond for what it

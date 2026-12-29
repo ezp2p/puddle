@@ -14,7 +14,7 @@ matching page here, in a website pull request beside the code's.
 
 **Talking to others**
 - [Streams](/wiki/puddle/design/streams/): Puddle to Puddle: requests, answers, proving who answers
-- [Group chats](/wiki/puddle/design/groups/), [Files](/wiki/puddle/design/files/), [Calls](/wiki/puddle/design/calls/)
+- [Group chats](/wiki/puddle/design/groups/), [Files](/wiki/puddle/design/files/), [Calls](/wiki/puddle/design/calls/), [Voice servers](/wiki/puddle/design/voice-servers/)
 - [Ponds](/wiki/puddle/design/ponds/): being a member of Ponds; [Direct messages through a Pond](/wiki/puddle/design/pond-dms/)
 - [Levee](/wiki/puddle/design/levee/): the Puddle's side of a Levee
 - [SIP](/wiki/puddle/design/sip/): an idea, for a real phone number where phone coverage is poor
