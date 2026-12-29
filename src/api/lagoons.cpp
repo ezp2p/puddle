@@ -140,14 +140,14 @@ Reply call(const puddle_call *c, const Lagoon &l, const char *method, const std:
     return r;
 }
 
-/* The Pools whose node.add names this Lagoon. */
+/* The Pools that list this Lagoon, as a seed node or a voice server. */
 std::vector<std::string> listed_in(const puddle_call *c, const std::string &id)
 {
     std::vector<std::string> out;
     Peer &p = peer(c);
     for (const std::string &pool : p.pools())
         p.with(pool, [&](Replica &r) {
-            if (r.state().nodes.count(id))
+            if (r.state().nodes.count(id) || r.state().voice.count(id))
                 out.push_back(pool);
         });
     return out;
@@ -155,7 +155,8 @@ std::vector<std::string> listed_in(const puddle_call *c, const std::string &id)
 
 bool unlist(const puddle_call *c, const std::string &pool, const std::string &id)
 {
-    return peer(c).remove_node(pool, id);
+    const bool node = peer(c).remove_node(pool, id), voice = peer(c).remove_voice_server(pool, id);
+    return node || voice;
 }
 
 std::string json(const puddle_call *c, const Lagoon &l)
@@ -258,25 +259,43 @@ int remove(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
-/* {"pool": id}: list it in the Pool (node.add, so members call it) and have it hold the Pool */
+/* {"pool": id}: list it in the Pool, as what it says it is (a seed node, so members call it; a voice server, so they can
+ * talk on it), and have it hold the Pool. Asking again takes up a role or a location it has since changed to. */
 int assign(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
     Lagoon l = one(c);
     std::string id = b.id("pool");
     Peer &p = peer(c);
-    bool listed = false;
-    if (!p.with(id, [&](Replica &r) {
-            auto n = r.state().nodes.find(l.id);
-            listed = n != r.state().nodes.end() && n->second.address == l.address;
-        }))
+    if (!p.with(id, [](Replica &) {}))
         throw Error(404, "no_pool");
-    if (!listed && !p.may_add_node(id))
-        throw Error(409, "not_allowed"); /* founders, unless they let members */
-    if (call(c, l, "GET", "status").status != 200)
+    Reply status = call(c, l, "GET", "status");
+    if (status.status != 200)
         throw Error(502, "unreachable");
-    if (!listed && !p.add_node(id, l.sign, l.seal, l.address))
+    std::string raw, location;
+    /* a Lagoon from before voice says neither: it seeds */
+    const bool seeds = !pool::json_get_raw(status.body, "seed", &raw) || raw != "false";
+    const bool voice = pool::json_get_raw(status.body, "voice", &raw) && raw == "true";
+    pool::json_get(status.body, "location", &location);
+    if (!location.empty() && !pool::location_ok(location))
+        location.clear();
+    bool node = false, server = false;
+    p.with(id, [&](Replica &r) {
+        auto n = r.state().nodes.find(l.id);
+        node = n != r.state().nodes.end() && n->second.address == l.address;
+        auto v = r.state().voice.find(l.id);
+        server = v != r.state().voice.end() && v->second.address == l.address && v->second.location == location;
+    });
+    if (((seeds && !node) || (voice && !server)) && !p.may_add_node(id))
+        throw Error(409, "not_allowed"); /* founders, unless they let members */
+    if (seeds && !node && !p.add_node(id, l.sign, l.seal, l.address))
         throw Error(409, "refused");
+    if (voice && !server && !p.add_voice_server(id, l.sign, l.seal, l.address, location))
+        throw Error(409, "refused");
+    if (!seeds)
+        p.remove_node(id, l.id); /* it stopped seeding */
+    if (!voice)
+        p.remove_voice_server(id, l.id);
 
     /* where it fetches from: us if we seed, else another seeder. And the admin log, so that it knows the members even if
      * it can't call us: what we have after that we push, as to any seeder. */
