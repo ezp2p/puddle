@@ -11,6 +11,7 @@
 
 #include "federation/calls_internal.h"
 #include "base/log.h"
+#include "platform/clock.h"
 #include "core/ponds.h"
 #include "federation/ponds.h"
 #include "pool/peer.hpp"
@@ -107,6 +108,17 @@ static void end_voice(puddle_calls *cs, const VoicePtr &v, const char *reason)
     retire(cs, v, true);
 }
 
+/* A sealed frame in a Pool's room: opened, if it is one to play (federation/voiceguard.h) */
+static bool open_frame(puddle_calls *cs, const std::string &pool_id, const std::string &context, char kind, const unsigned char *sealed,
+                       size_t len, std::string *plain)
+{
+    pool::Key key;
+    const int64_t now = puddle_mono_ms();
+    if (pools_of(cs->ctx)->voice_key(pool_id, &key))
+        cs->voice_guard.key(pool_id, key, now);
+    return cs->voice_guard.open(pool_id, context, kind, sealed, len, now, plain);
+}
+
 /* A frame the Pond forwarded: [slot][ts][opus], to the owner's device as the member's */
 static void voice_frame(puddle_calls *cs, const std::weak_ptr<PondVoice> &weak, const rtc::binary &b)
 {
@@ -135,9 +147,7 @@ static void voice_frame(puddle_calls *cs, const std::weak_ptr<PondVoice> &weak, 
     if (!pool_id.empty()) { /* whose it is says which key opens it */
         const unsigned char *sealed = (const unsigned char *)b.data() + 6;
         std::string plain;
-        pool::Key k;
-        if (speaker.empty() || !pools_of(cs->ctx)->voice_key_named(pool_id, pool::voice_kid(sealed, b.size() - 6), &k) ||
-            !pool::voice_open(k, pool::voice_context(pool_id, channel_id, speaker), 'a', sealed, b.size() - 6, &plain))
+        if (speaker.empty() || !open_frame(cs, pool_id, pool::voice_context(pool_id, channel_id, speaker), 'a', sealed, b.size() - 6, &plain))
             return;
         fn(user, "voice", speaker.c_str(), (const unsigned char *)plain.data(), plain.size(), ts);
         return;
@@ -169,11 +179,9 @@ static void voice_video(puddle_calls *cs, const std::weak_ptr<PondVoice> &weak, 
     if (!pool_id.empty()) {
         const bool screen = from.size() > 7 && from.compare(from.size() - 7, 7, "/screen") == 0;
         std::string sealed, plain;
-        pool::Key k;
         if (!pool::voice_video_unwrap((const unsigned char *)au.data(), au.size(), &sealed) ||
-            !pools_of(cs->ctx)->voice_key_named(pool_id, pool::voice_kid((const unsigned char *)sealed.data(), sealed.size()), &k) ||
-            !pool::voice_open(k, pool::voice_context(pool_id, channel_id, screen ? from.substr(0, from.size() - 7) : from),
-                              screen ? 's' : 'c', (const unsigned char *)sealed.data(), sealed.size(), &plain))
+            !open_frame(cs, pool_id, pool::voice_context(pool_id, channel_id, screen ? from.substr(0, from.size() - 7) : from),
+                        screen ? 's' : 'c', (const unsigned char *)sealed.data(), sealed.size(), &plain))
             return;
         fn(user, "voice", from.c_str(), (const unsigned char *)plain.data(), plain.size(), ts);
         return;
@@ -431,6 +439,7 @@ static VoicePtr pool_room(puddle_calls *cs, const std::string &pool_id, const st
     v->started = now_of(cs);
     v->next_ts = random32();
     v->have_key = pools_of(cs->ctx)->voice_key(pool_id, &v->seal_key);
+    cs->voice_guard.enter(pool_id, v->have_key ? &v->seal_key : nullptr);
     if (RAND_bytes(v->salt, sizeof v->salt) != 1)
         v->have_key = false; /* nothing is sent */
     return v;
@@ -536,6 +545,8 @@ static void pool_tick(puddle_calls *cs, const VoicePtr &v, int64_t now)
         const bool heard = ask_who(ctx, pool_id, server, channel, &here, &status);
         pool::Key key;
         const bool keyed = pools_of(ctx)->voice_key(pool_id, &key);
+        if (keyed) /* also with nobody talking: the old key's time starts now */
+            cs->voice_guard.key(pool_id, key, puddle_mono_ms());
         std::string better;
         bool listed = false;
         for (const pool::VoiceServer &s : pools_of(ctx)->voice_servers(pool_id, channel)) {

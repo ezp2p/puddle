@@ -180,6 +180,7 @@ add_library(puddle_federation STATIC
   src/federation/calls.cpp
   src/federation/groupcalls.cpp
   src/federation/pondvoice.cpp
+  src/federation/voiceguard.cpp
   src/federation/files.cpp
   src/federation/access.cpp
   src/federation/courier.cpp
@@ -563,6 +564,10 @@ foreach(t http seal backup levee migrate account keyring files transfers people 
   # fill new and freed heap memory with garbage, so reading memory nobody wrote shows up as a failure
   set_tests_properties(${t} PROPERTIES ENVIRONMENT "MallocScribble=1;MALLOC_PERTURB_=165")
 endforeach()
+add_executable(voiceguard_test tests/voiceguard_test.cpp)
+target_link_libraries(voiceguard_test PRIVATE puddle_service)
+add_test(NAME voiceguard COMMAND voiceguard_test)
+
 add_executable(pools_test tests/pools_test.cpp)
 target_link_libraries(pools_test PRIVATE puddle_service)
 target_include_directories(pools_test PRIVATE third_party/protocol/common/tests)
