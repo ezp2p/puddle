@@ -13,6 +13,7 @@
  * Nothing is looked up or resolved here; this only decides whether the text is well-formed, and the strictness
  * is the point: it comes from outside, and what it names is where we will connect. */
 
+#include "base/address.h"
 #include "core/config.h"
 #include "core/identity.h"
 
@@ -22,15 +23,7 @@
 extern "C" {
 #endif
 
-#define PUDDLE_ADDR_MAX 128          /* "host:port", with brackets for IPv6 */
 #define PUDDLE_INVITE_TOKEN_LEN 26   /* base32 of 16 random bytes */
-#define PUDDLE_DEFAULT_PORT 443
-
-typedef struct {
-    char host[PUDDLE_ADDR_MAX];      /* without brackets */
-    unsigned port;
-    char address[PUDDLE_ADDR_MAX];   /* canonical "host:port" / "[v6]:port", as it is stored and dialled */
-} puddle_address;
 
 #define PUDDLE_LINK_KEY_LEN 52        /* base32 of a 32-byte sealing key */
 
@@ -46,10 +39,6 @@ int puddle_id_valid(const char *s);
 
 /* Is `s` an invite token as we make them? */
 int puddle_invite_token_valid(const char *s);
-
-/* Parse "host:port" (or just "host"). 0 or -1. Host is an IPv4 literal, a bracketed IPv6 literal, or a
- * DNS name (letters, digits, dots, hyphens; no empty labels). */
-int puddle_address_parse(const char *text, puddle_address *out);
 
 /* Parse what the owner typed or pasted. 0 or -1 with a short reason in `err`. Anything unexpected is refused: other
  * schemes, spaces, a path, a fragment, unknown query parameters, an `@`. */

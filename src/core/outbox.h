@@ -24,7 +24,7 @@
  * side by side (each on its own thread, up to PUDDLE_OUTBOX_PARALLEL), so a slow or dead peer holds up only
  * itself. The hooks below are therefore called from several threads and must be safe for that. */
 
-#include "core/delivery.h"
+#include "base/delivery.h"
 #include "core/link.h"
 #include "storage/storage.h"
 #include "core/identity.h"

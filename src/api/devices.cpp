@@ -9,7 +9,7 @@
 #include "core/keyring.h"
 #include "core/levee.h"
 #include "core/link.h"
-#include "core/ratelimit.h"
+#include "base/ratelimit.h"
 
 #include <openssl/crypto.h>
 

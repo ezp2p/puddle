@@ -26,7 +26,7 @@
 #include "base/json.h"
 #include "core/profile.h"
 #include "core/outbox.h"
-#include "core/ratelimit.h"
+#include "base/ratelimit.h"
 #include "http/reqsig.h"
 #include "storage/store.h"
 #include "core/streams.h"

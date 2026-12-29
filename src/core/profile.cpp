@@ -10,7 +10,7 @@
 #include "base/text.h"
 #include "core/account.h"
 #include "core/link.h"
-#include "core/yamltree.h"
+#include "base/yamltree.h"
 
 #include <algorithm>
 #include <errno.h>

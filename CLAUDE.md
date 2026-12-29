@@ -69,7 +69,8 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
   Stream, Conversation, Message, Group), `http/` (TLS, server, router, client), `api/` (owner routes),
   `federation/` (stream routes), `service/` (the assembled Puddle, and `puddled`'s `main`). The plan for
   finishing the layering is at the end of the wiki's `puddle/design/cpp-port`
-- `pool/` (events, one Pool's state and logs, gossip and sync), `base/`, and most of `platform/` and `storage/` are not in
+- `pool/` (events, one Pool's state and logs, gossip and sync), `base/`, most of `platform/` and `storage/`, and the server
+  and request halves of `http/` are not in
   `src/`: they are the protocol repository's `third_party/protocol/common`, shared with Lagoon. Includes read the same
   (`"pool/peer.hpp"`). Change them there first, then move the submodule. `federation/pools.cpp` puts Pools on the wire,
   `api/pools.cpp` is the owner's

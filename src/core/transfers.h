@@ -11,7 +11,7 @@
  * carried for a day, and uploads left unfinished for a day. Downloads are kept in <data_dir>/state/transfers/<id>.json, so they
  * carry on after a restart. How a request travels is the `get` hook's (federation/files.h). */
 
-#include "core/delivery.h"
+#include "base/delivery.h"
 #include "storage/files.h"
 
 #include <stddef.h>

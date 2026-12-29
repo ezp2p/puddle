@@ -10,7 +10,7 @@
 #include "core/context.h"
 #include "http/router.h"
 #include "core/outbox.h"
-#include "core/delivery.h"
+#include "base/delivery.h"
 
 #ifdef __cplusplus
 extern "C" {

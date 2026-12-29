@@ -14,11 +14,10 @@
 
 #include "core/config.h"
 #include "core/identity.h"
-#include "core/delivery.h"
 #include "core/devices.h"
 #include "core/link.h"
 #include "http/reqsig.h"
-#include "platform/net.h"
+#include "http/send.h"
 
 #include <stddef.h>
 
@@ -56,8 +55,6 @@ typedef struct {
     const puddle_devkey *as_device;
 } puddle_net_opts;
 
-#define PUDDLE_NET_BODY_MAX (64u * 1024)
-
 /* POST or GET `target` at `addr`, signed by `me` for the Puddle `peer_id`. `body` is sent as JSON (NULL/0 for
  * none). Never fails to fill `out`; always puddle_net_reply_free() it. */
 void puddle_net_request(const puddle_address *addr, const char *method, const char *target, const void *body,
@@ -71,14 +68,6 @@ void puddle_owner_request(const puddle_config *cfg, const char *method, const ch
 /* The same with no token, for a Puddle that is locked (service/locked.h): what answers proves itself, or isn't believed. */
 void puddle_open_request(const puddle_config *cfg, const char *method, const char *target, const char *body, puddle_net_reply *out);
 
-/* Would we dial this address? (resolved addresses are checked the same way.) For tests and for callers who
- * want to say no early. */
-int puddle_net_host_dialable(const char *host);
-
-/* For addresses that arrive from someone else: is this host an acceptable thing to record? A numeric address we would
- * never dial (unspecified, multicast, link-local...) is not; a name is accepted, since judging it would mean a lookup, and
- * the client checks what it resolves to when it comes to connect. */
-int puddle_net_host_plausible(const char *host);
 
 #ifdef __cplusplus
 }
