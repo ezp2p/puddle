@@ -409,6 +409,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/chat/PageView.qml
         src/gui/qml/chat/MediaTile.qml
         src/gui/qml/components/WrapRadio.qml
+        src/gui/qml/components/VoiceServerPick.qml
         src/gui/qml/components/WrapCheck.qml
         src/gui/qml/components/TabStrip.qml
         src/gui/qml/chat/PageRoles.qml

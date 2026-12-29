@@ -284,7 +284,7 @@ static int connect_voice(puddle_calls *cs, const VoicePtr &v, const char **code)
     }
     if (status != 200) {
         std::string e = error_of(answer);
-        *code = status == 404 ? "no_channel" : e == "full" ? "full" : "failed";
+        *code = status == 404 ? "no_channel" : e == "full" ? "full" : e == "no_voice_server" ? "no_voice_server" : "failed";
         return -1;
     }
     puddle_span all = {answer.data(), answer.size()}, f;

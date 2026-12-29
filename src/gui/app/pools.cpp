@@ -172,7 +172,7 @@ static QString placeName(const QString &code)
     return code.size() > 2 ? QStringLiteral("%1, %2").arg(code.mid(3), country) : country;
 }
 
-QVariantList Pools::voiceChoices(const QString &chosen) const
+QVariantList voiceServerChoices(const QJsonArray &servers, const QString &chosen)
 {
     QVariantList out;
     QSet<QString> have;
@@ -182,9 +182,8 @@ QVariantList Pools::voiceChoices(const QString &chosen) const
         have.insert(value);
         out << QVariantMap{ { "value", value }, { "label", label } };
     };
-    add(QString(), tr("Any available"));
+    add(QString(), Pools::tr("Any available"));
     QStringList countries, states;
-    const QJsonArray servers = info_.value("voice_servers").toArray();
     for (const QJsonValue &v : servers) {
         const QString at = v.toObject().value("location").toString();
         if (at.size() >= 2)
@@ -195,17 +194,25 @@ QVariantList Pools::voiceChoices(const QString &chosen) const
     countries.sort();
     states.sort();
     for (const QString &c : countries)
-        add(c, tr("Country: %1 (%2)").arg(placeName(c), c));
+        add(c, Pools::tr("Country: %1 (%2)").arg(placeName(c), c));
     for (const QString &s : states)
-        add(s, tr("State: %1 (%2)").arg(placeName(s), s));
+        add(s, Pools::tr("State: %1 (%2)").arg(placeName(s), s));
     for (const QJsonValue &v : servers) {
         const QJsonObject s = v.toObject();
         const QString at = s.value("location").toString(), address = s.value("address").toString();
-        add(s.value("id").toString(), at.isEmpty() ? tr("Server: %1").arg(address) : tr("Server: %1 (%2)").arg(address, at));
+        if (s.value("id").toString() == QLatin1String("pond")) // a Pond's list: itself, among its voice servers
+            add(s.value("id").toString(), Pools::tr("This Pond itself"));
+        else
+            add(s.value("id").toString(), at.isEmpty() ? Pools::tr("Server: %1").arg(address) : Pools::tr("Server: %1 (%2)").arg(address, at));
     }
     if (!have.contains(chosen))
-        add(chosen, tr("%1 (no server listed now)").arg(chosen.size() > 5 ? chosen.left(8) : chosen));
+        add(chosen, Pools::tr("%1 (no server listed now)").arg(chosen.size() > 5 ? chosen.left(8) : chosen));
     return out;
+}
+
+QVariantList Pools::voiceChoices(const QString &chosen) const
+{
+    return voiceServerChoices(info_.value("voice_servers").toArray(), chosen);
 }
 
 void Pools::createVoiceChannel(const QString &name, const QString &choice)

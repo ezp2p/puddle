@@ -1144,14 +1144,14 @@ paths:
     post:
       tags: [ponds]
       summary: Make a channel
-      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string }, kind: { enum: [text, voice] }, voice_server: { type: string, description: 'A voice channel on a Pond with `voice_servers`: "" any, a country ("AU"), a state ("AU-WA"), "pond" or a voice server''s id' } } } } } }
       responses: { "204": { description: Made } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/edit:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
     post:
       tags: [ponds]
-      summary: Rename a channel, or change its topic
-      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string } } } } } }
+      summary: Rename a channel, change its topic, or its choice of voice server
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string }, voice_server: { type: string } } } } } }
       responses: { "204": { description: Done } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/delete:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
@@ -1383,7 +1383,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Voice" }
         "404": { description: "`no_pond`, `no_channel`" }
-        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_calls`" }
+        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_voice_server` (none the channel may use is there), `no_calls`" }
         "502": { description: "`unreachable`, `certificate_changed`, `not_proven`, `failed`" }
   /api/v1/voice:
     get:

@@ -74,17 +74,6 @@ Item {
         TextField { id: field; objectName: "poolNameField"; width: named.availableWidth; maximumLength: 64; onAccepted: named.accept() }
     }
 
-    // which voice server a voice channel uses
-    component ServerPick: ComboBox {
-        textRole: "label"
-        valueRole: "value"
-        function load(chosen) {
-            model = root.pools.voiceChoices(chosen)
-            currentIndex = Math.max(0, indexOfValue(chosen))
-        }
-        Accessible.name: qsTr("Voice server")
-    }
-
     Dialog {
         id: channelDialog
         objectName: "poolChannelDialog"
@@ -107,7 +96,7 @@ Item {
             TextField { id: channelName; objectName: "poolChannelName"; Layout.fillWidth: true; maximumLength: 64; placeholderText: qsTr("Name"); onAccepted: channelDialog.accept() }
             CheckBox { id: isVoice; objectName: "poolChannelVoice"; text: qsTr("Voice channel") }
             Label { visible: isVoice.checked; text: qsTr("Voice server") }
-            ServerPick { id: serverPick; objectName: "poolChannelServer"; visible: isVoice.checked; Layout.fillWidth: true }
+            VoiceServerPick { id: serverPick; source: root.pools; objectName: "poolChannelServer"; visible: isVoice.checked; Layout.fillWidth: true }
             Label {
                 visible: isVoice.checked && root.pools.voiceServers.length === 0
                 Layout.fillWidth: true
@@ -132,7 +121,7 @@ Item {
             Button { text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
         }
         onAccepted: root.pools.setChannelVoice(channel, changePick.currentValue)
-        ServerPick { id: changePick; objectName: "poolVoiceServerPick"; width: serverDialog.availableWidth }
+        VoiceServerPick { id: changePick; source: root.pools; objectName: "poolVoiceServerPick"; width: serverDialog.availableWidth }
     }
 
     Dialog {

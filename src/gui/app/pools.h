@@ -17,6 +17,9 @@
 // The Pools the owner is in (ezp2p/puddle#64), for the rail, and the one that is open: its channels and members, and the
 // messages of the open channel. Read from the owner API (/api/v1/pools), which answers from what our Puddle holds of each
 // Pool. It has no version number to ask after, so what is open is read again every second and a half.
+/* What a voice channel may be set to, for these servers ({id, address, location}): [{value, label}] */
+QVariantList voiceServerChoices(const QJsonArray &servers, const QString &chosen);
+
 class Pools : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject *list READ list CONSTANT)         // the rail: id, name, member, auth, seeding

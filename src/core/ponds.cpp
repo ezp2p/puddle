@@ -60,6 +60,7 @@ struct Channel {
     int64_t id = 0, position = 0;
     std::string name, topic;
     bool voice = false;     /* a voice channel (the Pond's docs/voice.md); text otherwise, and before protocol 4 */
+    std::string voice_server; /* a voice channel's choice of voice server, "" any (feature `voice_servers`) */
     bool restricted = false;    /* not open to everyone: operators, administrators and those with one of `roles` (protocol 9) */
     std::vector<int64_t> roles; /* the roles for channels that may see it */
     std::vector<ChannelOverride> overrides; /* what it allows and denies each role, 0 everyone (protocol 13) */
@@ -110,7 +111,14 @@ struct InVoice {
     bool server_muted = false, speak = true, video = true; /* by a moderator; what the channel lets them do (protocol 13) */
 };
 
+/* One of the Pond's voice servers, as /info lists them ("pond" is the Pond itself) */
+struct VoiceServer {
+    std::string id, address, location;
+};
+#define MAX_VOICE_SERVERS 1024
+
 struct Pond {
+    std::vector<VoiceServer> voice_servers;
     std::string id, address, name, description, status = "connecting";
     int64_t cursor = 0, joined = 0;
     int64_t protocol = 1;              /* what /info says it speaks (the Pond's docs/design.md, "Versions") */
@@ -382,6 +390,8 @@ static bool parse_channel(puddle_span v, Channel &c)
     c.voice = get_text(v, "kind", 8, 0, kind) && kind == "voice"; /* anything else, or none, is text */
     c.restricted = get_ids(v, "roles", c.roles); /* null or none: open to everyone */
     parse_overrides(v, c.overrides);
+    if (!c.voice || !get_text(v, "voice_server", 16, 0, c.voice_server))
+        c.voice_server.clear();
     return get_int(v, "id", &c.id) && c.id > 0 && get_text(v, "name", CHANNEL_NAME_MAX, 0, c.name) && channel_name_ok(c.name) &&
            get_text(v, "topic", TOPIC_MAX_CHARS, 0, c.topic) && get_int(v, "position", &c.position);
 }
@@ -788,6 +798,39 @@ static void parse_protocol(puddle_span all, Pond &pd)
     }
 }
 
+static void parse_voice_servers(puddle_span all, Pond &pd)
+{
+    puddle_span arr, item;
+    size_t cur = 0;
+    pd.voice_servers.clear();
+    if (!member(all, "voice_servers", &arr))
+        return;
+    while (puddle_json_array_next(arr, &cur, &item) == 1 && pd.voice_servers.size() < MAX_VOICE_SERVERS) {
+        VoiceServer s;
+        if (!get_text(item, "id", 16, 0, s.id) || s.id.empty())
+            continue;
+        if (!get_text(item, "address", 255, 0, s.address))
+            s.address.clear();
+        if (!get_text(item, "location", 6, 0, s.location))
+            s.location.clear();
+        pd.voice_servers.push_back(std::move(s));
+    }
+}
+
+static void write_voice_servers(puddle_jw *w, const Pond &pd)
+{
+    puddle_jw_key(w, "voice_servers");
+    puddle_jw_array(w);
+    for (auto &s : pd.voice_servers) {
+        puddle_jw_object(w);
+        puddle_jw_str(w, "id", s.id.c_str());
+        puddle_jw_str(w, "address", s.address.c_str());
+        puddle_jw_str(w, "location", s.location.c_str());
+        puddle_jw_end_object(w);
+    }
+    puddle_jw_end_array(w);
+}
+
 /* The pond, me and channels of an Info answer into `pd` (its id must match unless `pd` is new). */
 /* `addresses` in a `pond`: {seq, list}. Taken only if it is newer than what is held, and whole: one that can't be read, or with
  * an address nobody could dial, changes nothing. */
@@ -910,6 +953,7 @@ static bool parse_info(puddle_ponds *p, const char *json, size_t len, Pond &pd, 
     parse_offer(all, pd);
     parse_roles(all, pd);
     parse_pages(all, pd);
+    parse_voice_servers(all, pd);
     pd.voice.clear();
     puddle_span voice;
     size_t vcur = 0;
@@ -1084,6 +1128,8 @@ static void write_channel(puddle_jw *w, const Channel &c)
     puddle_jw_num(w, "position", c.position);
     if (c.voice)
         puddle_jw_str(w, "kind", "voice");
+    if (!c.voice_server.empty())
+        puddle_jw_str(w, "voice_server", c.voice_server.c_str());
     if (c.restricted)
         write_ids(w, "roles", c.roles);
     if (!c.overrides.empty())
@@ -1268,6 +1314,7 @@ static void save_pond(puddle_ponds *p, const Pond &pd)
         puddle_jw_end_array(w);
         puddle_jw_num(w, "cursor", pd.cursor);
         write_protocol(w, pd);
+        write_voice_servers(w, pd);
         write_offer(w, pd);
         write_roles(w, pd);
         write_pages(w, pd);
@@ -1673,6 +1720,7 @@ int puddle_ponds_info(puddle_ponds *p, const char *id, const char *info, size_t 
     pd.icon = fresh.icon;
     pd.banner = fresh.banner;
     pd.pages = std::move(fresh.pages);
+    pd.voice_servers = std::move(fresh.voice_servers);
     pd.offer = fresh.offer, pd.offer_role = fresh.offer_role;
     pd.voice = std::move(fresh.voice); /* who is in voice now: /info always says it whole */
     pd.roles = std::move(fresh.roles);
@@ -1929,6 +1977,7 @@ int puddle_ponds_events(puddle_ponds *p, const char *id, const char *json, size_
                 continue;
             if (Channel *c = find_channel(pd, n.id)) {
                 c->name = n.name, c->topic = n.topic, c->position = n.position, c->voice = n.voice;
+                c->voice_server = n.voice_server;
                 c->restricted = n.restricted, c->roles = n.roles;
             } else if (pd.channels.size() < MAX_CHANNELS) {
                 pd.channels.push_back(std::move(n));
@@ -2323,6 +2372,7 @@ static void write_summary(puddle_jw *w, const Pond &pd)
     else
         puddle_jw_raw(w, pd.banner.c_str(), pd.banner.size());
     write_pages(w, pd);
+    write_voice_servers(w, pd);
     auto me = pd.members.find(pd.me);
     puddle_jw_str(w, "role", me != pd.members.end() ? me->second.role.c_str() : "member");
     write_offer(w, pd);
@@ -2342,6 +2392,8 @@ static void write_summary(puddle_jw *w, const Pond &pd)
         auto men = pd.mentioned.find(c.id);
         puddle_jw_num(w, "mentions", men == pd.mentioned.end() ? 0 : men->second); /* not yet seen (protocol 15) */
         puddle_jw_str(w, "kind", c.voice ? "voice" : "text");
+        if (c.voice)
+            puddle_jw_str(w, "voice_server", c.voice_server.c_str());
         if (auto t = pd.typing.find(c.id); t != pd.typing.end()) { /* who is writing there, and for how much longer */
             const int64_t now = puddle_mono_ms();
             puddle_jw_key(w, "typing");

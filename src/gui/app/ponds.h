@@ -101,6 +101,7 @@ class Ponds : public QObject {
     Q_PROPERTY(QString currentOffer READ currentOffer NOTIFY currentInfoChanged) // a role it offers us ("operator", "administrator"), or ""
     Q_PROPERTY(QString myId READ myId NOTIFY currentInfoChanged)
     Q_PROPERTY(bool canVoice READ canVoice NOTIFY currentInfoChanged)
+    Q_PROPERTY(bool canPickVoiceServer READ canPickVoiceServer NOTIFY currentInfoChanged)
     // direct messages between members (docs/pond-dms.md): the open Pond passes them on; we take them there
     Q_PROPERTY(bool dmsOn READ dmsOn NOTIFY currentInfoChanged)
     Q_PROPERTY(bool acceptDms READ acceptDms NOTIFY currentInfoChanged)          // the open Pond has voice channels (its `features`)
@@ -192,6 +193,7 @@ public:
     double mutedUntil() const { return people_.value(me_).value("mutedUntil").toDouble(-1); }
     QString currentOffer() const { return info_.value("offer").toObject().value("role").toString(); }
     QString myId() const { return me_; }
+    bool canPickVoiceServer() const { return info_.value("features").toArray().contains(QStringLiteral("voice_servers")); }
     bool canVoice() const { return info_.value("features").toArray().contains(QStringLiteral("voice")); }
     QObject *messages() { return &messages_; }
     QString current() const { return current_; }
@@ -290,7 +292,10 @@ public:
     // The Pond's icon: a picture our Puddle holds (Chats.uploadPicture), or "" to have none
     Q_INVOKABLE void setIcon(const QString &hash);
     // `kind`: "text" or "voice" (a voice channel, where the Pond has them)
-    Q_INVOKABLE void createChannel(const QString &name, const QString &topic, const QString &kind = QStringLiteral("text"));
+    Q_INVOKABLE void createChannel(const QString &name, const QString &topic, const QString &kind = QStringLiteral("text"),
+                                   const QString &voiceServer = QString());
+    Q_INVOKABLE QVariantList voiceChoices(const QString &chosen = QString()) const; // for VoiceServerPick
+    Q_INVOKABLE void setChannelVoice(const QString &channelId, const QString &choice);
     Q_INVOKABLE void editChannel(const QString &channelId, const QString &name, const QString &topic);
     Q_INVOKABLE void deleteChannel(const QString &channelId);
     // roles for channels, and the channels' order (the Pond's docs/design.md, "Roles for channels")

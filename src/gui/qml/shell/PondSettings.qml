@@ -479,6 +479,18 @@ Popup {
                                 }
                             }
                             RowLayout {
+                                visible: kindVoice.checked && settings.ponds.canPickVoiceServer
+                                spacing: 8
+                                Label { text: qsTr("Voice server") }
+                                VoiceServerPick {
+                                    id: newServer
+                                    objectName: "newChannelServer"
+                                    source: settings.ponds
+                                    Layout.preferredWidth: 300
+                                    onVisibleChanged: if (visible) load("")
+                                }
+                            }
+                            RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 TextField {
@@ -496,7 +508,8 @@ Popup {
                                     text: qsTr("Create")
                                     enabled: newName.text !== ""
                                     onClicked: {
-                                        settings.ponds.createChannel(newName.text, newTopic.text, kindVoice.checked ? "voice" : "text")
+                                        settings.ponds.createChannel(newName.text, newTopic.text, kindVoice.checked ? "voice" : "text",
+                                                                     newServer.visible ? newServer.currentValue : "")
                                         newName.text = ""
                                         newTopic.text = ""
                                         kindText.checked = true
