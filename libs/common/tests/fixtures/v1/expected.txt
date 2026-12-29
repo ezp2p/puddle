@@ -1,0 +1,11 @@
+f5ci2z4fpctl5nldx72a3ugdqmoblhhy7c537fmnibbypaxbfisq
+rz6ljxwm337kdjvmrg7g3sofhiaftswn5o5wf5pwku7hr5zczuwa
+name Kept
+members 2 founders 1
+channel plans
+channel general
+  with a file [note.txt 8 here]
+  from a member
+hash c4b50b75e3c743ec35f40c34d688efb4e831fad696df833be99aea040dbe4ebf
+hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+hash c765ca2566946a8fb4a38722254c4ad93ab52d225caa4712edd4df02f15b39b3

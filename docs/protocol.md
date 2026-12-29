@@ -17,6 +17,11 @@ mean the wiki page `protocol/name`.
 
 - `lib/`: **libpuddle-proto**, the protocol's bytes in C for every program (`lib/include/puddle_proto.h`). Puddle, Pond
   and Levee carry this repository as the submodule `third_party/protocol`.
+- `common/`: the code Puddle and Lagoon share to hold Pools: the Pool library (`common/pool/`) and the parts under it
+  (`platform/`, `base/`, `storage/`). `cmake -S common -B build && cmake --build build && ctest --test-dir build` runs its
+  tests; `common/tests/fixtures/` holds data earlier builds wrote, which must keep reading the same: add one for a new
+  format and never rewrite one. Nothing in it holds a member's identity.
+- `voice/`: the voice forwarder Pond and Lagoon share (needs libdatachannel).
 - `vectors/`: test vectors: fixed keys, ids, signed requests and receipts, each with the answer an implementation must
   give. Every implementation's tests load them (Puddle's `protocol_vectors` test). A change to the wire changes a vector.
 
