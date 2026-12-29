@@ -87,7 +87,8 @@ int main(void)
     CHECK(puddle_pond_link_parse("pond://[::1]:8900?invite=abcdefghijklmnopqrstuvwxyz&k=" K52, &l, e, sizeof e) == 0 && l.address.port == 8900);
     CHECK(puddle_pond_link_parse("pond://pond.example.org?invite=abcdefghijklmnopqrstuvwxyz", &l, e, sizeof e) == -1 && strstr(e, "old kind"));
     CHECK(puddle_pond_link_parse("pond://pond.example.org", &l, e, sizeof e) == -1 && strstr(e, "no invite"));
-    CHECK(puddle_pond_link_parse("pond.example.org?invite=abcdefghijklmnopqrstuvwxyz", &l, e, sizeof e) == -1);
+    CHECK(puddle_pond_link_parse("pond.example.org?invite=abcdefghijklmnopqrstuvwxyz&k=" K52, &l, e, sizeof e) == 0 && /* no scheme */
+          !strcmp(l.address.address, "pond.example.org:443") && l.has_key);
     CHECK(puddle_pond_link_parse("puddle://pond.example.org?invite=abcdefghijklmnopqrstuvwxyz", &l, e, sizeof e) == -1);
     CHECK(puddle_pond_link_parse("pond://pond.example.org/x?invite=abcdefghijklmnopqrstuvwxyz", &l, e, sizeof e) == -1);
     CHECK(puddle_link_parse("pond://pond.example.org?invite=abcdefghijklmnopqrstuvwxyz", &l, e, sizeof e) == -1 && strstr(e, "Pond"));

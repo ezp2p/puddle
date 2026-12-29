@@ -1,3 +1,4 @@
+#include "pools.h"
 #include "ponds.h"
 #include "markdown.h"
 
@@ -14,7 +15,7 @@ Ponds::Ponds(ApiClient *api, QObject *parent)
     : QObject(parent),
       api_(api),
       list_({ "id", "name", "status", "address", "icon", "mentions" }),
-      channels_({ "id", "name", "topic", "kind", "voice", "restricted", "roles", "overrides", "mentions" }),
+      channels_({ "id", "name", "topic", "kind", "voice", "voice_server", "restricted", "roles", "overrides", "mentions" }),
       members_({ "id", "name", "color", "nameColor", "avatar", "isMe", "role", "muted", "mutedUntil", "roles", "group" }),
       messages_({ "id", "author", "name", "tint", "nameColor", "avatar", "text", "files", "ts", "edited", "mine", "grouped", "dayStart",
                   "shown", "html", "mentionsMe", "replyTo", "replyName", "replyText", "replyFiles", "replyDeleted", "reactions" }),
@@ -60,7 +61,7 @@ QString Ponds::why(int status, const QJsonDocument &json, const QString &doing) 
     if (code == QLatin1String("invite_refused"))
         return tr("That invite doesn't work any more. Ask for a new one.");
     if (code == QLatin1String("bad_link"))
-        return tr("That isn't a Pond invite. It starts pond://");
+        return tr("That isn't a Pond invite. Paste all of it.");
     if (code == QLatin1String("unreachable"))
         return tr("The Pond can't be reached right now.");
     if (code == QLatin1String("not_a_pond"))
@@ -81,6 +82,8 @@ QString Ponds::why(int status, const QJsonDocument &json, const QString &doing) 
         return tr("You're already in a call.");
     if (code == QLatin1String("full"))
         return tr("That voice channel is full.");
+    if (code == QLatin1String("no_voice_server"))
+        return tr("No voice server this channel may use is there right now.");
     if (code == QLatin1String("not_voice"))
         return tr("That isn't a voice channel.");
     if (code == QLatin1String("no_calls"))
@@ -113,6 +116,7 @@ QJsonObject Ponds::channelRow(const QJsonObject &c) const
     }
     return { { "id", QString::number(qint64(c.value("id").toDouble())) }, { "name", c.value("name") }, { "topic", c.value("topic") },
              { "kind", c.value("kind").toString(QStringLiteral("text")) }, { "voice", in },
+             { "voice_server", c.value("voice_server").toString() },
              { "restricted", c.value("roles").isArray() }, { "roles", idStrings(c.value("roles")) },
              { "overrides", c.value("overrides").toArray() }, { "mentions", c.value("mentions").toInt() } };
 }
@@ -709,11 +713,18 @@ void Ponds::setIcon(const QString &hash)
     admin(QStringLiteral("icon"), body, hash.isEmpty() ? tr("Icon removed.") : tr("Icon changed."), tr("change the icon"));
 }
 
-void Ponds::createChannel(const QString &name, const QString &topic, const QString &kind)
+QVariantList Ponds::voiceChoices(const QString &chosen) const
+{
+    return voiceServerChoices(info_.value("voice_servers").toArray(), chosen);
+}
+
+void Ponds::createChannel(const QString &name, const QString &topic, const QString &kind, const QString &voiceServer)
 {
     const bool voice = kind == QLatin1String("voice");
-    admin(QStringLiteral("channels/create"),
-          { { "name", name.trimmed() }, { "topic", topic.trimmed() }, { "kind", voice ? QStringLiteral("voice") : QStringLiteral("text") } },
+    QJsonObject body{ { "name", name.trimmed() }, { "topic", topic.trimmed() }, { "kind", voice ? QStringLiteral("voice") : QStringLiteral("text") } };
+    if (voice && !voiceServer.isEmpty())
+        body.insert("voice_server", voiceServer);
+    admin(QStringLiteral("channels/create"), body,
           voice ? tr("Voice channel %1 made.").arg(name.trimmed()) : tr("#%1 made.").arg(name.trimmed()), tr("make that channel"));
 }
 
@@ -721,6 +732,11 @@ void Ponds::editChannel(const QString &channelId, const QString &name, const QSt
 {
     admin(QStringLiteral("channels/%1/edit").arg(channelId), { { "name", name.trimmed() }, { "topic", topic.trimmed() } }, tr("Saved."),
           tr("change that channel"));
+}
+
+void Ponds::setChannelVoice(const QString &channelId, const QString &choice)
+{
+    admin(QStringLiteral("channels/%1/edit").arg(channelId), { { "voice_server", choice } }, tr("Saved."), tr("change the voice server"));
 }
 
 void Ponds::deleteChannel(const QString &channelId)
@@ -1057,6 +1073,9 @@ void Ponds::loadInvites()
                           { "expires", i.value("expires").isNull() ? 0.0 : i.value("expires").toDouble() }, { "created", i.value("created").toDouble() } });
         }
         invites_.setItems(rows);
+        canPassphrase_ = json.object().contains("passphrase"); /* an older Pond says nothing of it */
+        hasPassphrase_ = json.object().value("passphrase").toBool();
+        emit passphraseChanged();
     });
 }
 
@@ -1078,6 +1097,25 @@ void Ponds::createInvite(int uses, int seconds)
         emit inviteMade(json.object().value("link").toString());
         loadInvites();
     });
+}
+
+void Ponds::setPassphrase(const QString &passphrase)
+{
+    admin(QStringLiteral("invites/passphrase"), { { "passphrase", passphrase.trimmed() } },
+          passphrase.trimmed().isEmpty() ? tr("Passphrase removed.") : tr("Passphrase set."), tr("change the passphrase"), false, true);
+}
+
+void Ponds::makeCode()
+{
+    if (current_.isEmpty())
+        return;
+    api_->post(QStringLiteral("/api/v1/ponds/%1/admin/invites/passphrase").arg(current_), QJsonObject{ { "generate", true } },
+               [this](int status, const QJsonDocument &json) {
+                   if (status == 200)
+                       emit codeMade(json.object().value("code").toString());
+                   else
+                       emit adminFailed(why(status, json, tr("make a code")));
+               });
 }
 
 void Ponds::revokeInvite(const QString &token)
@@ -1145,6 +1183,8 @@ void Ponds::open(const QString &pondId)
     channels_.clear();
     bans_.clear();
     invites_.clear();
+    canPassphrase_ = false;
+    emit passphraseChanged();
     members_.clear();
     pages_.clear();
     closePage();
@@ -1584,14 +1624,14 @@ void Ponds::takeVoice(const QJsonObject &voice)
     if (voice == voice_)
         return;
     voice_ = voice;
-    voicePeople_ = voiceIn_.value(voicePond()).value(voiceChannel());
+    voicePeople_ = voicePool().isEmpty() ? voiceIn_.value(voicePond()).value(voiceChannel()) : poolPeople_(voicePool(), voiceChannel());
     emit voiceChanged();
 }
 
 // who is in our voice channel, as the Pond last said (slots are given in turn, so by slot is about the order they came)
 void Ponds::updateVoicePeople()
 {
-    const QStringList now = voiceIn_.value(voicePond()).value(voiceChannel());
+    const QStringList now = voicePool().isEmpty() ? voiceIn_.value(voicePond()).value(voiceChannel()) : poolPeople_(voicePool(), voiceChannel());
     if (now == voicePeople_)
         return;
     voicePeople_ = now;

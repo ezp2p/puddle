@@ -39,7 +39,7 @@ Pane {
     // whose a tile is, wherever the pane is: a Pond voice channel's member, or a call's friend or member
     function videoName(key) {
         if (chats.ponds.voiceState === "active" && chats.calls.state === "")
-            return chats.ponds.nameOf(key)
+            return chats.ponds.voicePool !== "" ? chats.nameOf(key) : chats.ponds.nameOf(key)
         if (key === "")
             return chats.calls.name
         if (key.startsWith("slot:"))
@@ -113,7 +113,7 @@ Pane {
     function personMenuAt(item, x, y, id) { personMenu.anchor = item; personMenu.popup(item, x, y, cardFor(id)) }
     function openPond(id) { sidebarDrawer.close(); chats.close(); ponds.open(id); page = "pond" }
     function openPool(id) { sidebarDrawer.close(); chats.close(); pools.open(id); page = "pool" }
-    function joinPond() { sidebarDrawer.close(); joinPondDialog.show() }
+    function joinPond(link) { sidebarDrawer.close(); joinPondDialog.show(link) }
 
     // theme.yaml: the owner's colours and sizes
     Binding { target: Theme; property: "overrides"; value: shell.backend.themeValues }
@@ -125,6 +125,13 @@ Pane {
     // the call's conversation, or the Pond voice channel you are in (a click on the voice panel's name)
     function goToCall() { chats.calls.group !== "" ? openChat(chats.calls.group, "group") : openChat(chats.calls.user, "dm") }
     function goToVoice() {
+        if (ponds.voicePool !== "") {
+            const room = ponds.voiceChannel
+            if (page !== "pool" || pools.current !== ponds.voicePool)
+                openPool(ponds.voicePool)
+            pools.openChannel(room)
+            return
+        }
         const pond = ponds.voicePond, channel = ponds.voiceChannel
         if (page !== "pond" || ponds.current !== pond)
             openPond(pond)
@@ -284,6 +291,9 @@ Pane {
                 onToggleContext: shell.toggleContext()
             }
             PoolPage {
+                video: shell.backend.video
+                backend: shell.backend
+                view: videoView
                 anchors.fill: parent
                 visible: shell.page === "pool"
                 chats: shell.chats
@@ -306,6 +316,7 @@ Pane {
                 contextShown: shell.contextVisible
                 onToggleSidebar: shell.toggleSidebar()
                 onToggleContext: shell.toggleContext()
+                onJoinInvite: link => shell.joinPond(link)
             }
             // a friend ringing while the left-hand list (and its voice panel) is out of sight
             CallBar {
@@ -553,6 +564,10 @@ Pane {
             }
             PoolSidebar {
                 id: poolSidebar
+                backend: shell.backend
+                video: shell.backend.video
+                view: videoView
+                onVoiceOpenRequested: shell.goToVoiceOrCall()
                 visible: shell.page === "pool"
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -562,7 +577,9 @@ Pane {
                 chats: shell.chats
                 onInviteRequested: shell.pools.invite()
                 onNewChannelRequested: poolDialogs.newChannel()
-                onRenameRequested: poolDialogs.rename()
+                onSettingsRequested: section => poolSettings.show(section)
+                onAppSettingsRequested: shell.openLog()
+                onVoiceServerRequested: (channel, choice) => poolDialogs.voiceServer(channel, choice)
                 onAboutRequested: poolDialogs.about()
                 onLeaveRequested: leaveConfirm.ask(qsTr("Leave %1?").arg(shell.pools.currentName),
                                                    qsTr("You will need a new invite to join again. What your Puddle kept of it is forgotten."),
@@ -674,6 +691,7 @@ Pane {
     JoinPondDialog { id: joinPondDialog; chats: shell.chats }
     PondSettings { id: pondSettings; chats: shell.chats }
     PoolDialogs { id: poolDialogs; chats: shell.chats }
+    PoolSettings { id: poolSettings; chats: shell.chats }
 
     ProfileCard {
         id: profileCard

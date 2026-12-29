@@ -99,6 +99,14 @@ int puddle_call_send_screen(puddle_calls *c, const char *id, const unsigned char
  * connection comes up a moment later (`state` connecting, then active). 0, or -1 with `code`: no_calls, no_pond, no_channel,
  * not_voice (a text channel, or a Pond without voice), busy, full, removed (the Pond no longer has us), unreachable, failed. */
 int puddle_voice_join(puddle_ctx *ctx, const char *pond, int64_t channel, const char **code);
+/* The same for a voice channel of a Pool (the wiki's protocol/pools, "Voice rooms"): on whichever voice server the channel
+ * allows and others are already on, else the first that answers. Codes: no_calls, no_pool, not_voice, busy, full, no_server
+ * (none is listed for it), unreachable, failed. puddle_voice_state, _leave, _send_audio and _send_video then work as for a
+ * Pond's; frames are sealed with the Pool's key. */
+int puddle_pool_voice_join(puddle_ctx *ctx, const char *pool, const char *channel, const char **code);
+/* Who is in the voice rooms of `pool`: {"<channel>":{"server","here":[{member,muted,deafened,camera,screen}]},..}, rooms
+ * with no one left out. What was last heard, asking again in the background when it is a few seconds old. */
+void puddle_pool_voice_write(puddle_ctx *ctx, const char *pool, puddle_jw *w);
 /* Leave it (the Pond is told). 0, also when in none. */
 int puddle_voice_leave(puddle_ctx *ctx, const char **code);
 /* Muted (nothing of ours goes), deafened (nothing comes to us), our camera on, our screen shared; -1 leaves one as it is. The

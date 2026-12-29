@@ -92,7 +92,7 @@ Pane {
                         text: row.model.name
                         opacity: row.model.banned ? 0.5 : 1
                     }
-                    Label { visible: row.model.seeding === true; text: qsTr("sharing"); font.pixelSize: 10; opacity: 0.55; Layout.rightMargin: 8 }
+                    Label { visible: row.model.seeding === true; text: qsTr("seeding"); font.pixelSize: 10; opacity: 0.55; Layout.rightMargin: 8 }
                 }
             }
         }

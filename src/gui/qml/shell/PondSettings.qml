@@ -82,13 +82,16 @@ Popup {
         overview.reset()
         ponds.loadUnlock()
         madeLink = ""
+        madeCode = ""
         if (section === "bans") ponds.loadBans()
         if (section === "invites") ponds.loadInvites()
     }
     // the invite just made: its link, to copy and give out
     property string madeLink: ""
+    property string madeCode: ""
     Connections {
         target: settings.ponds
+        function onCodeMade(code) { settings.madeCode = code }
         function onInviteMade(link) { settings.madeLink = link; settings.chats.copy(link); settings.say(qsTr("Invite made, and its link copied."), false) }
     }
     // "in 3 days", "in 5 hours": when an invite stops working
@@ -479,6 +482,18 @@ Popup {
                                 }
                             }
                             RowLayout {
+                                visible: kindVoice.checked && settings.ponds.canPickVoiceServer
+                                spacing: 8
+                                Label { text: qsTr("Voice server") }
+                                VoiceServerPick {
+                                    id: newServer
+                                    objectName: "newChannelServer"
+                                    source: settings.ponds
+                                    Layout.preferredWidth: 300
+                                    onVisibleChanged: if (visible) load("")
+                                }
+                            }
+                            RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 TextField {
@@ -496,7 +511,8 @@ Popup {
                                     text: qsTr("Create")
                                     enabled: newName.text !== ""
                                     onClicked: {
-                                        settings.ponds.createChannel(newName.text, newTopic.text, kindVoice.checked ? "voice" : "text")
+                                        settings.ponds.createChannel(newName.text, newTopic.text, kindVoice.checked ? "voice" : "text",
+                                                                     newServer.visible ? newServer.currentValue : "")
                                         newName.text = ""
                                         newTopic.text = ""
                                         kindText.checked = true
@@ -791,6 +807,39 @@ Popup {
                                     onActiveFocusChanged: if (activeFocus) selectAll()
                                 }
                                 Button { objectName: "copyMadeInvite"; text: qsTr("Copy"); onClicked: { settings.chats.copy(settings.madeLink); settings.say(qsTr("Link copied."), false) } }
+                            }
+                        }
+                        SettingsGroup {
+                            visible: settings.ponds.canPassphrase
+                            title: qsTr("Passphrase")
+                            note: qsTr("Instead of a link: whoever has this Pond's address and the passphrase, or a one-time code, can join. Avoid a passphrase that is easy to guess.")
+                            Layout.fillWidth: true
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                TextField {
+                                    id: pondPhrase
+                                    objectName: "pondPassphrase"
+                                    Layout.fillWidth: true
+                                    placeholderText: settings.ponds.hasPassphrase ? qsTr("A passphrase is set") : qsTr("A passphrase")
+                                }
+                                Button {
+                                    objectName: "setPondPassphrase"
+                                    text: qsTr("Set")
+                                    enabled: pondPhrase.text.trim() !== ""
+                                    onClicked: { settings.ponds.setPassphrase(pondPhrase.text); pondPhrase.text = "" }
+                                }
+                                Button {
+                                    visible: settings.ponds.hasPassphrase
+                                    text: qsTr("Remove")
+                                    onClicked: { settings.ponds.setPassphrase(""); settings.madeCode = "" }
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Button { objectName: "makePondCode"; text: qsTr("Make a one-time code"); onClicked: settings.ponds.makeCode() }
+                                TextField { objectName: "pondCode"; Layout.fillWidth: true; visible: text !== ""; readOnly: true; selectByMouse: true; text: settings.madeCode }
                             }
                         }
                         SettingsGroup {

@@ -2,6 +2,8 @@
 
 #include <QDateTime>
 #include <QJsonDocument>
+#include <QLocale>
+#include <QSet>
 
 #include <algorithm>
 
@@ -9,7 +11,7 @@ Pools::Pools(ApiClient *api, QObject *parent)
     : QObject(parent),
       api_(api),
       list_({ "id", "name", "member", "auth", "seeding" }),
-      channels_({ "id", "name" }),
+      channels_({ "id", "name", "kind", "voice", "people" }),
       members_({ "id", "name", "isMe", "founder", "auth", "banned", "seeding", "group" }),
       messages_({ "id", "author", "name", "avatar", "text", "files", "ts", "mine", "locked", "grouped", "dayStart" })
 {
@@ -32,8 +34,12 @@ QString Pools::nameOf(const QString &memberId) const
 void Pools::refresh()
 {
     refreshList();
+    if (!voicePool_.isEmpty() && voicePool_ != current_)
+        refreshVoice(voicePool_);
     if (current_.isEmpty())
         return;
+    if (!voiceNames_.value(current_).isEmpty())
+        refreshVoice(current_);
     refreshInfo();
     refreshMessages();
 }
@@ -72,9 +78,18 @@ void Pools::refreshInfo()
             emit infoChanged();
         }
         QList<QJsonObject> channels;
-        for (const QJsonValue &v : o.value("channels").toArray())
-            channels << v.toObject();
-        channels_.setItems(channels);
+        QHash<QString, QString> voice;
+        for (const QJsonValue &v : o.value("channels").toArray()) {
+            const QJsonObject c = v.toObject();
+            channels << c;
+            if (c.value("kind").toString() == QLatin1String("voice"))
+                voice.insert(c.value("id").toString(), c.value("name").toString());
+        }
+        const bool newRooms = voiceNames_.value(pool).isEmpty() && !voice.isEmpty();
+        voiceNames_.insert(pool, voice);
+        rebuildChannels();
+        if (newRooms)
+            refreshVoice(pool);
         rebuildMembers();
         // the channel open there last, or the first one; and its name, which can change
         QString name;
@@ -94,6 +109,139 @@ void Pools::refreshInfo()
             channelName_ = name;
             emit channelChanged();
         }
+    });
+}
+
+void Pools::rebuildChannels()
+{
+    const QString me = myId();
+    const QJsonObject rooms = voiceRooms_.value(current_);
+    QList<QJsonObject> items;
+    for (const QJsonValue &v : info_.value("channels").toArray()) {
+        QJsonObject c = v.toObject();
+        if (!c.contains("kind"))
+            c.insert("kind", QStringLiteral("text"));
+        QJsonArray people;
+        for (const QJsonValue &pv : rooms.value(c.value("id").toString()).toObject().value("here").toArray()) {
+            QJsonObject p = pv.toObject();
+            const QString id = p.value("member").toString();
+            p.insert("id", id);
+            p.insert("isMe", id == me);
+            p.insert("name", nameOf(id));
+            people << p;
+        }
+        c.insert("people", people);
+        items << c;
+    }
+    channels_.setItems(items);
+}
+
+void Pools::refreshVoice(const QString &pool)
+{
+    api_->get(QStringLiteral("/api/v1/pools/%1/voice").arg(pool), [this, pool](int status, const QJsonDocument &doc) {
+        if (status != 200 || voiceRooms_.value(pool) == doc.object())
+            return;
+        voiceRooms_.insert(pool, doc.object());
+        if (pool == current_)
+            rebuildChannels();
+        emit voiceRoomsChanged();
+    });
+}
+
+QStringList Pools::voicePeople(const QString &pool, const QString &channel) const
+{
+    QStringList out;
+    for (const QJsonValue &v : voiceRooms_.value(pool).value(channel).toObject().value("here").toArray())
+        out << v.toObject().value("member").toString();
+    return out;
+}
+
+QString Pools::poolName(const QString &pool) const
+{
+    for (const QJsonObject &p : list_.items())
+        if (p.value("id").toString() == pool)
+            return p.value("name").toString();
+    return QString();
+}
+
+/* "AU" or "AU-WA", for people: the country by its name */
+static QString placeName(const QString &code)
+{
+    const QLocale::Territory t = QLocale::codeToTerritory(code.left(2));
+    const QString country = t == QLocale::AnyTerritory ? code.left(2) : QLocale::territoryToString(t);
+    return code.size() > 2 ? QStringLiteral("%1, %2").arg(code.mid(3), country) : country;
+}
+
+QVariantList voiceServerChoices(const QJsonArray &servers, const QString &chosen)
+{
+    QVariantList out;
+    QSet<QString> have;
+    auto add = [&](const QString &value, const QString &label) {
+        if (have.contains(value))
+            return;
+        have.insert(value);
+        out << QVariantMap{ { "value", value }, { "label", label } };
+    };
+    add(QString(), Pools::tr("Any available"));
+    QStringList countries, states;
+    for (const QJsonValue &v : servers) {
+        const QString at = v.toObject().value("location").toString();
+        if (at.size() >= 2)
+            countries << at.left(2);
+        if (at.size() > 2)
+            states << at;
+    }
+    countries.sort();
+    states.sort();
+    for (const QString &c : countries)
+        add(c, Pools::tr("Country: %1 (%2)").arg(placeName(c), c));
+    for (const QString &s : states)
+        add(s, Pools::tr("State: %1 (%2)").arg(placeName(s), s));
+    for (const QJsonValue &v : servers) {
+        const QJsonObject s = v.toObject();
+        const QString at = s.value("location").toString(), address = s.value("address").toString();
+        if (s.value("id").toString() == QLatin1String("pond")) // a Pond's list: itself, among its voice servers
+            add(s.value("id").toString(), Pools::tr("This Pond itself"));
+        else
+            add(s.value("id").toString(), at.isEmpty() ? Pools::tr("Server: %1").arg(address) : Pools::tr("Server: %1 (%2)").arg(address, at));
+    }
+    if (!have.contains(chosen))
+        add(chosen, Pools::tr("%1 (no server listed now)").arg(chosen.size() > 5 ? chosen.left(8) : chosen));
+    return out;
+}
+
+QVariantList Pools::voiceChoices(const QString &chosen) const
+{
+    return voiceServerChoices(info_.value("voice_servers").toArray(), chosen);
+}
+
+void Pools::createVoiceChannel(const QString &name, const QString &choice)
+{
+    post(base() + "/channels/create", QJsonObject{ { "name", name.trimmed() }, { "voice", choice } }, tr("The channel could not be made."));
+}
+
+void Pools::setChannelVoice(const QString &channelId, const QString &choice)
+{
+    post(base() + QStringLiteral("/channels/%1/voice").arg(channelId), QJsonObject{ { "voice", choice } }, tr("The voice server could not be changed."));
+}
+
+void Pools::joinVoice(const QString &channelId)
+{
+    if (current_.isEmpty())
+        return;
+    api_->post(base() + QStringLiteral("/channels/%1/voice/join").arg(channelId), QJsonObject{}, [this](int status, const QJsonDocument &doc) {
+        if (status == 200) {
+            emit voiceJoined(doc.object().value("voice").toObject());
+            refresh();
+            return;
+        }
+        const QString code = doc.object().value("error").toString();
+        emit failed(code == QLatin1String("no_server")     ? tr("No voice server is listed for that channel. Add a Lagoon with voice, or change its server.")
+                    : code == QLatin1String("unreachable") ? tr("No voice server for that channel answered.")
+                    : code == QLatin1String("full")        ? tr("That voice channel is full.")
+                    : code == QLatin1String("busy")        ? tr("You are in a call. Hang up first.")
+                    : code == QLatin1String("no_calls")    ? tr("This Puddle was built without calls, so it can't join voice channels.")
+                                                           : tr("The voice channel could not be joined."));
     });
 }
 
@@ -314,6 +462,29 @@ void Pools::create(const QString &name)
     });
 }
 
+void Pools::resolve(const QString &address, const QString &passphrase)
+{
+    if (joining_)
+        return;
+    joining_ = true;
+    emit joiningChanged();
+    api_->post(QStringLiteral("/api/v1/invites/resolve"), QJsonObject{ { "address", address.trimmed() }, { "passphrase", passphrase.trimmed() } },
+               [this](int status, const QJsonDocument &doc) {
+                   joining_ = false;
+                   emit joiningChanged();
+                   const QString code = doc.object().value("error").toString();
+                   if (status == 200) {
+                       emit resolved(doc.object().value("link").toString());
+                       return;
+                   }
+                   emit joinFailed(status == 0 || status == 404                ? unavailable(status)
+                                   : code == QLatin1String("bad_address")      ? tr("That isn't an address. Give it as host or host:port.")
+                                   : code == QLatin1String("unreachable")      ? tr("Nothing answered at that address.")
+                                   : code == QLatin1String("wrong_passphrase") ? tr("That passphrase or code didn't work there. Check it and the address.")
+                                                                               : tr("Your Puddle couldn't check that."));
+               });
+}
+
 void Pools::join(const QString &link)
 {
     if (joining_)
@@ -330,8 +501,8 @@ void Pools::join(const QString &link)
             return;
         }
         emit joinFailed(status == 0 || status == 404                  ? unavailable(status)
-                        : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. It starts pool://")
-                        : code == QLatin1String("unreachable")        ? tr("Nobody sharing that Pool can be reached right now.")
+                        : code == QLatin1String("bad_link")           ? tr("That isn't a Pool invite. Paste all of it.")
+                        : code == QLatin1String("unreachable")        ? tr("Nobody seeding that Pool can be reached right now.")
                         : code == QLatin1String("already_joined")     ? tr("You are already in this Pool.")
                                                                       : tr("That invite doesn't work any more. Ask for a new one."));
     });
@@ -368,7 +539,22 @@ void Pools::invite()
         if (status == 200)
             emit inviteMade(doc.object().value("link").toString());
         else
-            emit failed(tr("Only an admin who is sharing the Pool can make an invite."));
+            emit failed(tr("To invite people, you need to be an admin of the Pool, with seeding on."));
+    });
+}
+
+void Pools::setPassphrase(const QString &passphrase)
+{
+    post(base() + "/passphrase", QJsonObject{ { "passphrase", passphrase.trimmed() } }, tr("The passphrase could not be changed."));
+}
+
+void Pools::makeCode()
+{
+    api_->post(base() + "/passphrase", QJsonObject{ { "generate", true } }, [this](int status, const QJsonDocument &doc) {
+        if (status == 200)
+            emit codeMade(doc.object().value("code").toString());
+        else
+            emit failed(tr("Only an admin who is seeding the Pool can make a code."));
     });
 }
 
@@ -384,7 +570,7 @@ void Pools::setSeeding(bool on, const QString &address)
         else if (code == QLatin1String("bad_address"))
             emit failed(tr("That isn't an address. Give it as host:port."));
         else if (status != 204)
-            emit failed(tr("Sharing could not be changed."));
+            emit failed(tr("Seeding could not be changed."));
         refresh();
     });
 }

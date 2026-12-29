@@ -72,6 +72,9 @@ class Ponds : public QObject {
     Q_PROPERTY(QString myRoleColor READ myRoleColor NOTIFY currentInfoChanged)
     Q_PROPERTY(QObject *bans READ bans CONSTANT)           // of the open Pond, once loadBans() has asked: member, name, by, byName, reason, ts
     Q_PROPERTY(QObject *invites READ invites CONSTANT)     // of the open Pond, once loadInvites() has asked: token, link, uses, maxUses, expires, created
+    // joining with a passphrase: whether the open Pond can (protocol 18) and has one set, once loadInvites() has asked
+    Q_PROPERTY(bool canPassphrase READ canPassphrase NOTIFY passphraseChanged)
+    Q_PROPERTY(bool hasPassphrase READ hasPassphrase NOTIFY passphraseChanged)
     Q_PROPERTY(QObject *messages READ messages CONSTANT)   // the open channel, oldest first: id, author, name, tint, avatar, text, files, ts, mine, grouped, dayStart
     Q_PROPERTY(QString current READ current NOTIFY currentChanged)            // the open Pond's id, "" for none
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentInfoChanged)
@@ -101,6 +104,7 @@ class Ponds : public QObject {
     Q_PROPERTY(QString currentOffer READ currentOffer NOTIFY currentInfoChanged) // a role it offers us ("operator", "administrator"), or ""
     Q_PROPERTY(QString myId READ myId NOTIFY currentInfoChanged)
     Q_PROPERTY(bool canVoice READ canVoice NOTIFY currentInfoChanged)
+    Q_PROPERTY(bool canPickVoiceServer READ canPickVoiceServer NOTIFY currentInfoChanged)
     // direct messages between members (docs/pond-dms.md): the open Pond passes them on; we take them there
     Q_PROPERTY(bool dmsOn READ dmsOn NOTIFY currentInfoChanged)
     Q_PROPERTY(bool acceptDms READ acceptDms NOTIFY currentInfoChanged)          // the open Pond has voice channels (its `features`)
@@ -108,6 +112,7 @@ class Ponds : public QObject {
     Q_PROPERTY(bool joining READ joining NOTIFY joiningChanged)
     // The voice channel we are in (docs/ponds.md, "Voice channels"), in whichever Pond: "" for none
     Q_PROPERTY(QString voicePond READ voicePond NOTIFY voiceChanged)
+    Q_PROPERTY(QString voicePool READ voicePool NOTIFY voiceChanged)         // the Pool, when it is a Pool's voice room
     Q_PROPERTY(QString voiceChannel READ voiceChannel NOTIFY voiceChanged)
     Q_PROPERTY(QString voiceState READ voiceState NOTIFY voiceChanged)       // connecting, active, ended
     Q_PROPERTY(QString voiceReason READ voiceReason NOTIFY voiceChanged)     // ended: failed, removed
@@ -191,6 +196,7 @@ public:
     double mutedUntil() const { return people_.value(me_).value("mutedUntil").toDouble(-1); }
     QString currentOffer() const { return info_.value("offer").toObject().value("role").toString(); }
     QString myId() const { return me_; }
+    bool canPickVoiceServer() const { return info_.value("features").toArray().contains(QStringLiteral("voice_servers")); }
     bool canVoice() const { return info_.value("features").toArray().contains(QStringLiteral("voice")); }
     QObject *messages() { return &messages_; }
     QString current() const { return current_; }
@@ -208,11 +214,32 @@ public:
     bool hasOlder() const { return hasOlder_; }
     bool joining() const { return joining_; }
     QString voicePond() const { return voice_.value("pond").toString(); }
-    QString voiceChannel() const { return voice_.isEmpty() ? QString() : QString::number(qint64(voice_.value("channel").toDouble())); }
+    QString voicePool() const { return voice_.value("pool").toString(); }
+    QString voiceChannel() const
+    {
+        if (voice_.isEmpty())
+            return QString();
+        return voicePool().isEmpty() ? QString::number(qint64(voice_.value("channel").toDouble())) : voice_.value("channel").toString();
+    }
     QString voiceState() const { return voice_.value("state").toString(); }
     QString voiceReason() const { return voice_.value("reason").toString(); }
-    QString voiceName() const { return channelNames_.value(voicePond()).value(voiceChannel()); }
-    QString voicePondName() const { return pondNames_.value(voicePond()); }
+    QString voiceName() const
+    {
+        return voicePool().isEmpty() ? channelNames_.value(voicePond()).value(voiceChannel()) : poolChannelName_(voicePool(), voiceChannel());
+    }
+    QString voicePondName() const { return voicePool().isEmpty() ? pondNames_.value(voicePond()) : poolName_(voicePool()); }
+    // A Pool's voice room is the same voice as a Pond's channel; what the Pools know of it (pools.h) is told to us here.
+    void setPoolVoice(std::function<QString(const QString &, const QString &)> channelName, std::function<QString(const QString &)> poolName,
+                      std::function<QStringList(const QString &, const QString &)> people)
+    {
+        poolChannelName_ = std::move(channelName), poolName_ = std::move(poolName), poolPeople_ = std::move(people);
+    }
+    void joinedPoolVoice(const QJsonObject &voice)
+    {
+        ++voiceGen_;
+        takeVoice(voice);
+    }
+    void updateVoicePeople();
     bool voiceMuted() const { return voice_.value("muted").toBool(); }
     bool voiceDeafened() const { return voice_.value("deafened").toBool(); }
     bool voiceCamera() const { return voice_.value("camera").toBool(); }
@@ -268,7 +295,10 @@ public:
     // The Pond's icon: a picture our Puddle holds (Chats.uploadPicture), or "" to have none
     Q_INVOKABLE void setIcon(const QString &hash);
     // `kind`: "text" or "voice" (a voice channel, where the Pond has them)
-    Q_INVOKABLE void createChannel(const QString &name, const QString &topic, const QString &kind = QStringLiteral("text"));
+    Q_INVOKABLE void createChannel(const QString &name, const QString &topic, const QString &kind = QStringLiteral("text"),
+                                   const QString &voiceServer = QString());
+    Q_INVOKABLE QVariantList voiceChoices(const QString &chosen = QString()) const; // for VoiceServerPick
+    Q_INVOKABLE void setChannelVoice(const QString &channelId, const QString &choice);
     Q_INVOKABLE void editChannel(const QString &channelId, const QString &name, const QString &topic);
     Q_INVOKABLE void deleteChannel(const QString &channelId);
     // roles for channels, and the channels' order (the Pond's docs/design.md, "Roles for channels")
@@ -344,6 +374,10 @@ public:
     Q_INVOKABLE void loadInvites();
     Q_INVOKABLE void createInvite(int uses, int seconds);
     Q_INVOKABLE void revokeInvite(const QString &token);
+    Q_INVOKABLE void setPassphrase(const QString &passphrase); // "" takes it (and unused codes) away
+    Q_INVOKABLE void makeCode();                               // codeMade(code), good once
+    bool canPassphrase() const { return canPassphrase_; }
+    bool hasPassphrase() const { return hasPassphrase_; }
     // May we act on this member from the app? (Never ourselves or an operator, and only a lower rank; with permissions from
     // roles, only a member whose highest role is below ours.) Which actions, canKick, canBan and canMute say.
     Q_INVOKABLE bool canActOn(const QString &memberId) const;
@@ -372,6 +406,8 @@ signals:
     void adminDone(const QString &what);   // said in words, for a short notice
     void adminFailed(const QString &why);
     void inviteMade(const QString &link);
+    void passphraseChanged();
+    void codeMade(const QString &code);
     void listChanged();   // the rail's list was read again (names, icons)
     void pageChanged();
     void pageDataChanged();
@@ -411,6 +447,7 @@ private:
 
     ApiClient *api_;
     QTimer timer_;
+    bool canPassphrase_ = false, hasPassphrase_ = false;
     JsonListModel list_, channels_, members_, messages_, bans_, invites_, roles_, pages_, orders_, applications_, log_;
     QList<QJsonObject> logLoaded_;                 // the open channel's message log, newest first, as the API gives it
     bool logHasOlder_ = false, busyLog_ = false;
@@ -430,7 +467,9 @@ private:
     bool busyVoice_ = false;
     QStringList voicePeople_;
     QHash<QString, QHash<QString, QStringList>> voiceIn_; // pond id -> channel id -> who is in it (by slot), from the list
-    void updateVoicePeople();
+    std::function<QString(const QString &, const QString &)> poolChannelName_ = [](const QString &, const QString &) { return QString(); };
+    std::function<QString(const QString &)> poolName_ = [](const QString &) { return QString(); };
+    std::function<QStringList(const QString &, const QString &)> poolPeople_ = [](const QString &, const QString &) { return QStringList(); };
     int voiceGen_ = 0;                             // the owner changed something since a request for it went out: drop its answer
     QList<QJsonObject> loaded_;                    // the open channel's messages, oldest first, as the API gives them
     bool windowActive_ = false;

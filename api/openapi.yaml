@@ -34,6 +34,7 @@ tags:
   - { name: groups, description: Group chats }
   - { name: ponds, description: "Community servers the owner is in: their channels and messages, through this Puddle (docs/ponds.md)" }
   - { name: pools, description: "Pools the owner is in: peer-to-peer communities (the wiki's protocol/pools)" }
+  - { name: lagoons, description: "The owner's Lagoons: servers that seed Pools, carry their voice, or both (the wiki's protocol/lagoon)" }
   - { name: identity, description: This Puddle's keys }
   - { name: profiles, description: "The owner's profiles: files beside puddle.yaml, each shown only where the owner chooses (docs/profiles.md)" }
   - { name: invites, description: Links that are accepted automatically }
@@ -117,6 +118,87 @@ paths:
       parameters: [{ $ref: "#/components/parameters/Limit" }, { $ref: "#/components/parameters/Offset" }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { allOf: [{ $ref: "page.yaml" }, { properties: { items: { items: { $ref: "objects/stream.yaml" } } } }] } } } }
+  /api/v1/lagoons:
+    get:
+      tags: [lagoons]
+      summary: The owner's Lagoons, and the Pools each is listed in
+      responses:
+        "200": { description: "{lagoons: [{id, address, pools: [pool id]}]}" }
+  /api/v1/pools/{pool}/lagoons:
+    post:
+      tags: [lagoons]
+      summary: Founders only. Whether any member may add a Lagoon to the Pool, or only founders
+      parameters:
+        - { name: pool, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [members], properties: { members: { type: boolean } } }
+      responses:
+        "204": { description: Set }
+  /api/v1/lagoons/add:
+    post:
+      tags: [lagoons]
+      summary: Register a Lagoon by the link it prints (the lagoon:// may be left off; no port means 443)
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [link], properties: { link: { type: string } } }
+      responses:
+        "200": { description: "{id, address, pools}" }
+        "400": { description: "`bad_link`" }
+        "409": { description: "`refused`: the code is used up, or another Puddle owns it" }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [lagoons]
+      summary: One Lagoon, asked how it is (waits for it)
+      responses:
+        "200": { description: "{id, address, pools, reachable, status?}; `status` as the wiki's protocol/lagoon" }
+        "404": { description: "`no_lagoon`" }
+  /api/v1/lagoons/{lagoon}/remove:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: Give it up. It deletes its Pools and can be registered again
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { force: { type: boolean, description: "Forget it even if it can't be reached" } } }
+      responses:
+        "204": { description: Done }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}/pools/add:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: "Auth Puddle: list it in the Pool (node.add) and have it seed the Pool"
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [pool], properties: { pool: { type: string } } }
+      responses:
+        "204": { description: Done }
+        "404": { description: "`no_lagoon` or `no_pool`" }
+        "409": { description: "`not_admin`" }
+        "502": { description: "`unreachable`" }
+  /api/v1/lagoons/{lagoon}/pools/remove:
+    parameters:
+      - { name: lagoon, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [lagoons]
+      summary: Take it off the Pool; it deletes what it kept of it
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, required: [pool], properties: { pool: { type: string } } }
+      responses:
+        "204": { description: Done }
+        "502": { description: "`unreachable`" }
   /api/v1/pools:
     get:
       tags: [pools]
@@ -155,14 +237,50 @@ paths:
                 link: { type: string }
       responses:
         "200": { description: "{id}" }
+  /api/v1/invites/resolve:
+    post:
+      tags: [pools, ponds]
+      summary: The pool:// or pond:// invite behind an address and a passphrase or one-time code (spec/15)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, passphrase]
+              properties:
+                address: { type: string, description: "host[:port] of the Pond, or of a Pool's seeding admin" }
+                passphrase: { type: string }
+      responses:
+        "200": { description: "{link}, to join with as any invite" }
+        "400": { description: bad_address }
+        "409": { description: "wrong_passphrase, which is also what a place with none gives" }
+        "502": { description: unreachable }
   /api/v1/pools/{pool}:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: me (our id), founders, channels, members (founder, auth), pool nodes (never a member's address)"
+      summary: "One Pool: me (our id), founders, channels (a voice one has kind \"voice\" and voice, its choice of server), members (founder, auth), pool nodes and voice_servers [{id, address, location}] (never a member's address)"
       responses:
         "200": { description: OK }
+  /api/v1/pools/{pool}/passphrase:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: Let people join with the address and a passphrase. The owner must be an Auth Puddle and seed
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                passphrase: { type: string, description: "Replaces the Pool's passphrase; empty takes it and unused codes away" }
+                generate: { type: boolean, description: "Instead, make a code good once, for a week" }
+      responses:
+        "200": { description: "{code}, when generate" }
+        "204": { description: Set or removed }
+        "409": { description: Not an admin who seeds }
   /api/v1/pools/{pool}/invite:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -277,8 +395,43 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                voice: { type: string, description: "Makes it a voice channel, on any voice server this allows: \"\" any, a country (\"AU\"), a state (\"AU-WA\") or a server's id" }
       responses:
         "204": { description: Done }
+  /api/v1/pools/{pool}/channels/{channel}/voice:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: which voice servers a voice channel may use"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                voice: { type: string, description: "\"\" any, \"AU\", \"AU-WA\" or a server's id" }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/channels/{channel}/voice/join:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Join a voice channel of a Pool. Then /api/v1/voice, /api/v1/voice/state and /api/v1/voice/leave as for a Pond's; /api/v1/voice says pool, channel and server"
+      responses:
+        "200": { description: "{voice}" }
+        default: { description: "{error: no_calls, no_pool, not_voice, busy, full, no_server, unreachable or failed}" }
+  /api/v1/pools/{pool}/voice:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: "Who is in the Pool's voice rooms, as last heard"
+      responses:
+        "200": { description: "{channel id: {server, here: [{member, muted, deafened, camera, screen}]}}, empty rooms left out" }
   /api/v1/pools/{pool}/channels/{channel}/messages:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -1027,14 +1180,14 @@ paths:
     post:
       tags: [ponds]
       summary: Make a channel
-      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string }, kind: { enum: [text, voice] }, voice_server: { type: string, description: 'A voice channel on a Pond with `voice_servers`: "" any, a country ("AU"), a state ("AU-WA"), "pond" or a voice server''s id' } } } } } }
       responses: { "204": { description: Made } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/edit:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
     post:
       tags: [ponds]
-      summary: Rename a channel, or change its topic
-      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string } } } } } }
+      summary: Rename a channel, change its topic, or its choice of voice server
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string }, voice_server: { type: string } } } } } }
       responses: { "204": { description: Done } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/delete:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
@@ -1233,6 +1386,14 @@ paths:
       description: "`uses`: how many may join with it; `expires`: when it stops working (ms). Neither: it lasts until revoked."
       requestBody: { content: { application/json: { schema: { type: object, properties: { uses: { type: integer, minimum: 1 }, expires: { type: integer } } } } } }
       responses: { "200": { description: "The invite: {token, link, uses, max_uses, expires, created}. `link` is the pond:// link to give out." } }
+  /api/v1/ponds/{pond}/admin/invites/passphrase:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: "Let people join with the Pond's address and a passphrase (Pond protocol 18)"
+      description: "`passphrase` sets it; empty takes it and unused codes away. `generate: true` instead makes a code good once, for a week."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { passphrase: { type: string }, generate: { type: boolean } } } } } }
+      responses: { "200": { description: "{code}, when generate" }, "204": { description: Set or removed } }
   /api/v1/ponds/{pond}/admin/invites/{token}/revoke:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { name: token, in: path, required: true, schema: { type: string, pattern: "^[a-z2-7]{26}$" } }]
     post: { tags: [ponds], summary: Revoke an invite; it stops working at once, responses: { "204": { description: Revoked }, "404": { description: "`no_invite`" } } }
@@ -1266,7 +1427,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Voice" }
         "404": { description: "`no_pond`, `no_channel`" }
-        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_calls`" }
+        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_voice_server` (none the channel may use is there), `no_calls`" }
         "502": { description: "`unreachable`, `certificate_changed`, `not_proven`, `failed`" }
   /api/v1/voice:
     get:

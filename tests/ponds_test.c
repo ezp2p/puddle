@@ -76,6 +76,26 @@ int main(void)
     CHECK(puddle_ponds_add(p, &addr, seal, info, strlen(info), pond) == 0);
     CHECK(puddle_ponds_has_feature(p, pond, "message_edits"));
 
+    /* a voice channel's choice of voice server, and the servers a Pond lists (feature voice_servers) */
+    char voiced[2048];
+    snprintf(voiced, sizeof voiced,
+             "{\"pond\":{\"id\":\"%s\",\"key\":\"%s\",\"seal_key\":\"%s\",\"name\":\"Lily Pad\",\"description\":\"\"},\"protocol\":14,"
+             "\"features\":[\"files\",\"message_edits\",\"voice\",\"voice_servers\"],\"cursor\":0,\"me\":{\"id\":\"%s\",\"profile\":null,\"joined\":1,\"role\":\"member\"},"
+             "\"voice_servers\":[{\"id\":\"pond\",\"address\":\"\",\"location\":\"AU-WA\"}],"
+             "\"channels\":[{\"id\":1,\"name\":\"general\",\"topic\":\"\",\"position\":0},"
+             "{\"id\":2,\"name\":\"lounge\",\"topic\":\"\",\"position\":1,\"kind\":\"voice\",\"voice_server\":\"AU\"}]}",
+             id, key_hex, seal_hex, me);
+    CHECK(puddle_ponds_info(p, pond, voiced, strlen(voiced), 0) == 0);
+    {
+        static char out[16384];
+        puddle_jw w;
+        puddle_jw_init(&w, out, sizeof out);
+        CHECK(puddle_ponds_write_one(p, pond, &w) == 0);
+        out[puddle_jw_finish(&w)] = '\0';
+        CHECK(strstr(out, "\"voice_server\":\"AU\""));
+        CHECK(strstr(out, "\"voice_servers\":[{\"id\":\"pond\",\"address\":\"\",\"location\":\"AU-WA\"}]"));
+    }
+
     /* the newest messages, newest first as the Pond gives them */
     const char *file = "{\"id\":\"" "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "\",\"name\":\"frog.png\",\"mime\":\"image/png\",\"size\":10}";
     char page[4096];

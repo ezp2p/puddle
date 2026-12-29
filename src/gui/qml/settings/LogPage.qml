@@ -532,7 +532,7 @@ Pane {
                             id: leveeLink
                             objectName: "leveeLinkField"
                             Layout.fillWidth: true
-                            placeholderText: "levee://…"
+                            placeholderText: qsTr("The link your Levee printed")
                             selectByMouse: true
                             font.pixelSize: 12
                             enabled: !page.chats.leveeBusy
@@ -622,6 +622,13 @@ Pane {
                                                     + "reached. What the Levee was keeping for you is deleted there."),
                                                qsTr("Leave"), () => { leveeLink.text = ""; page.chats.leaveLevee() })
                     }
+                }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
+                LagoonSettings {
+                    Layout.fillWidth: true
+                    Layout.margins: 16
+                    chats: page.chats
+                    confirm: confirm
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
                 // people you blocked, both kinds, and a way to let them back

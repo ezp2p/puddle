@@ -35,6 +35,8 @@ ColumnLayout {
             return
         nameField.text = c.name
         topicField.text = c.topic
+        if (c.kind === "voice" && ponds.canPickVoiceServer)
+            serverPick.load(c.voice_server)
         overrides = JSON.parse(JSON.stringify(ponds.channelOverrides(channelId)))
         if (!overrides.some(o => o.role === "0"))
             overrides = [{ role: "0", allow: [], deny: [] }].concat(overrides)
@@ -86,6 +88,8 @@ ColumnLayout {
     function save() {
         if (nameField.text !== channel.name || topicField.text.trim() !== channel.topic)
             ponds.editChannel(channelId, nameField.text, topicField.text)
+        if (channel.kind === "voice" && ponds.canPickVoiceServer && serverPick.currentValue !== channel.voice_server) // on either tab
+            ponds.setChannelVoice(channelId, serverPick.currentValue)
         if (ponds.canOverrides)
             ponds.setChannelOverrides(channelId, overrides)
         dirty = false
@@ -139,6 +143,19 @@ ColumnLayout {
                 wrapMode: TextEdit.Wrap
                 onTextChanged: if (activeFocus) ed.dirty = true
                 background: Rectangle { radius: Theme.radius; color: Theme.tint(Theme.text, Theme.hover); border.width: 1; border.color: Theme.hairline }
+            }
+            ColumnLayout {
+                id: serverRow
+                visible: ed.channel !== null && ed.channel.kind === "voice" && ed.ponds.canPickVoiceServer
+                spacing: 8
+                Label { text: qsTr("Voice server"); font.bold: true }
+                VoiceServerPick {
+                    id: serverPick
+                    objectName: "channelServerPick"
+                    source: ed.ponds
+                    Layout.preferredWidth: 300
+                    onActivated: ed.dirty = true
+                }
             }
         }
 

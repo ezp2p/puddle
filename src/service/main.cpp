@@ -1,4 +1,5 @@
 /* puddled: headless Puddle. Logs to stderr (journald / launchd). */
+#include "core/levee.h"
 #include "core/link.h"
 #include "core/devsync.h"
 #include "federation/own.h"
@@ -718,7 +719,8 @@ static int levee_join(const puddle_config *cfg, const char *link)
 {
     while (*link == ' ' || *link == '\t')
         link++;
-    if (strncmp(link, "levee://", 8) != 0) {
+    puddle_levee_link parsed;
+    if (puddle_levee_link_parse(link, &parsed) != 0) {
         fprintf(stderr, "puddled: that isn't a Levee's join link (levee://…). On the Levee, run: leveectl join\n");
         return 2;
     }

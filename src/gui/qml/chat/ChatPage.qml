@@ -21,6 +21,13 @@ Pane {
     signal toggleSidebar()
     property bool contextShown: false   // the side panel is open
     signal toggleContext()
+    signal joinInvite(string link)
+
+    // the invite a message is, if it is nothing else; "" for any other message
+    function inviteIn(body) {
+        const t = (body || "").trim()
+        return /^(pool:\/\/\S+[?&]pool=|pond:\/\/\S+[?&]invite=)\S+$/.test(t) ? t : ""
+    }
 
     padding: 0
     background: null   // the conversation sits straight on the window's canvas
@@ -339,6 +346,7 @@ Pane {
 
             delegate: Item {
                 id: msg
+                readonly property string invite: model.deleted === true ? "" : page.inviteIn(model.body)
                 required property var model
                 readonly property bool mine: model.outgoing === true
                 readonly property bool grouped: model.grouped === true
@@ -488,13 +496,20 @@ Pane {
                             MessageText {
                                 id: bodyText
                                 objectName: "messageText"
-                                visible: !msg.editing && (msg.model.deleted === true || (msg.model.body || "") !== "" || !msg.model.files)
+                                visible: !msg.editing && msg.invite === "" && (msg.model.deleted === true || (msg.model.body || "") !== "" || !msg.model.files)
                                 Layout.fillWidth: true
                                 opacity: msg.model.deleted ? 0.5 : 1
                                 font.italic: msg.model.deleted === true
                                 fallback: msg.model.deleted ? qsTr("Message deleted") : msg.model.body || ""
                                 format: msg.model.deleted ? null : revealed => page.chats.formatted(msg.model.body || "", Theme.codeBack, Theme.quoteBar, Theme.spoiler, revealed)
                                 Accessible.name: msg.model.senderName + ": " + (rich !== "" ? page.chats.plainText(msg.model.body || "") : fallback)
+                            }
+                            InviteCard {
+                                visible: !msg.editing && msg.invite !== ""
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: 380
+                                link: msg.invite
+                                onJoin: page.joinInvite(msg.invite)
                             }
                             MessageFiles {
                                 visible: msg.model.deleted !== true && !!msg.model.files && msg.model.files.length > 0

@@ -608,6 +608,49 @@ static void more_founders(void)
 }
 
 /* sealed: only members read/* sealed: only members read, and one who has gone reads nothing written after */
+/* Who may add a seed node: founders, and any member while they allow it; it goes with whoever added it */
+static void lagoons(void)
+{
+    Net net;
+    std::vector<std::unique_ptr<End>> ends;
+    auto a = sim(net, ends), b = sim(net, ends), c = sim(net, ends);
+    std::vector<Sim *> all{ a.get(), b.get(), c.get() };
+    std::string pool = a->peer->create("Lagoons"), why, got;
+    CHECK(a->peer->seed(pool, a->address));
+    for (Sim *s : { b.get(), c.get() }) {
+        CHECK(s->peer->join(a->peer->invite(pool, 0, 0), &got, &why) == 0);
+        run(all, 2);
+    }
+    Key one{}, two{}, seal{};
+    one[0] = 1;
+    two[0] = 2;
+    auto listed = [&](Sim &at, const Key &node) {
+        bool yes = false;
+        at.peer->with(pool, [&](Replica &r) { yes = r.state().nodes.count(node_id(node)) != 0; });
+        return yes;
+    };
+    CHECK(!b->peer->add_node(pool, one, seal, "one.example"));
+    CHECK(!b->peer->allow_lagoons(pool, true)); /* not theirs to say */
+    CHECK(a->peer->add_node(pool, two, seal, "two.example"));
+    CHECK(a->peer->allow_lagoons(pool, true));
+    run(all, 3);
+    CHECK(b->peer->add_node(pool, one, seal, "one.example"));
+    CHECK(!c->peer->remove_node(pool, node_id(one))); /* neither theirs nor an admin's */
+    run(all, 3);
+    for (Sim *s : all)
+        CHECK(listed(*s, one) && listed(*s, two));
+    CHECK(a->peer->allow_lagoons(pool, false)); /* b's waits */
+    run(all, 3);
+    for (Sim *s : all)
+        CHECK(!listed(*s, one) && listed(*s, two));
+    CHECK(a->peer->allow_lagoons(pool, true));
+    run(all, 3);
+    CHECK(listed(*a, one));
+    CHECK(b->peer->act(pool, "member.leave", "")); /* and goes when b does */
+    run(all, 3);
+    CHECK(!listed(*a, one) && listed(*a, two));
+}
+
 static void sealed(void)
 {
     Net net;
@@ -967,6 +1010,18 @@ static void real_puddles(void)
             CHECK(json_get_raw(made, "founders", &list) && json_items(list).size() == 2 && list.find(other) != std::string::npos);
             CHECK(made.find("\"founder\":true") != std::string::npos);
         }
+        /* Lagoons (ezp2p/lagoon has the tests against a running one): none yet, and only a lagoon:// link adds one */
+        CHECK(a.api("GET", "/api/v1/lagoons", "", &out) == 200 && out == "{\"lagoons\":[]}");
+        CHECK(a.api("POST", "/api/v1/lagoons/add", "{\"link\":\"pool://nope\"}", &out) == 400 && out.find("bad_link") != std::string::npos);
+        /* the lagoon:// may be left off and no port means 443: nothing is there, so it is unreachable and not a bad link */
+        puddle::pool::Key node{};
+        char b32[60] = "";
+        CHECK(pp_base32_encode(node.data(), node.size(), b32, sizeof b32));
+        CHECK(a.api("POST", "/api/v1/lagoons/add",
+                    "{\"link\":\"127.0.0.1?id=" + puddle::pool::node_id(node) + "&key=" + b32 + "&seal=" + b32 + "&code=00\"}",
+                    &out) == 502 &&
+              out.find("unreachable") != std::string::npos);
+        CHECK(a.api("GET", "/api/v1/lagoons/" + std::string(52, 'a'), "", &out) == 404 && out.find("no_lagoon") != std::string::npos);
         CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Real\"}", &out) == 200);
         CHECK(json_get(out, "id", &pool));
         std::string p = "/api/v1/pools/" + pool;
@@ -993,6 +1048,7 @@ static void real_puddles(void)
             CHECK(a.api("POST", say, "{\"body\":\"" + large + "\"}") == 200);
 
         CHECK(eventually([&] { return b.api("GET", read, "", &out) == 200 && out.size() > 12 * 4000; }));
+
         a.down();
         Link l;
         CHECK(parse_link(link, &l));
@@ -1038,6 +1094,38 @@ static void real_puddles(void)
         CHECK(a.up()); /* back again, from what it kept */
         CHECK(eventually([&] { return a.api("GET", read, "", &out) == 200 && out.find("from c") != std::string::npos &&
                                       out.find("from a") != std::string::npos; }));
+
+        /* joining with an address and a passphrase, or a code that works once. Last: who leaves here
+         * changes the Pool's key, which someone joining later with an earlier invite has to be granted by an admin */
+        {
+            Real d, e;
+            CHECK(d.make("d") && e.make("e"));
+            auto with = [&](Real &who, const std::string &phrase) {
+                int st = who.api("POST", "/api/v1/invites/resolve", "{\"address\":\"" + a.address + "\",\"passphrase\":\"" + phrase + "\"}", &out);
+                std::string invite;
+                if (st != 200 || !json_get(out, "link", &invite))
+                    return st;
+                return who.api("POST", "/api/v1/pools/join", "{\"link\":\"" + invite + "\"}", &out);
+            };
+            CHECK(with(d, "purple ducks") == 409 && out.find("wrong_passphrase") != std::string::npos); /* none set yet */
+            CHECK(a.api("POST", p + "/passphrase", "{\"passphrase\":\"purple ducks\"}") == 204);
+            CHECK(a.api("GET", p, "", &out) == 200 && out.find("\"passphrase\":true") != std::string::npos);
+            CHECK(with(d, "purple geese") == 409 && out.find("wrong_passphrase") != std::string::npos);
+            CHECK(with(d, "  purple ducks ") == 200);
+            CHECK(d.api("GET", read, "", &out) == 200 && out.find("from a") != std::string::npos);
+            std::string code;
+            CHECK(a.api("POST", p + "/passphrase", "{\"generate\":true}", &out) == 200);
+            CHECK(json_get(out, "code", &code) && code.size() == 14);
+            CHECK(with(e, code) == 200);
+            CHECK(e.api("POST", p + "/leave", "{}") == 204);
+            Real g;
+            CHECK(g.make("g"));
+            CHECK(with(g, code) == 409); /* used */
+            CHECK(a.api("POST", p + "/passphrase", "{\"passphrase\":\"\"}") == 204);
+            CHECK(with(g, "purple ducks") == 409);
+            CHECK(g.api("POST", "/api/v1/invites/resolve", "{\"address\":\"127.0.0.1:1\",\"passphrase\":\"x\"}", &out) == 502);
+            CHECK(b.api("POST", p + "/passphrase", "{\"generate\":true}") == 409); /* no admin of it */
+        }
     }
     std::filesystem::remove_all(root);
 }
@@ -1273,6 +1361,7 @@ int main(int argc, char **argv)
     admins();
     founders();
     more_founders();
+    lagoons();
     sealed();
     files();
     any_order();

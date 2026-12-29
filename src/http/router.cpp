@@ -463,7 +463,7 @@ size_t puddle_router_handle_big(const puddle_router *r, const puddle_request *re
     int by_token = (rt->auth == PUDDLE_AUTH_OWNER || rt->auth == PUDDLE_AUTH_LOCAL) && owner_ok;
     if (rt->auth == PUDDLE_AUTH_LOCAL && !owner_ok)
         return not_found(out, cap, status);
-    if (!by_token) {
+    if (!by_token && rt->auth != PUDDLE_AUTH_ANYONE) {
         char me[PUDDLE_USER_ID_LEN + 1];
         puddle_identity_id(ctx->identity, me);
         int chain = rt->auth == PUDDLE_AUTH_CHAIN || rt->auth == PUDDLE_AUTH_CHAIN_OPEN || rt->auth == PUDDLE_AUTH_CHAIN_ANON ||

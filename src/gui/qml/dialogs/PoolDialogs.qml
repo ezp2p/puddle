@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "../components"
 import "../theme"
 
-// The small things a Pool asks for: the invite to pass on, the address to share from, a channel's or the Pool's name, and
+// The small things a Pool asks for: the invite to pass on, the address to seed at, a new channel's name, and
 // what a Pool is.
 Item {
     id: root
@@ -12,10 +12,10 @@ Item {
     required property var chats
     readonly property var pools: chats.pools
 
-    function showInvite(link) { inviteLink.text = link; invite.open() }
+    function showInvite(link) { inviteLink.text = link; newPassphrase.text = ""; code.text = ""; invite.open() }
     function askAddress() { address.text = ""; addressDialog.open(); address.forceActiveFocus() }
-    function newChannel() { named.ask(qsTr("New channel"), "", name => root.pools.createChannel(name)) }
-    function rename() { named.ask(qsTr("Rename Pool"), pools.currentName, name => root.pools.rename(name)) }
+    function newChannel() { channelName.text = ""; isVoice.checked = false; serverPick.load(""); channelDialog.open(); channelName.forceActiveFocus() }
+    function voiceServer(channel, choice) { serverDialog.channel = channel; changePick.load(choice); serverDialog.open() }
     function about() { aboutDialog.open() }
 
     Dialog {
@@ -35,7 +35,49 @@ Item {
             spacing: 8
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Good for a week. Anyone holding it can join and read the Pool, so send it only to those you mean to.") }
             TextField { id: inviteLink; objectName: "poolInviteLink"; Layout.fillWidth: true; readOnly: true; selectByMouse: true }
+
+            // or without the long link: the address and something short to type (spec/15)
+            Label {
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                wrapMode: Text.Wrap
+                text: qsTr("Or give them the address %1 with a passphrase of yours, or a code that works once.").arg(inviteLink.text.replace(/^pool:\/\//, "").split("?")[0])
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField {
+                    id: newPassphrase
+                    objectName: "poolPassphrase"
+                    Layout.fillWidth: true
+                    placeholderText: root.pools.hasPassphrase ? qsTr("A passphrase is set") : qsTr("A passphrase")
+                    onAccepted: if (text.trim() !== "") setPassphrase.clicked()
+                }
+                Button {
+                    id: setPassphrase
+                    objectName: "setPoolPassphrase"
+                    text: qsTr("Set")
+                    enabled: newPassphrase.text.trim() !== ""
+                    onClicked: { root.pools.setPassphrase(newPassphrase.text); newPassphrase.text = "" }
+                }
+                Button {
+                    objectName: "removePoolPassphrase"
+                    visible: root.pools.hasPassphrase
+                    text: qsTr("Remove")
+                    onClicked: { root.pools.setPassphrase(""); code.text = "" }
+                }
+            }
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; opacity: 0.75; text: qsTr("Anyone who knows the passphrase and the address can join, so avoid one that is easy to guess.") }
+            RowLayout {
+                Layout.fillWidth: true
+                Button { objectName: "makePoolCode"; text: qsTr("Make a one-time code"); onClicked: root.pools.makeCode() }
+                TextField { id: code; objectName: "poolCode"; Layout.fillWidth: true; visible: text !== ""; readOnly: true; selectByMouse: true }
+            }
         }
+    }
+
+    Connections {
+        target: root.pools
+        function onCodeMade(made) { code.text = made }
     }
 
     Dialog {
@@ -47,7 +89,7 @@ Item {
         width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
         footer: DialogButtonBox {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-            Button { text: qsTr("Share"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { text: qsTr("Start seeding"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
         }
         onAccepted: if (address.text.trim() !== "") root.pools.setSeeding(true, address.text)
         ColumnLayout {
@@ -59,18 +101,53 @@ Item {
     }
 
     Dialog {
-        id: named
-        property var action: null
-        function ask(heading, value, what) { title = heading; field.text = value; action = what; open(); field.forceActiveFocus() }
+        id: channelDialog
+        objectName: "poolChannelDialog"
+        title: qsTr("New channel")
         anchors.centerIn: Overlay.overlay
         modal: true
-        width: Math.min(380, Overlay.overlay ? Overlay.overlay.width - 24 : 380)
+        width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
+        footer: DialogButtonBox {
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            Button { objectName: "poolChannelOk"; text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+        }
+        onAccepted: {
+            if (channelName.text.trim() === "") return
+            if (isVoice.checked) root.pools.createVoiceChannel(channelName.text, serverPick.currentValue)
+            else root.pools.createChannel(channelName.text)
+        }
+        ColumnLayout {
+            width: channelDialog.availableWidth
+            spacing: 8
+            TextField { id: channelName; objectName: "poolChannelName"; Layout.fillWidth: true; maximumLength: 64; placeholderText: qsTr("Name"); onAccepted: channelDialog.accept() }
+            CheckBox { id: isVoice; objectName: "poolChannelVoice"; text: qsTr("Voice channel") }
+            Label { visible: isVoice.checked; text: qsTr("Voice server") }
+            VoiceServerPick { id: serverPick; source: root.pools; objectName: "poolChannelServer"; visible: isVoice.checked; Layout.fillWidth: true }
+            Label {
+                visible: isVoice.checked && root.pools.voiceServers.length === 0
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: Theme.warning
+                text: qsTr("No voice server is listed yet, so nobody can talk there. Add a Lagoon that carries voice, in Settings > Lagoons.")
+            }
+        }
+    }
+
+    Dialog {
+        id: serverDialog
+        property string channel: ""
+        objectName: "poolVoiceServerDialog"
+        title: qsTr("Voice server")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
         footer: DialogButtonBox {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
             Button { text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
         }
-        onAccepted: if (action && field.text.trim() !== "") action(field.text)
-        TextField { id: field; objectName: "poolNameField"; width: named.availableWidth; maximumLength: 64; onAccepted: named.accept() }
+        onAccepted: root.pools.setChannelVoice(channel, changePick.currentValue)
+        VoiceServerPick { id: changePick; source: root.pools; objectName: "poolVoiceServerPick"; width: serverDialog.availableWidth }
     }
 
     Dialog {
@@ -84,7 +161,7 @@ Item {
         Label {
             width: aboutDialog.availableWidth
             wrapMode: Text.Wrap
-            text: qsTr("This is a Pool: it has no server. Its members' Puddles keep it between them, and those who share it pass it to the others. Messages and files are encrypted; who is in it, and who wrote when, is not.")
+            text: qsTr("This is a Pool: it has no server. Its members' Puddles keep it between them, and those who seed it pass it to the others. Messages and files are encrypted; who is in it, and who wrote when, is not.")
         }
     }
 }

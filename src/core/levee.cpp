@@ -41,10 +41,12 @@ int puddle_levee_link_parse(const char *text, puddle_levee_link *out)
     while (*text == ' ' || *text == '\t' || *text == '\n')
         text++;
     static const char scheme[] = "levee://";
-    if (strncmp(text, scheme, sizeof scheme - 1) != 0)
+    if (strncmp(text, scheme, sizeof scheme - 1) == 0)
+        text += sizeof scheme - 1;
+    else if (strstr(text, "://"))
         return -1;
     char buf[512];
-    snprintf(buf, sizeof buf, "%s", text + sizeof scheme - 1);
+    snprintf(buf, sizeof buf, "%s", text);
     size_t n = strlen(buf);
     while (n && (buf[n - 1] == ' ' || buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == '\t'))
         buf[--n] = '\0';

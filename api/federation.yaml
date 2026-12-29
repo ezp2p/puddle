@@ -541,6 +541,24 @@ paths:
       responses:
         "204": { description: Connecting }
         "404": { description: No such connection }
+  /join/v1/start:
+    post:
+      tags: [pools]
+      summary: Begin joining with a passphrase (spec/15). Unsigned; 404 when there is none to give
+      description: "{pa, hint} to {s, offers: [pb]}."
+      security: []
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /join/v1/finish:
+    post:
+      tags: [pools]
+      summary: Prove the passphrase and be given an invite. One go for each start
+      description: "{s, proofs: [cA]} to {offer, cb, invite}, the invite sealed under the shared key."
+      security: []
+      responses:
+        "200": { description: OK }
+        "404": { $ref: "#/components/responses/NotFound" }
   /pool/v1/{pool}/join:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
