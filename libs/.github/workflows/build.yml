@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libssl-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libssl-dev libyaml-dev
 
       - name: libpuddle-proto
         run: |
@@ -30,7 +30,7 @@ jobs:
           cmake --build build-lib
           ctest --test-dir build-lib --output-on-failure
 
-      - name: Common code (the Pool library and what is under it)
+      - name: Common code (the Pool library, HTTPS and what is under them)
         run: |
           cmake -S common -B build-common -G Ninja
           cmake --build build-common
