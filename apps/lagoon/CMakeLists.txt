@@ -13,7 +13,39 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/puddle/third_party/protoco
 endif()
 set(PUDDLE_BUILD_GUI OFF CACHE BOOL "" FORCE)
 set(PUDDLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(PUDDLE_CALLS OFF CACHE BOOL "" FORCE)
+option(LAGOON_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+
+# Voice rooms need libdatachannel: the system's when it has one, otherwise built from source at a fixed release. Without it a
+# Lagoon still seeds.
+option(LAGOON_VOICE "Voice rooms, with libdatachannel" ON)
+if(LAGOON_VOICE)
+  find_package(LibDataChannel QUIET)
+  if(LibDataChannel_FOUND)
+    set(PUDDLE_SFU_DATACHANNEL LibDataChannel::LibDataChannel)
+  else()
+    include(FetchContent)
+    set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+    set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
+    set(NO_TESTS ON CACHE BOOL "" FORCE)
+    set(LIBSRTP_TEST_APPS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(libdatachannel
+      GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+      GIT_TAG v0.24.5
+      GIT_SHALLOW TRUE
+      GIT_SUBMODULES deps/libjuice deps/libsrtp deps/usrsctp deps/plog deps/json)
+    FetchContent_MakeAvailable(libdatachannel)
+    set(PUDDLE_SFU_DATACHANNEL LibDataChannel::LibDataChannelStatic)
+  endif()
+  add_subdirectory(third_party/puddle/third_party/protocol/voice EXCLUDE_FROM_ALL)
+endif()
+
+# The tests talk on a voice server with real Puddles, so theirs are built with calls; lagoond itself uses none of it.
+if(LAGOON_VOICE AND LAGOON_BUILD_TESTS)
+  set(PUDDLE_CALLS ON CACHE BOOL "" FORCE)
+  set(PUDDLE_DATACHANNEL ${PUDDLE_SFU_DATACHANNEL} CACHE STRING "" FORCE)
+else()
+  set(PUDDLE_CALLS OFF CACHE BOOL "" FORCE)
+endif()
 add_subdirectory(third_party/puddle EXCLUDE_FROM_ALL)
 
 add_compile_options(-Wall -Wextra)
@@ -24,16 +56,20 @@ endif()
 add_library(lagoon_lib STATIC
   src/config.cpp
   src/node.cpp
-  src/server.cpp)
+  src/server.cpp
+  src/voice.cpp)
 target_include_directories(lagoon_lib PUBLIC src)
 target_link_libraries(lagoon_lib PUBLIC puddle_pool puddle_http)
+if(LAGOON_VOICE)
+  target_link_libraries(lagoon_lib PUBLIC puddle_sfu)
+  target_compile_definitions(lagoon_lib PRIVATE LAGOON_HAVE_VOICE=1)
+endif()
 target_compile_definitions(lagoon_lib PRIVATE LAGOON_VERSION="${PROJECT_VERSION}")
 
 add_executable(lagoond src/lagoond.cpp)
 target_link_libraries(lagoond PRIVATE lagoon_lib)
 install(TARGETS lagoond RUNTIME DESTINATION bin)
 
-option(LAGOON_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 if(LAGOON_BUILD_TESTS)
   enable_testing()
   # against real Puddles (Puddle's service layer), over HTTPS on this computer

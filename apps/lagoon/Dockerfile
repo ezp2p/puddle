@@ -7,7 +7,7 @@
 
 FROM debian:trixie-slim AS build
 RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential cmake ca-certificates libssl-dev libyaml-dev \
+ && apt-get install -y --no-install-recommends build-essential cmake ca-certificates git libssl-dev libyaml-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY CMakeLists.txt ./
@@ -29,6 +29,6 @@ USER lagoon
 WORKDIR /data
 ENV HOME=/data LAGOON_DATA=/data
 VOLUME /data
-EXPOSE 443
+EXPOSE 443 443/udp
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["lagoond"]

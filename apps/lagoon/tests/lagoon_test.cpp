@@ -8,6 +8,11 @@
 #include "core/link.h"
 #include "http/client.h"
 #include "service/server.h"
+#ifdef PUDDLE_HAVE_CALLS
+#include "federation/calls.h"
+#include <map>
+#include <mutex>
+#endif
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -351,6 +356,124 @@ static void with_puddles()
     CHECK(claim(stranger, l, code_of(lagoon::make_link(l.st, l.key, l.cfg.address))) == 200);
 }
 
+/* ---- voice rooms: two real Puddles talking on a Lagoon, with the Pool's sealing ---- */
+
+#ifdef PUDDLE_HAVE_CALLS
+struct Heard {
+    std::mutex mu;
+    std::map<std::string, int> from; /* member -> frames that opened to what was said */
+    int of(const std::string &who)
+    {
+        std::lock_guard<std::mutex> g(mu);
+        return from.count(who) ? from[who] : 0;
+    }
+};
+
+static void on_frame(void *user, const char *, const char *from, const unsigned char *frame, size_t len, uint32_t)
+{
+    auto *h = static_cast<Heard *>(user);
+    if (len != 60 || frame[0] != 'V')
+        return;
+    std::lock_guard<std::mutex> g(h->mu);
+    h->from[from]++;
+}
+
+static void say(Real &who, int n)
+{
+    for (int k = 0; k < n; k++) {
+        unsigned char f[60] = { 'V', (unsigned char)k };
+        puddle_voice_send_audio(puddle_server_calls(who.srv), f, sizeof f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
+static std::string id_of(Real &who)
+{
+    char id[PUDDLE_USER_ID_LEN + 1];
+    puddle_identity_id(puddle_server_identity(who.srv), id);
+    return id;
+}
+
+static bool in_voice(Real &who)
+{
+    std::string out;
+    return who.api("GET", "/api/v1/voice", "", &out) == 200 && out.find("\"state\":\"active\"") != std::string::npos;
+}
+
+static void voice()
+{
+    Real a, b;
+    Lagoon l;
+    l.cfg.voice = true;
+    l.cfg.location = "AU-QLD";
+    CHECK(l.make("voice-lagoon") && a.make("va") && b.make("vb"));
+    Heard at_a, at_b;
+    /* (a Puddle's calls start with its running, a moment after it is made) */
+    CHECK(eventually([&] { return puddle_server_calls(a.srv) && puddle_server_calls(b.srv); }));
+    puddle_calls_on_audio(puddle_server_calls(a.srv), on_frame, &at_a);
+    puddle_calls_on_audio(puddle_server_calls(b.srv), on_frame, &at_b);
+
+    /* registered and put in a Pool as Settings does it: listed as a seed node and as a voice server, where it says it is */
+    std::string out, id, pool, invite, voice_channel;
+    CHECK(a.api("POST", "/api/v1/lagoons/add", "{\"link\":\"" + lagoon::make_link(l.st, l.key, l.cfg.address) + "\"}", &out) == 200 &&
+          json_get(out, "id", &id));
+    CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Talk\"}", &out) == 200 && json_get(out, "id", &pool));
+    const std::string p = "/api/v1/pools/" + pool;
+    CHECK(a.api("POST", p + "/seed", "{\"on\":true,\"address\":\"" + a.address + "\"}") == 204);
+    CHECK(a.api("POST", "/api/v1/lagoons/" + id + "/pools/add", "{\"pool\":\"" + pool + "\"}") == 204);
+    CHECK(a.api("GET", p, "", &out) == 200 && out.find("\"location\":\"AU-QLD\"") != std::string::npos);
+
+    /* a voice channel, for any server in Australia */
+    CHECK(a.api("POST", p + "/channels/create", "{\"name\":\"room\",\"voice\":\"AU\"}") == 204);
+    std::string channels;
+    CHECK(a.api("GET", p, "", &out) == 200 && json_get_raw(out, "channels", &channels));
+    for (const std::string &c : json_items(channels)) {
+        std::string kind;
+        if (json_get(c, "kind", &kind) && kind == "voice")
+            json_get(c, "id", &voice_channel);
+    }
+    CHECK(!voice_channel.empty());
+    const std::string join = p + "/channels/" + voice_channel + "/voice/join";
+
+    CHECK(a.api("POST", p + "/invite", "{}", &out) == 200 && json_get(out, "link", &invite));
+    CHECK(b.api("POST", "/api/v1/pools/join", "{\"link\":\"" + invite + "\"}") == 200);
+    CHECK(eventually([&] {
+        return b.api("GET", p, "", &out) == 200 && out.find(voice_channel) != std::string::npos &&
+               out.find("AU-QLD") != std::string::npos;
+    }));
+
+    /* (the voice server may not have heard of the channel yet) */
+    CHECK(eventually([&] { return a.api("POST", join, "{}") == 200; }));
+    CHECK(eventually([&] { return in_voice(a); }));
+    /* (nor of B, whom it hears of from A) */
+    CHECK(eventually([&] { return b.api("POST", join, "{}", &out) == 200; }));
+    CHECK(eventually([&] { return in_voice(b); }));
+    CHECK(eventually([&] {
+        say(a, 5);
+        say(b, 5);
+        return at_a.of(id_of(b)) >= 3 && at_b.of(id_of(a)) >= 3;
+    }));
+    CHECK(eventually([&] {
+        return a.api("GET", p + "/voice", "", &out) == 200 && out.find(id_of(b)) != std::string::npos;
+    }));
+
+    /* removed from the Pool: out of the room, and not let back */
+    CHECK(a.api("POST", p + "/members/" + id_of(b) + "/remove", "{}") == 204);
+    CHECK(eventually([&] { return !in_voice(b); }));
+    CHECK(b.api("POST", join, "{}") != 200);
+
+    /* a choice no listed server matches */
+    CHECK(a.api("POST", "/api/v1/voice/leave", "{}") < 300);
+    CHECK(a.api("POST", p + "/channels/" + voice_channel + "/voice", "{\"voice\":\"NZ\"}") == 204);
+    CHECK(a.api("POST", join, "{}", &out) != 200 && out.find("no_server") != std::string::npos);
+}
+#else
+static void voice()
+{
+    printf("voice: skipped (built without calls)\n");
+}
+#endif
+
 /* ---- upgrades: a data folder written by an earlier build still opens ----
  *
  * tests/fixtures/<name> is a data folder as some build left it, with expected.txt: what that build saw in it. They are never
@@ -451,6 +574,7 @@ int main(int argc, char **argv)
         settings();
         upgrades();
         with_puddles();
+        voice();
     }
     std::filesystem::remove_all(root);
     if (failures)

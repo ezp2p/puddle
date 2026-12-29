@@ -2,6 +2,7 @@
 
 #include "core/link.h"
 #include "core/yamltree.h"
+#include "pool/event.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -24,9 +25,20 @@ static bool port_of(const std::string &text, uint16_t *out)
     return true;
 }
 
+static bool yes_or_no(const std::string &text, bool *out)
+{
+    if (text == "true" || text == "yes" || text == "1")
+        *out = true;
+    else if (text == "false" || text == "no" || text == "0")
+        *out = false;
+    else
+        return text.empty();
+    return true;
+}
+
 bool load_config(const std::string &file, Config *c, std::string *err)
 {
-    std::string path = file, port;
+    std::string path = file, port, seed, voice, voice_port;
     if (path.empty() && env("LAGOON_CONFIG"))
         path = env("LAGOON_CONFIG");
     if (!path.empty()) {
@@ -47,6 +59,14 @@ bool load_config(const std::string &file, Config *c, std::string *err)
                 c->address = v;
             else if (key == "data_dir" && v)
                 c->data_dir = v;
+            else if (key == "seed" && v)
+                seed = v;
+            else if (key == "voice" && v)
+                voice = v;
+            else if (key == "voice_port" && v)
+                voice_port = v;
+            else if (key == "location" && v)
+                c->location = v;
             else {
                 *err = path + ": what is `" + key + "`?";
                 puddle_yaml_free(root);
@@ -63,6 +83,30 @@ bool load_config(const std::string &file, Config *c, std::string *err)
         c->address = env("LAGOON_ADDRESS");
     if (env("LAGOON_DATA"))
         c->data_dir = env("LAGOON_DATA");
+    if (env("LAGOON_SEED"))
+        seed = env("LAGOON_SEED");
+    if (env("LAGOON_VOICE"))
+        voice = env("LAGOON_VOICE");
+    if (env("LAGOON_VOICE_PORT"))
+        voice_port = env("LAGOON_VOICE_PORT");
+    if (env("LAGOON_LOCATION"))
+        c->location = env("LAGOON_LOCATION");
+    if (!yes_or_no(seed, &c->seed) || !yes_or_no(voice, &c->voice)) {
+        *err = "seed and voice are true or false";
+        return false;
+    }
+    if (!c->seed && !c->voice) {
+        *err = "seed and voice are both off: there is nothing to do";
+        return false;
+    }
+    if (!voice_port.empty() && !port_of(voice_port, &c->voice_port)) {
+        *err = "voice_port: " + voice_port + " is not a port";
+        return false;
+    }
+    if (!c->location.empty() && !puddle::pool::location_ok(c->location)) {
+        *err = "location: " + c->location + " is not an ISO 3166 code such as AU or AU-WA";
+        return false;
+    }
     if (!port.empty() && !port_of(port, &c->port)) {
         *err = "port: " + port + " is not a port";
         return false;

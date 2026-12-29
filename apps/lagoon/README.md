@@ -4,6 +4,8 @@ A dedicated seed for [Pools](https://www.ezp2p.org/wiki/pools/): a headless daem
 content and serves it to members, so that the Pool stays available while their own computers are off. The protocol calls
 this a **pool node**.
 
+It can also be a Pool's **voice server**, forwarding its voice rooms (`voice: true`), instead of or as well as seeding.
+
 It is **blind**: it holds no Pool key, so it can't read the names, messages or files it carries. It does see what anyone
 holding a Pool's events sees: who the members are, who wrote when and in which channel, sizes and addresses.
 
@@ -20,6 +22,9 @@ git clone https://github.com/ezp2p/lagoon && cd lagoon
 LAGOON_ADDRESS=lagoon.example.org docker compose up -d
 docker compose exec lagoon lagoond --link     # the lagoon:// link: give it to your Puddle
 ```
+
+For voice, set `LAGOON_VOICE=true` and open the same port number for UDP too. `LAGOON_LOCATION` (ISO 3166, such as `AU-WA`)
+says where it is to people choosing a server.
 
 It needs its own address and an open TCP port, 443 unless you set another (`LAGOON_PORT`, and then say it in the address
 too). Outside a container, listening on 443 needs root or `setcap cap_net_bind_service=+ep lagoond`. It makes a self-signed certificate; nothing checks it, since everything it

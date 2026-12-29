@@ -8,6 +8,7 @@
  * its shape, raise it, read every older one, and add a folder to tests/fixtures. */
 
 #include "config.h"
+#include "voice.h"
 
 #include "core/ratelimit.h"
 #include "http/http.h"
@@ -51,7 +52,12 @@ public:
     /* Check who asks, do it, and write the answer (a whole HTTP response; a long body goes in `big`). */
     size_t respond(const puddle_request &req, const unsigned char *body, size_t len, char *out, size_t cap, int *status,
                    puddle_big *big);
-    void tick() { peer_->tick(); }
+    void tick()
+    {
+        peer_->tick();
+        if (voice_)
+            voice_->tick();
+    }
     puddle::pool::Peer &peer() { return *peer_; }
 
 private:
@@ -70,6 +76,7 @@ private:
     struct Net;
     std::unique_ptr<Net> net_;
     std::unique_ptr<puddle::pool::Peer> peer_;
+    std::unique_ptr<Voice> voice_; /* NULL while voice is off; goes before peer_ */
     puddle_replay *replay_;
     puddle_bucket *strangers_; /* key chains checked for people not yet known */
     std::mutex owner_mu_;

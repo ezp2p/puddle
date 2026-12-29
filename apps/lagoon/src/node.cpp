@@ -147,11 +147,17 @@ Node::Node(const Config &cfg, const NodeKey &key, puddle_store *store, puddle_st
     /* no chain and no unseal: it is not a member, and holds no Pool keys */
     puddle::pool::Options o;
     o.always_seeds = true;
+    o.admin_only = !cfg_.seed;
     peer_ = std::make_unique<Peer>(me, *net_, store, st, o);
+    if (cfg_.voice && (voice_ = Voice::make(cfg_, *peer_)))
+        peer_->serve_voice([this](const std::string &pool, const std::string &member, const std::string &what, const std::string &body) {
+            return voice_->handle(pool, member, what, body);
+        });
 }
 
 Node::~Node()
 {
+    voice_.reset();
     peer_.reset();
     puddle_replay_free(replay_);
     puddle_bucket_free(strangers_);
@@ -277,7 +283,7 @@ std::string Node::status()
         bool listed = false;
         std::vector<std::string> blobs;
         peer_->with(id, [&](Replica &r) {
-            listed = r.state().nodes.count(key_.id) != 0;
+            listed = r.state().nodes.count(key_.id) != 0 || r.state().voice.count(key_.id) != 0;
             for (const std::string &log : r.logs())
                 for (const puddle::pool::Event *e : r.log(log)) {
                     events++;
@@ -303,7 +309,8 @@ std::string Node::status()
                   ",\"bytes\":" + std::to_string(bytes) + "}");
     }
     return "{\"id\":\"" + key_.id + "\",\"version\":\"" LAGOON_VERSION "\",\"address\":" + json_str(cfg_.address) +
-           ",\"started\":" + std::to_string(started_) + ",\"disk_used\":" + std::to_string(used) +
+           ",\"seed\":" + (cfg_.seed ? "true" : "false") + ",\"voice\":" + (voice_ ? "true" : "false") +
+           ",\"location\":" + json_str(cfg_.location) + ",\"started\":" + std::to_string(started_) + ",\"disk_used\":" + std::to_string(used) +
            ",\"disk_free\":" + std::to_string(ec ? 0 : space.available) + ",\"received\":" + std::to_string(received_.load()) +
            ",\"sent\":" + std::to_string(sent_.load()) + ",\"pools\":[" + pools + "]}";
 }
@@ -407,7 +414,8 @@ size_t Node::respond(const puddle_request &req, const unsigned char *body, size_
             return l->node->claim_key(*l->body, sender, kid, pub);
         if (p.rfind("/lagoon/", 0) == 0)
             return l->node->owner_key(sender, kid, pub);
-        if (p.size() > 14 && p.compare(p.size() - 5, 5, "/join") == 0)
+        /* joining a Pool, which a stranger does with an invite; joining a voice room (".../voice/join") is a member's */
+        if (p.size() > 14 && p.compare(p.size() - 5, 5, "/join") == 0 && p.find("/voice/") == std::string::npos)
             return l->node->join_key(*l->body, sender, kid, pub);
         return l->node->pool_key(sender, kid, pub);
     };
