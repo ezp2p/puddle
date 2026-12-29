@@ -43,7 +43,7 @@ Settings are in [`lagoon.yaml.example`](lagoon.yaml.example), or the environment
 
 ## Build and test
 
-Needs CMake, a C++20 compiler, OpenSSL 3 and libyaml. The Pool code, storage and HTTPS are Puddle's, built from the
+Needs CMake, a C++20 compiler, OpenSSL 3 and libyaml. The Pool library is the protocol repository's and HTTPS is Puddle's, both built from the
 submodule `third_party/puddle`.
 
 ```sh

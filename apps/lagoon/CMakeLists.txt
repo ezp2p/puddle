@@ -6,8 +6,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# The Pool code, storage, HTTPS and libpuddle-proto are Puddle's, built from the submodule third_party/puddle (which carries
-# third_party/protocol itself): `git submodule update --init --recursive` after cloning.
+# HTTPS is Puddle's; the Pool library, storage and libpuddle-proto are the protocol repository's. Both come from the
+# submodule third_party/puddle, which carries third_party/protocol itself: `git submodule update --init --recursive`
+# after cloning.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/puddle/third_party/protocol/lib/CMakeLists.txt)
   message(FATAL_ERROR "third_party/puddle is missing: run git submodule update --init --recursive")
 endif()
