@@ -47,6 +47,7 @@ extern "C" {
 #include <map>
 #include <mutex>
 #include <poll.h>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,9 @@ struct FakePond {
     int listen_fd = -1, stop_fd[2] = { -1, -1 };
     unsigned port = 0, udp = 0;
     std::thread acceptor;
+    std::mutex conns_mu;
+    std::vector<std::thread> servers; /* one for each connection, joined before anything they use goes */
+    std::set<int> conns;              /* those still open */
     std::mutex mu;
     std::condition_variable news;
     std::string me;                       /* the Puddle that joined */
@@ -453,6 +457,8 @@ struct FakePond {
             SSL_shutdown(ssl);
         }
         SSL_free(ssl);
+        std::lock_guard<std::mutex> g(conns_mu);
+        conns.erase(fd);
         close(fd);
     }
 
@@ -482,8 +488,11 @@ struct FakePond {
                 if (p[1].revents)
                     break;
                 int fd = accept(listen_fd, NULL, NULL);
-                if (fd >= 0)
-                    std::thread([this, fd] { serve(fd); }).detach();
+                if (fd >= 0) {
+                    std::lock_guard<std::mutex> g(conns_mu);
+                    conns.insert(fd);
+                    servers.emplace_back([this, fd] { serve(fd); });
+                }
             }
         });
         return true;
@@ -511,6 +520,13 @@ struct FakePond {
         close_voice();
         if (stop_fd[1] >= 0 && write(stop_fd[1], "x", 1) == 1 && acceptor.joinable())
             acceptor.join();
+        {
+            std::lock_guard<std::mutex> g(conns_mu);
+            for (int fd : conns)
+                shutdown(fd, SHUT_RDWR); /* one waiting for the next request stops waiting */
+        }
+        for (std::thread &t : servers)
+            t.join();
         if (listen_fd >= 0)
             close(listen_fd);
     }
@@ -590,11 +606,11 @@ int main(int argc, char **argv)
     qputenv("PUDDLE_TEST_NO_AUDIO", "1");
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
+    Heard heard; /* before the Puddles: their threads write into it until they are down */
     Node ann, bob;
     CHECK(ann.up(tmp.path(), "Ann") && bob.up(tmp.path(), "Bob"));
     puddle_calls *calls = puddle_server_calls(ann.srv);
     CHECK(calls != nullptr);
-    Heard heard;
     puddle_calls_on_audio(calls, on_frame, &heard);
     puddle_calls_on_video(calls, on_picture, &heard);
 
