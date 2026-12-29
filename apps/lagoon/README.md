@@ -43,8 +43,10 @@ Settings are in [`lagoon.yaml.example`](lagoon.yaml.example), or the environment
 
 ## Build and test
 
-Needs CMake, a C++20 compiler, OpenSSL 3 and libyaml. The Pool library is the protocol repository's and HTTPS is Puddle's, both built from the
-submodule `third_party/puddle`.
+Needs CMake, a C++20 compiler, OpenSSL 3 and libyaml. The Pool library, storage and HTTPS are the protocol repository's,
+built from the submodule `third_party/protocol`. The tests also fetch Puddle, to talk to a real one;
+`-DLAGOON_BUILD_TESTS=OFF` builds `lagoond` without it. In a checkout from before 2026-12-29, run
+`git submodule update --init` once after pulling.
 
 ```sh
 git clone --recurse-submodules https://github.com/ezp2p/lagoon && cd lagoon

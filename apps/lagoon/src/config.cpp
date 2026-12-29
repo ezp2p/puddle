@@ -1,7 +1,7 @@
 #include "config.h"
 
-#include "core/link.h"
-#include "core/yamltree.h"
+#include "base/address.h"
+#include "base/yamltree.h"
 #include "pool/event.hpp"
 
 #include <cstdlib>

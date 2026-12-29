@@ -6,14 +6,11 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# HTTPS is Puddle's; the Pool library, storage and libpuddle-proto are the protocol repository's. Both come from the
-# submodule third_party/puddle, which carries third_party/protocol itself: `git submodule update --init --recursive`
-# after cloning.
-if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/puddle/third_party/protocol/lib/CMakeLists.txt)
-  message(FATAL_ERROR "third_party/puddle is missing: run git submodule update --init --recursive")
+# The Pool library, storage, HTTPS and libpuddle-proto are the protocol repository's, built from the submodule
+# third_party/protocol: `git submodule update --init` after cloning.
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/protocol/common/CMakeLists.txt)
+  message(FATAL_ERROR "third_party/protocol is missing: run git submodule update --init")
 endif()
-set(PUDDLE_BUILD_GUI OFF CACHE BOOL "" FORCE)
-set(PUDDLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 option(LAGOON_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 
 # Voice rooms need libdatachannel: the system's when it has one, otherwise built from source at a fixed release. Without it a
@@ -37,17 +34,29 @@ if(LAGOON_VOICE)
     FetchContent_MakeAvailable(libdatachannel)
     set(PUDDLE_SFU_DATACHANNEL LibDataChannel::LibDataChannelStatic)
   endif()
-  add_subdirectory(third_party/puddle/third_party/protocol/voice EXCLUDE_FROM_ALL)
+  add_subdirectory(third_party/protocol/voice EXCLUDE_FROM_ALL)
 endif()
 
-# The tests talk on a voice server with real Puddles, so theirs are built with calls; lagoond itself uses none of it.
-if(LAGOON_VOICE AND LAGOON_BUILD_TESTS)
-  set(PUDDLE_CALLS ON CACHE BOOL "" FORCE)
-  set(PUDDLE_DATACHANNEL ${PUDDLE_SFU_DATACHANNEL} CACHE STRING "" FORCE)
-else()
-  set(PUDDLE_CALLS OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/protocol/common EXCLUDE_FROM_ALL)
+
+# The tests talk to real Puddles, so they fetch Puddle at the commit below and build it on this checkout's protocol code.
+# lagoond itself has nothing of Puddle's. -DFETCHCONTENT_SOURCE_DIR_PUDDLE=<checkout> uses one you have instead.
+if(LAGOON_BUILD_TESTS)
+  set(PUDDLE_BUILD_GUI OFF CACHE BOOL "" FORCE)
+  set(PUDDLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  if(LAGOON_VOICE)
+    set(PUDDLE_CALLS ON CACHE BOOL "" FORCE)
+    set(PUDDLE_DATACHANNEL ${PUDDLE_SFU_DATACHANNEL} CACHE STRING "" FORCE)
+  else()
+    set(PUDDLE_CALLS OFF CACHE BOOL "" FORCE)
+  endif()
+  include(FetchContent)
+  FetchContent_Declare(puddle
+    GIT_REPOSITORY https://github.com/ezp2p/puddle.git
+    GIT_TAG 825b4415e1d0b8a3c2416b3a06bcac73788f37a0
+    EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(puddle)
 endif()
-add_subdirectory(third_party/puddle EXCLUDE_FROM_ALL)
 
 add_compile_options(-Wall -Wextra)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -60,7 +69,7 @@ add_library(lagoon_lib STATIC
   src/server.cpp
   src/voice.cpp)
 target_include_directories(lagoon_lib PUBLIC src)
-target_link_libraries(lagoon_lib PUBLIC puddle_pool puddle_http)
+target_link_libraries(lagoon_lib PUBLIC puddle_pool puddle_https puddle_yaml)
 if(LAGOON_VOICE)
   target_link_libraries(lagoon_lib PUBLIC puddle_sfu)
   target_compile_definitions(lagoon_lib PRIVATE LAGOON_HAVE_VOICE=1)

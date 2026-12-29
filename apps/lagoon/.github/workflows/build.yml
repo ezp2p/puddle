@@ -20,10 +20,10 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      # third_party/puddle, and the libpuddle-proto it carries
+      # third_party/protocol: the Pool library and what it needs
       - uses: actions/checkout@v5
         with:
-          submodules: recursive
+          submodules: true
 
       - name: Install dependencies
         run: |

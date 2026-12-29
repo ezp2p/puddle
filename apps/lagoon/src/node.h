@@ -10,9 +10,9 @@
 #include "config.h"
 #include "voice.h"
 
-#include "core/ratelimit.h"
+#include "base/ratelimit.h"
 #include "http/http.h"
-#include "http/reqsig.h"
+#include "http/verify.h"
 #include "pool/peer.hpp"
 #include "storage/store.h"
 

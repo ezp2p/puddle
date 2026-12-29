@@ -1,3 +1,3 @@
-[submodule "third_party/puddle"]
-	path = third_party/puddle
-	url = https://github.com/ezp2p/puddle.git
+[submodule "third_party/protocol"]
+	path = third_party/protocol
+	url = https://github.com/ezp2p/protocol.git

@@ -1,7 +1,7 @@
 #pragma once
 
 /* A Lagoon's voice rooms (the wiki's protocol/pools, "Voice rooms"): members of a Pool that lists it as a voice server join a
- * voice channel here, and it forwards (third_party/puddle's puddle_sfu). The frames are sealed with the Pool's key, which it
+ * voice channel here, and it forwards (third_party/protocol's puddle_sfu). The frames are sealed with the Pool's key, which it
  * never holds. Who is in which room is kept in memory only. */
 
 #include "config.h"

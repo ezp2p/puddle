@@ -1,8 +1,8 @@
 #include "node.h"
 
 #include "base/log.h"
-#include "core/link.h"
-#include "http/client.h"
+#include "base/address.h"
+#include "http/send.h"
 #include "platform/clock.h"
 
 #include <openssl/crypto.h>
@@ -103,7 +103,7 @@ bool release(puddle_storage *st)
 
 /* How the node calls seeders: signed with its key and sealed, the answer needing their receipt. */
 struct Node::Net : puddle::pool::Transport {
-    puddle_devkey dev{};
+    pp_signer me{}; /* a key of its own, with no chain: what signs is the node's id */
     Node *node;
     int call(const puddle::pool::Remote &to, const std::string &method, const std::string &target, const std::string &body,
              std::string *reply) override
@@ -111,15 +111,13 @@ struct Node::Net : puddle::pool::Transport {
         puddle_address addr;
         if (puddle_address_parse(to.address.c_str(), &addr) != 0)
             return 0;
-        puddle_net_opts o = {};
+        puddle_send_opts o = {};
         o.peer_pub = to.sign.data();
         o.seal_pub = to.seal.data();
-        o.as_device = &dev; /* a key of its own, with no chain: what signs is the node's id */
-        o.direct = 1;
         o.max_body = 1024 * 1024;
         puddle_net_reply r = {};
-        puddle_net_request(&addr, method.c_str(), target.c_str(), body.empty() ? nullptr : body.data(), body.size(), nullptr,
-                           to.id.c_str(), &o, &r);
+        puddle_net_send(&addr, method.c_str(), target.c_str(), body.empty() ? nullptr : body.data(), body.size(), &me,
+                        to.id.c_str(), &o, &r);
         int status = r.result == PUDDLE_NET_OK ? r.status : 0;
         reply->assign(r.body ? r.body : "", r.body ? r.body_len : 0);
         node->sent_ += body.size();
@@ -134,9 +132,7 @@ Node::Node(const Config &cfg, const NodeKey &key, puddle_store *store, puddle_st
       strangers_(puddle_bucket_new(5, 50)), started_(puddle_wall_ms())
 {
     net_->node = this;
-    memcpy(net_->dev.priv, key_.seed, 32);
-    memcpy(net_->dev.pub, key_.sign.data(), 32);
-    snprintf(net_->dev.id, sizeof net_->dev.id, "%s", key_.id.c_str());
+    pp_signer_from_seed(&net_->me, key_.id.c_str(), key_.seed);
 
     puddle::pool::Signer me;
     me.id = key_.id;
