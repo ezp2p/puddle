@@ -226,19 +226,35 @@ paths:
   /api/v1/pools/join:
     post:
       tags: [pools]
-      summary: Join with a pool:// link, or an address and a passphrase or one-time code (spec/15)
+      summary: Join with a pool:// link
       requestBody:
         content:
           application/json:
             schema:
               type: object
+              required: [link]
               properties:
                 link: { type: string }
-                address: { type: string, description: "host[:port] of a seeding admin, used with passphrase instead of link" }
-                passphrase: { type: string }
       responses:
         "200": { description: "{id}" }
-        "409": { description: "wrong_passphrase (also: none set there), invite_refused or already_joined" }
+  /api/v1/invites/resolve:
+    post:
+      tags: [pools, ponds]
+      summary: The pool:// or pond:// invite behind an address and a passphrase or one-time code (spec/15)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, passphrase]
+              properties:
+                address: { type: string, description: "host[:port] of the Pond, or of a Pool's seeding admin" }
+                passphrase: { type: string }
+      responses:
+        "200": { description: "{link}, to join with as any invite" }
+        "400": { description: bad_address }
+        "409": { description: "wrong_passphrase, which is also what a place with none gives" }
+        "502": { description: unreachable }
   /api/v1/pools/{pool}:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -1335,6 +1351,14 @@ paths:
       description: "`uses`: how many may join with it; `expires`: when it stops working (ms). Neither: it lasts until revoked."
       requestBody: { content: { application/json: { schema: { type: object, properties: { uses: { type: integer, minimum: 1 }, expires: { type: integer } } } } } }
       responses: { "200": { description: "The invite: {token, link, uses, max_uses, expires, created}. `link` is the pond:// link to give out." } }
+  /api/v1/ponds/{pond}/admin/invites/passphrase:
+    parameters: [{ $ref: "#/components/parameters/Pond" }]
+    post:
+      tags: [ponds]
+      summary: "Let people join with the Pond's address and a passphrase (Pond protocol 18)"
+      description: "`passphrase` sets it; empty takes it and unused codes away. `generate: true` instead makes a code good once, for a week."
+      requestBody: { content: { application/json: { schema: { type: object, properties: { passphrase: { type: string }, generate: { type: boolean } } } } } }
+      responses: { "200": { description: "{code}, when generate" }, "204": { description: Set or removed } }
   /api/v1/ponds/{pond}/admin/invites/{token}/revoke:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { name: token, in: path, required: true, schema: { type: string, pattern: "^[a-z2-7]{26}$" } }]
     post: { tags: [ponds], summary: Revoke an invite; it stops working at once, responses: { "204": { description: Revoked }, "404": { description: "`no_invite`" } } }

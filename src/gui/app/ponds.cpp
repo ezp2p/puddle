@@ -1057,6 +1057,9 @@ void Ponds::loadInvites()
                           { "expires", i.value("expires").isNull() ? 0.0 : i.value("expires").toDouble() }, { "created", i.value("created").toDouble() } });
         }
         invites_.setItems(rows);
+        canPassphrase_ = json.object().contains("passphrase"); /* an older Pond says nothing of it */
+        hasPassphrase_ = json.object().value("passphrase").toBool();
+        emit passphraseChanged();
     });
 }
 
@@ -1078,6 +1081,25 @@ void Ponds::createInvite(int uses, int seconds)
         emit inviteMade(json.object().value("link").toString());
         loadInvites();
     });
+}
+
+void Ponds::setPassphrase(const QString &passphrase)
+{
+    admin(QStringLiteral("invites/passphrase"), { { "passphrase", passphrase.trimmed() } },
+          passphrase.trimmed().isEmpty() ? tr("Passphrase removed.") : tr("Passphrase set."), tr("change the passphrase"), false, true);
+}
+
+void Ponds::makeCode()
+{
+    if (current_.isEmpty())
+        return;
+    api_->post(QStringLiteral("/api/v1/ponds/%1/admin/invites/passphrase").arg(current_), QJsonObject{ { "generate", true } },
+               [this](int status, const QJsonDocument &json) {
+                   if (status == 200)
+                       emit codeMade(json.object().value("code").toString());
+                   else
+                       emit adminFailed(why(status, json, tr("make a code")));
+               });
 }
 
 void Ponds::revokeInvite(const QString &token)
@@ -1145,6 +1167,8 @@ void Ponds::open(const QString &pondId)
     channels_.clear();
     bans_.clear();
     invites_.clear();
+    canPassphrase_ = false;
+    emit passphraseChanged();
     members_.clear();
     pages_.clear();
     closePage();

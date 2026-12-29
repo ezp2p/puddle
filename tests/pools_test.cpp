@@ -1007,7 +1007,11 @@ static void real_puddles(void)
             Real d, e;
             CHECK(d.make("d") && e.make("e"));
             auto with = [&](Real &who, const std::string &phrase) {
-                return who.api("POST", "/api/v1/pools/join", "{\"address\":\"" + a.address + "\",\"passphrase\":\"" + phrase + "\"}", &out);
+                int st = who.api("POST", "/api/v1/invites/resolve", "{\"address\":\"" + a.address + "\",\"passphrase\":\"" + phrase + "\"}", &out);
+                std::string invite;
+                if (st != 200 || !json_get(out, "link", &invite))
+                    return st;
+                return who.api("POST", "/api/v1/pools/join", "{\"link\":\"" + invite + "\"}", &out);
             };
             CHECK(with(d, "purple ducks") == 409 && out.find("wrong_passphrase") != std::string::npos); /* none set yet */
             CHECK(a.api("POST", p + "/passphrase", "{\"passphrase\":\"purple ducks\"}") == 204);
@@ -1025,7 +1029,7 @@ static void real_puddles(void)
             CHECK(with(g, code) == 409); /* used */
             CHECK(a.api("POST", p + "/passphrase", "{\"passphrase\":\"\"}") == 204);
             CHECK(with(g, "purple ducks") == 409);
-            CHECK(g.api("POST", "/api/v1/pools/join", "{\"address\":\"127.0.0.1:1\",\"passphrase\":\"x\"}", &out) == 502);
+            CHECK(g.api("POST", "/api/v1/invites/resolve", "{\"address\":\"127.0.0.1:1\",\"passphrase\":\"x\"}", &out) == 502);
             CHECK(b.api("POST", p + "/passphrase", "{\"generate\":true}") == 409); /* no admin of it */
         }
         a.down();

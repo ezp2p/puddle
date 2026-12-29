@@ -185,7 +185,7 @@ static std::string invite_from(const puddle_call *c, const std::string &address,
 {
     puddle_address at;
     std::string text = trimmed(address);
-    if (text.rfind("pool://", 0) == 0)
+    if (text.rfind("pool://", 0) == 0 || text.rfind("pond://", 0) == 0)
         text.erase(0, 7);
     if (puddle_address_parse(text.c_str(), &at) != 0)
         throw Error(400, "bad_address");
@@ -199,14 +199,22 @@ static std::string invite_from(const puddle_call *c, const std::string &address,
     return link;
 }
 
-/* {"link": "pool://..."}, or {"address": "host[:port]", "passphrase"} */
+/* {"address": "host[:port]", "passphrase"} -> {"link"}: the pool:// or pond:// invite behind them, to join with */
+static int resolve_invite(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    std::string link = invite_from(c, b.string("address", 600), b.string("passphrase", 600));
+    if (link.rfind("pool://", 0) != 0 && link.rfind("pond://", 0) != 0)
+        throw Error(409, "wrong_passphrase");
+    return answer(c, "{\"link\":" + pool::json_str(link) + "}");
+}
+
+/* {"link": "pool://..."} */
 static int join_pool(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
     std::string id, why;
-    peer(c);
-    std::string link = b.has("link") ? b.string("link", 8192) : invite_from(c, b.string("address", 600), b.string("passphrase", 600));
-    if (peer(c).join(link, &id, &why) != 0) {
+    if (peer(c).join(b.string("link", 8192), &id, &why) != 0) {
         if (why == "bad_link")
             throw Error(400, "bad_link");
         if (why == "offline")
@@ -559,6 +567,7 @@ static int remove_node(const puddle_call *c, puddle_jw *)
 
 #define POOL "/api/v1/pools/{pool:id}"
 extern "C" const puddle_route puddle_pool_api_routes[] = {
+    { "POST", "/api/v1/invites/resolve", PUDDLE_AUTH_OWNER, 4096, resolve_invite, NULL },
     { "GET", "/api/v1/pools", PUDDLE_AUTH_OWNER, 0, list_pools, NULL },
     { "POST", "/api/v1/pools/create", PUDDLE_AUTH_OWNER, 1024 * 1024, create_pool, NULL },
     { "POST", "/api/v1/pools/join", PUDDLE_AUTH_OWNER, 16384, join_pool, NULL },

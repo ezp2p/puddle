@@ -69,7 +69,8 @@ public:
     Q_INVOKABLE void close();
     Q_INVOKABLE void create(const QString &name); // joined(id) once made
     Q_INVOKABLE void join(const QString &link);   // joined(id), or joinFailed(why)
-    Q_INVOKABLE void joinWithPassphrase(const QString &address, const QString &passphrase); // as join
+    // resolved(link): the pool:// or pond:// invite behind them; or joinFailed(why)
+    Q_INVOKABLE void resolve(const QString &address, const QString &passphrase);
     Q_INVOKABLE void setPassphrase(const QString &passphrase); // "" takes it (and unused codes) away
     Q_INVOKABLE void makeCode();                               // codeMade(code), good once
     Q_INVOKABLE void leave();
@@ -97,11 +98,11 @@ signals:
     void joinFailed(const QString &why);
     void inviteMade(const QString &link);
     void codeMade(const QString &code);
+    void resolved(const QString &link);
     void needAddress();
     void failed(const QString &what);
 
 private:
-    void sendJoin(const QJsonObject &body);
     QString base() const; // "/api/v1/pools/<current>"
     void post(const QString &path, const QJsonObject &body, const QString &failure);
     void refreshList();

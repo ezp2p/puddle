@@ -32,7 +32,7 @@ Dialog {
     function join() {
         if (link.text.trim() === "" || busy) return
         problem = ""
-        if (byPassphrase) pools.joinWithPassphrase(link.text, passphrase.text)
+        if (byPassphrase) pools.resolve(link.text, passphrase.text) // and then join what comes back
         else if (poolLink) pools.join(link.text)
         else ponds.join(link.text, appearAs.profile)
     }
@@ -52,6 +52,7 @@ Dialog {
         target: dlg.pools
         function onJoined() { dlg.close() }
         function onJoinFailed(why) { dlg.problem = why }
+        function onResolved(invite) { if (dlg.visible) { link.text = invite; dlg.join() } }
     }
     Connections {
         target: dlg.ponds
@@ -95,13 +96,13 @@ Dialog {
             objectName: "joinPassphrase"
             visible: dlg.stage === "link" && dlg.bareAddress
             Layout.fillWidth: true
-            placeholderText: qsTr("A Pool's passphrase or code")
+            placeholderText: qsTr("Passphrase or code, if that is what you were given")
             onAccepted: dlg.join()
             FieldMenu {}
         }
-        AppearAs { id: appearAs; visible: dlg.stage === "link" && !dlg.poolLink && !dlg.byPassphrase; chats: dlg.chats; Layout.fillWidth: true }
+        AppearAs { id: appearAs; visible: dlg.stage === "link" && !dlg.poolLink; chats: dlg.chats; Layout.fillWidth: true }
         Label {
-            visible: dlg.stage === "link" && (dlg.poolLink || dlg.byPassphrase)
+            visible: dlg.stage === "link" && dlg.poolLink
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             opacity: 0.75

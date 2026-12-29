@@ -72,6 +72,9 @@ class Ponds : public QObject {
     Q_PROPERTY(QString myRoleColor READ myRoleColor NOTIFY currentInfoChanged)
     Q_PROPERTY(QObject *bans READ bans CONSTANT)           // of the open Pond, once loadBans() has asked: member, name, by, byName, reason, ts
     Q_PROPERTY(QObject *invites READ invites CONSTANT)     // of the open Pond, once loadInvites() has asked: token, link, uses, maxUses, expires, created
+    // joining with a passphrase: whether the open Pond can (protocol 18) and has one set, once loadInvites() has asked
+    Q_PROPERTY(bool canPassphrase READ canPassphrase NOTIFY passphraseChanged)
+    Q_PROPERTY(bool hasPassphrase READ hasPassphrase NOTIFY passphraseChanged)
     Q_PROPERTY(QObject *messages READ messages CONSTANT)   // the open channel, oldest first: id, author, name, tint, avatar, text, files, ts, mine, grouped, dayStart
     Q_PROPERTY(QString current READ current NOTIFY currentChanged)            // the open Pond's id, "" for none
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentInfoChanged)
@@ -344,6 +347,10 @@ public:
     Q_INVOKABLE void loadInvites();
     Q_INVOKABLE void createInvite(int uses, int seconds);
     Q_INVOKABLE void revokeInvite(const QString &token);
+    Q_INVOKABLE void setPassphrase(const QString &passphrase); // "" takes it (and unused codes) away
+    Q_INVOKABLE void makeCode();                               // codeMade(code), good once
+    bool canPassphrase() const { return canPassphrase_; }
+    bool hasPassphrase() const { return hasPassphrase_; }
     // May we act on this member from the app? (Never ourselves or an operator, and only a lower rank; with permissions from
     // roles, only a member whose highest role is below ours.) Which actions, canKick, canBan and canMute say.
     Q_INVOKABLE bool canActOn(const QString &memberId) const;
@@ -372,6 +379,8 @@ signals:
     void adminDone(const QString &what);   // said in words, for a short notice
     void adminFailed(const QString &why);
     void inviteMade(const QString &link);
+    void passphraseChanged();
+    void codeMade(const QString &code);
     void listChanged();   // the rail's list was read again (names, icons)
     void pageChanged();
     void pageDataChanged();
@@ -411,6 +420,7 @@ private:
 
     ApiClient *api_;
     QTimer timer_;
+    bool canPassphrase_ = false, hasPassphrase_ = false;
     JsonListModel list_, channels_, members_, messages_, bans_, invites_, roles_, pages_, orders_, applications_, log_;
     QList<QJsonObject> logLoaded_;                 // the open channel's message log, newest first, as the API gives it
     bool logHasOlder_ = false, busyLog_ = false;

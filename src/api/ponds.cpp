@@ -691,6 +691,7 @@ static int pass_post(const puddle_call *c, puddle_jw *) { return relay(c, "POST"
 static int say_typing(const puddle_call *c, puddle_jw *) { return relay(c, "POST", same_route(c), ""); } /* the Pond takes no body */
 static int admin_invites(const puddle_call *c, puddle_jw *) { return relay(c, "GET", "/pond/v1/admin/invites", ""); }
 static int admin_invite_create(const puddle_call *c, puddle_jw *) { return relay(c, "POST", "/pond/v1/admin/invites/create", objectBody(c)); }
+static int admin_passphrase(const puddle_call *c, puddle_jw *) { return relay(c, "POST", "/pond/v1/admin/invites/passphrase", objectBody(c)); }
 static int admin_invite_revoke(const puddle_call *c, puddle_jw *)
 {
     return relay(c, "POST", std::string("/pond/v1/admin/invites/") + puddle_param(c, "token") + "/revoke", "");
@@ -956,6 +957,7 @@ const puddle_route puddle_pond_api_routes[] = {
     { "POST", POND "/admin/bans/{member:id}/unban",               PUDDLE_AUTH_OWNER, 64,    admin_unban,      NULL },
     { "GET",  POND "/admin/invites",                              PUDDLE_AUTH_OWNER, 0,     admin_invites,    NULL },
     { "POST", POND "/admin/invites/create",                       PUDDLE_AUTH_OWNER, 256,   admin_invite_create, NULL },
+    { "POST", POND "/admin/invites/passphrase",                   PUDDLE_AUTH_OWNER, 4096,  admin_passphrase, NULL },
     { "POST", POND "/admin/invites/{token:token}/revoke",         PUDDLE_AUTH_OWNER, 64,    admin_invite_revoke, NULL },
     { "POST", POND "/channels/{channel:num}/voice/join",          PUDDLE_AUTH_OWNER, 64,    join_voice,       NULL },
     { "POST", POND "/dms/{member:id}/open",                        PUDDLE_AUTH_OWNER, 64,    open_dm,          NULL },
