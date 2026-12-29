@@ -807,6 +807,7 @@ Popup {
                                     onActiveFocusChanged: if (activeFocus) selectAll()
                                 }
                                 Button { objectName: "copyMadeInvite"; text: qsTr("Copy"); onClicked: { settings.chats.copy(settings.madeLink); settings.say(qsTr("Link copied."), false) } }
+                                LinkCode { objectName: "madeInviteCode"; link: settings.madeLink; note: qsTr("Anyone who can see this code can join with it, as with the link.") }
                             }
                         }
                         SettingsGroup {
@@ -874,6 +875,7 @@ Popup {
                                             }
                                         }
                                         Button { objectName: "copyInvite"; text: qsTr("Copy link"); onClicked: { settings.chats.copy(iRow.model.link); settings.say(qsTr("Link copied."), false) } }
+                                        LinkCode { objectName: "inviteCode"; link: iRow.model.link; note: qsTr("Anyone who can see this code can join with it, as with the link.") }
                                         Button {
                                             objectName: "revokeInvite"
                                             text: qsTr("Revoke")

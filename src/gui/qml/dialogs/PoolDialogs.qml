@@ -34,7 +34,11 @@ Item {
             width: invite.availableWidth
             spacing: 8
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Good for a week. Anyone holding it can join and read the Pool, so send it only to those you mean to.") }
-            TextField { id: inviteLink; objectName: "poolInviteLink"; Layout.fillWidth: true; readOnly: true; selectByMouse: true }
+            RowLayout {
+                Layout.fillWidth: true
+                TextField { id: inviteLink; objectName: "poolInviteLink"; Layout.fillWidth: true; readOnly: true; selectByMouse: true }
+                LinkCode { objectName: "poolInviteCode"; link: inviteLink.text; note: qsTr("Anyone who can see this code can join and read the Pool, as with the link.") }
+            }
 
             // or without the long link: the address and something short to type (spec/15)
             Label {

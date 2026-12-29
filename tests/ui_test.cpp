@@ -1,5 +1,8 @@
 // The app's window, driven like a person would: real mouse and key events on the real QML, against a real Puddle (the
 // app's Backend) and a second real Puddle that plays the friend. Offscreen.
+#include <QTcpServer>
+#include <QQmlComponent>
+#include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QThread>
 #include <QEventLoop>
@@ -26,6 +29,8 @@
 #include "storage/files.h"
 #include "../src/gui/app/backend.h"
 #include "../src/gui/app/composer.h"
+#include "../src/gui/app/localonly.h"
+#include "../src/gui/app/qrimage.h"
 #include "../src/gui/app/phone.h"
 #include "testnode.h"
 #include "federation/calls.h"
@@ -286,7 +291,11 @@ int main(int argc, char **argv)
     CHECK(until([&] { return A.connected(); }));
 
     qmlRegisterType<Composer>("Puddle.Files", 1, 0, "Composer");
+    QrCode qrCode;
+    qmlRegisterSingletonInstance("Puddle.Files", 1, 0, "QrCode", &qrCode);
     QQmlApplicationEngine engine;
+    loadLocalOnly(engine);
+    engine.addImageProvider(QStringLiteral("qr"), new QrImageProvider);
     engine.rootContext()->setContextProperty("appBackend", &backend);
     const QString qml = QString(R"(
         import QtQuick
@@ -308,6 +317,32 @@ int main(int argc, char **argv)
     CHECK(clickName("copyLinkButton"));
     CHECK(until([&] { return QGuiApplication::clipboard()->text() == backend.myLink(); }, 3000));
 
+    /* ---- nothing on screen loads a picture from the network (#205), and our address is a QR code too (#224) ---- */
+    {
+        QTcpServer web;
+        CHECK(web.listen(QHostAddress::LocalHost));
+        int asked = 0;
+        QObject::connect(&web, &QTcpServer::newConnection, [&] { asked++; });
+        const QString pic = QString("http://127.0.0.1:%1/p.png").arg(web.serverPort());
+        QQmlComponent com(&engine);
+        com.setData(QByteArray(R"q(import QtQuick
+            Item { property string pic
+                   Image { source: pic }
+                   Text { text: "<img src='" + pic + "?rich'>" }
+                   Text { textFormat: Text.MarkdownText; text: "![](" + pic + "?md)" } })q"), QUrl("file:///remote.qml"));
+        QScopedPointer<QObject> o(com.createWithInitialProperties({ { "pic", pic } }));
+        CHECK(!o.isNull());
+        if (o)
+            qobject_cast<QQuickItem *>(o.data())->setParentItem(win->contentItem());
+        settle(500);
+        CHECK(asked == 0);
+
+        CHECK(qrCode.fits(backend.myLink()) && !qrCode.fits(QString(5000, 'a')));
+        QTemporaryDir dir;
+        const QString png = dir.filePath("code.png");
+        CHECK(qrCode.save(backend.myLink(), QUrl::fromLocalFile(png)) && QImage(png).width() > 100);
+    }
+
     /* ---- ask Bob to be a friend, from the window ---- */
     CHECK(find("homePage") != nullptr);                                                            /* nothing open: the empty page */
     CHECK(clickName("newConversationButton"));
@@ -315,6 +350,14 @@ int main(int argc, char **argv)
     settle();
     if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty())
         win->grabWindow().save(shot + "-dialog.png");
+    /* our address as a QR code, from where it is shown (#224) */
+    CHECK(until([&] { return find("myAddressCode") != nullptr; }, 3000) && click(find("myAddressCode")));
+    CHECK(until([&] { return find("linkCodeImage") != nullptr; }, 3000));
+    settle(500);
+    if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty())
+        win->grabWindow().save(shot + "-qr.png");
+    QTest::keyClick(win, Qt::Key_Escape);
+    CHECK(until([&] { return find("linkCodeImage") == nullptr; }, 3000));
     CHECK(until([&] { return find("linkField") != nullptr; }, 3000));
     CHECK(click(find("linkField")));
     typeText(bob.link);
