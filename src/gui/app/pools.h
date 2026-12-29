@@ -4,6 +4,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
+#include <QStringList>
+#include <QVariantList>
 #include <QObject>
 #include <QSet>
 #include <QTimer>
@@ -18,7 +20,9 @@
 class Pools : public QObject {
     Q_OBJECT
     Q_PROPERTY(QObject *list READ list CONSTANT)         // the rail: id, name, member, auth, seeding
-    Q_PROPERTY(QObject *channels READ channels CONSTANT) // of the open Pool: id, name
+    // of the open Pool: id, name, kind (text, voice), voice (a voice channel's choice of server), people (in it: id, name, muted, deafened)
+    Q_PROPERTY(QObject *channels READ channels CONSTANT)
+    Q_PROPERTY(QVariantList voiceServers READ voiceServers NOTIFY infoChanged) // listed in the open Pool: id, address, location
     Q_PROPERTY(QObject *members READ members CONSTANT)   // of the open Pool: id, name, isMe, founder, auth, banned, seeding, group
     // the open channel, oldest first: id, author, name, avatar, text, files, ts, mine, locked, grouped, dayStart
     Q_PROPERTY(QObject *messages READ messages CONSTANT)
@@ -41,6 +45,13 @@ public:
     QObject *channels() { return &channels_; }
     QObject *members() { return &members_; }
     QObject *messages() { return &messages_; }
+    QVariantList voiceServers() const { return info_.value("voice_servers").toArray().toVariantList(); }
+    // what a voice channel can be given: [{value, label}], "" for any server; `chosen` is offered even if none matches it now
+    Q_INVOKABLE QVariantList voiceChoices(const QString &chosen = QString()) const;
+    QString voiceChannelName(const QString &pool, const QString &channel) const { return voiceNames_.value(pool).value(channel); }
+    QString poolName(const QString &pool) const;
+    QStringList voicePeople(const QString &pool, const QString &channel) const; // who is in a voice room, by id
+    void setVoicePool(const QString &pool) { voicePool_ = pool; }              // the one we are talking in: asked after too
     QString current() const { return current_; }
     QString currentName() const { return info_.value("name").toString(); }
     QString myId() const { return info_.value("me").toString(); }
@@ -72,6 +83,9 @@ public:
     Q_INVOKABLE void setSeeding(bool on, const QString &address = QString()); // needAddress() when we have none to give
     Q_INVOKABLE void setKeepFiles(bool on);
     Q_INVOKABLE void createChannel(const QString &name);
+    Q_INVOKABLE void createVoiceChannel(const QString &name, const QString &choice); // "": any voice server
+    Q_INVOKABLE void setChannelVoice(const QString &channelId, const QString &choice);
+    Q_INVOKABLE void joinVoice(const QString &channelId); // in the open Pool; voiceJoined(), or failed()
     Q_INVOKABLE void rename(const QString &name);
     // `what`: remove, ban, unban, add_auth, remove_auth, add_founder
     Q_INVOKABLE void memberAct(const QString &memberId, const QString &what);
@@ -93,6 +107,8 @@ signals:
     void inviteMade(const QString &link);
     void needAddress();
     void failed(const QString &what);
+    void voiceRoomsChanged();
+    void voiceJoined(const QJsonObject &voice);
 
 private:
     QString base() const; // "/api/v1/pools/<current>"
@@ -100,6 +116,8 @@ private:
     void refreshList();
     void refreshInfo();
     void refreshMessages();
+    void refreshVoice(const QString &pool);
+    void rebuildChannels();
     void take(const QJsonArray &page, bool newest);
     void rebuild();
     void rebuildMembers();
@@ -116,4 +134,7 @@ private:
     QSet<QString> wanted_;               // "message/blob" being fetched
     bool hasOlder_ = false, joining_ = false, loadingOlder_ = false;
     QHash<QString, QString> channelOf_;  // the channel last open in each Pool
+    QString voicePool_;
+    QHash<QString, QHash<QString, QString>> voiceNames_; // pool -> voice channel -> name, of those we have looked at
+    QHash<QString, QJsonObject> voiceRooms_;             // pool -> GET voice: channel -> {server, here}
 };

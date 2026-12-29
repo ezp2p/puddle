@@ -103,6 +103,12 @@ Chats::Chats(QObject *parent)
     connect(&missingTimer_, &QTimer::timeout, this, &Chats::askAgain);
     calls_.setNameOf([this](const QString &u) { return nameOf(u); });
     pools_.setNameOf([this](const QString &u) { return nameOf(u); });
+    ponds_.setPoolVoice([this](const QString &p, const QString &c) { return pools_.voiceChannelName(p, c); },
+                        [this](const QString &p) { return pools_.poolName(p); },
+                        [this](const QString &p, const QString &c) { return pools_.voicePeople(p, c); });
+    connect(&pools_, &Pools::voiceRoomsChanged, &ponds_, &Ponds::updateVoicePeople);
+    connect(&pools_, &Pools::voiceJoined, &ponds_, &Ponds::joinedPoolVoice);
+    connect(&ponds_, &Ponds::voiceChanged, &pools_, [this] { pools_.setVoicePool(ponds_.voicePool()); });
     connect(&calls_, &Calls::historyChanged, this, &Chats::refreshCallNotes);
     connect(&ponds_, &Ponds::listChanged, this, [this] { // a Pond's icon is on the pictures of those met through it
         rebuildSidebar();
@@ -351,6 +357,8 @@ QVariantList Chats::lagoons() const
             pools.append(m);
         }
         out.append(QVariantMap{ { "id", id }, { "address", l.value("address").toString() }, { "checked", !asked.isEmpty() },
+                                { "seeds", !status.contains("seed") || status.value("seed").toBool() }, // one from before voice says neither
+                                { "voice", status.value("voice").toBool() }, { "location", status.value("location").toString() },
                                 { "reachable", asked.value("reachable").toBool() },
                                 { "used", status.value("disk_used").toDouble() }, { "free", status.value("disk_free").toDouble() },
                                 { "pools", pools } });

@@ -14,7 +14,8 @@ Item {
 
     function showInvite(link) { inviteLink.text = link; invite.open() }
     function askAddress() { address.text = ""; addressDialog.open(); address.forceActiveFocus() }
-    function newChannel() { named.ask(qsTr("New channel"), "", name => root.pools.createChannel(name)) }
+    function newChannel() { channelName.text = ""; isVoice.checked = false; serverPick.load(""); channelDialog.open(); channelName.forceActiveFocus() }
+    function voiceServer(channel, choice) { serverDialog.channel = channel; changePick.load(choice); serverDialog.open() }
     function rename() { named.ask(qsTr("Rename Pool"), pools.currentName, name => root.pools.rename(name)) }
     function about() { aboutDialog.open() }
 
@@ -71,6 +72,67 @@ Item {
         }
         onAccepted: if (action && field.text.trim() !== "") action(field.text)
         TextField { id: field; objectName: "poolNameField"; width: named.availableWidth; maximumLength: 64; onAccepted: named.accept() }
+    }
+
+    // which voice server a voice channel uses
+    component ServerPick: ComboBox {
+        textRole: "label"
+        valueRole: "value"
+        function load(chosen) {
+            model = root.pools.voiceChoices(chosen)
+            currentIndex = Math.max(0, indexOfValue(chosen))
+        }
+        Accessible.name: qsTr("Voice server")
+    }
+
+    Dialog {
+        id: channelDialog
+        objectName: "poolChannelDialog"
+        title: qsTr("New channel")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
+        footer: DialogButtonBox {
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            Button { text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+        }
+        onAccepted: {
+            if (channelName.text.trim() === "") return
+            if (isVoice.checked) root.pools.createVoiceChannel(channelName.text, serverPick.currentValue)
+            else root.pools.createChannel(channelName.text)
+        }
+        ColumnLayout {
+            width: channelDialog.availableWidth
+            spacing: 8
+            TextField { id: channelName; objectName: "poolChannelName"; Layout.fillWidth: true; maximumLength: 64; placeholderText: qsTr("Name"); onAccepted: channelDialog.accept() }
+            CheckBox { id: isVoice; objectName: "poolChannelVoice"; text: qsTr("Voice channel") }
+            Label { visible: isVoice.checked; text: qsTr("Voice server") }
+            ServerPick { id: serverPick; objectName: "poolChannelServer"; visible: isVoice.checked; Layout.fillWidth: true }
+            Label {
+                visible: isVoice.checked && root.pools.voiceServers.length === 0
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: Theme.warning
+                text: qsTr("No voice server is listed yet, so nobody can talk there. Add a Lagoon that carries voice, in Settings > Lagoons.")
+            }
+        }
+    }
+
+    Dialog {
+        id: serverDialog
+        property string channel: ""
+        objectName: "poolVoiceServerDialog"
+        title: qsTr("Voice server")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
+        footer: DialogButtonBox {
+            Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            Button { text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+        }
+        onAccepted: root.pools.setChannelVoice(channel, changePick.currentValue)
+        ServerPick { id: changePick; objectName: "poolVoiceServerPick"; width: serverDialog.availableWidth }
     }
 
     Dialog {

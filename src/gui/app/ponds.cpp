@@ -1584,14 +1584,14 @@ void Ponds::takeVoice(const QJsonObject &voice)
     if (voice == voice_)
         return;
     voice_ = voice;
-    voicePeople_ = voiceIn_.value(voicePond()).value(voiceChannel());
+    voicePeople_ = voicePool().isEmpty() ? voiceIn_.value(voicePond()).value(voiceChannel()) : poolPeople_(voicePool(), voiceChannel());
     emit voiceChanged();
 }
 
 // who is in our voice channel, as the Pond last said (slots are given in turn, so by slot is about the order they came)
 void Ponds::updateVoicePeople()
 {
-    const QStringList now = voiceIn_.value(voicePond()).value(voiceChannel());
+    const QStringList now = voicePool().isEmpty() ? voiceIn_.value(voicePond()).value(voiceChannel()) : poolPeople_(voicePool(), voiceChannel());
     if (now == voicePeople_)
         return;
     voicePeople_ = now;
