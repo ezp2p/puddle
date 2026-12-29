@@ -56,6 +56,10 @@ struct State {
     /* The seed nodes that count: whoever added each is still in, and may. */
     std::map<std::string, Remote> nodes;
     std::map<std::string, std::string> node_by; /* node id -> who added it */
+    /* Voice rooms: which channels are one and which server each asks for, and the servers that count, as nodes do. */
+    std::map<std::string, std::string> voice_channels; /* channel id -> choice (pool/event.hpp, voice_matches) */
+    std::map<std::string, VoiceServer> voice;          /* server id -> server */
+    std::map<std::string, std::string> voice_by;       /* server id -> who added it */
     std::vector<Epoch> keys; /* oldest first: the last is the one to write with */
     std::vector<Grant> grants;
     bool stale_key = false; /* someone has gone who knows the current key */

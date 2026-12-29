@@ -1,5 +1,6 @@
 #include "pool/crypt.hpp"
 
+#include <openssl/evp.h>
 #include <openssl/rand.h>
 
 #include <cstring>
@@ -82,6 +83,128 @@ bool box_parts(const std::string &box, unsigned char enc[32], unsigned char ct[4
     memcpy(enc, in, 32);
     memcpy(ct, in + 32, 48);
     return true;
+}
+
+std::string voice_context(const std::string &pool, const std::string &channel, const std::string &sender)
+{
+    return pool + "\n" + channel + "\n" + sender;
+}
+
+static bool frame_key(const Key &k, const std::string &context, const unsigned char salt[VOICE_SALT_LEN], Key *out)
+{
+    char hex[2 * VOICE_SALT_LEN + 1];
+    pp_hex_encode(salt, VOICE_SALT_LEN, hex);
+    return pp_hkdf_sha256(k.data(), 32, "puddle-pool-voice-v1", (context + "\n" + hex).c_str(), out->data(), 32) == 0;
+}
+
+/* ChaCha20-Poly1305 with the counter as the nonce and `kind` as what is checked beside it. `tag` is made, or checked. */
+static bool frame_cipher(bool seal, const Key &k, uint32_t counter, char kind, const unsigned char *in, size_t len,
+                         unsigned char *out, unsigned char tag[16])
+{
+    unsigned char nonce[12] = { 0 };
+    for (int i = 0; i < 4; i++)
+        nonce[8 + i] = (unsigned char)(counter >> (24 - 8 * i));
+    EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
+    int n = 0, last = 0;
+    bool ok = c && EVP_CipherInit_ex(c, EVP_chacha20_poly1305(), NULL, k.data(), nonce, seal ? 1 : 0) == 1 &&
+              EVP_CipherUpdate(c, NULL, &n, (const unsigned char *)&kind, 1) == 1 &&
+              EVP_CipherUpdate(c, out, &n, in, (int)len) == 1 &&
+              (seal || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_AEAD_SET_TAG, 16, tag) == 1) && EVP_CipherFinal_ex(c, out + n, &last) == 1 &&
+              (!seal || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_AEAD_GET_TAG, 16, tag) == 1);
+    EVP_CIPHER_CTX_free(c);
+    return ok;
+}
+
+std::string voice_seal(const Key &k, const std::string &context, const unsigned char salt[VOICE_SALT_LEN], uint32_t counter,
+                       char kind, const unsigned char *data, size_t len)
+{
+    Key fk;
+    const std::string kid = key_id(k);
+    std::string out(len + VOICE_OVERHEAD, '\0');
+    unsigned char *p = (unsigned char *)out.data();
+    if (!len || kid.size() != 64 || !frame_key(k, context, salt, &fk) || !frame_cipher(true, fk, counter, kind, data, len, p, p + len))
+        return "";
+    p += len + 16;
+    for (int i = 0; i < 4; i++)
+        *p++ = (unsigned char)(counter >> (24 - 8 * i));
+    memcpy(p, salt, VOICE_SALT_LEN);
+    if (pp_hex_decode(kid.substr(0, 2 * VOICE_KID_LEN).c_str(), p + VOICE_SALT_LEN, VOICE_KID_LEN) != 0)
+        return "";
+    return out;
+}
+
+std::string voice_kid(const unsigned char *sealed, size_t len)
+{
+    if (len <= VOICE_OVERHEAD)
+        return "";
+    char hex[2 * VOICE_KID_LEN + 1];
+    pp_hex_encode(sealed + len - VOICE_KID_LEN, VOICE_KID_LEN, hex);
+    return hex;
+}
+
+bool voice_open(const Key &k, const std::string &context, char kind, const unsigned char *sealed, size_t len, std::string *out)
+{
+    if (len <= VOICE_OVERHEAD)
+        return false;
+    const size_t n = len - VOICE_OVERHEAD;
+    const unsigned char *p = sealed + n + 16;
+    uint32_t counter = (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    unsigned char tag[16];
+    memcpy(tag, sealed + n, 16);
+    Key fk;
+    out->assign(n, '\0');
+    return frame_key(k, context, p + 4, &fk) && frame_cipher(false, fk, counter, kind, sealed, n, (unsigned char *)out->data(), tag);
+}
+
+std::string voice_video_wrap(const std::string &sealed, bool key_frame)
+{
+    std::string out("\x00\x00\x00\x01", 4);
+    out += key_frame ? '\x65' : '\x61';
+    int zeros = 0;
+    for (unsigned char c : sealed) {
+        if (zeros >= 2 && c <= 3) {
+            out += '\x03';
+            zeros = 0;
+        }
+        out += (char)c;
+        zeros = c ? 0 : zeros + 1;
+    }
+    out += '\x80';
+    return out;
+}
+
+bool voice_video_unwrap(const unsigned char *unit, size_t len, std::string *sealed)
+{
+    /* a start code of three or four bytes, the type, the body, the last byte */
+    size_t at = 0;
+    while (at < len && !unit[at])
+        at++;
+    if (at < 2 || at >= len || unit[at] != 1 || len - at < 4 || unit[len - 1] != 0x80)
+        return false;
+    sealed->clear();
+    int zeros = 0;
+    for (size_t i = at + 2; i + 1 < len; i++) {
+        unsigned char c = unit[i];
+        if (zeros >= 2 && c == 3) {
+            zeros = 0;
+            continue;
+        }
+        *sealed += (char)c;
+        zeros = c ? 0 : zeros + 1;
+    }
+    return true;
+}
+
+bool h264_key_frame(const unsigned char *au, size_t len)
+{
+    for (size_t i = 0; i + 3 < len; i++)
+        if (!au[i] && !au[i + 1] && au[i + 2] == 1) {
+            int type = au[i + 3] & 0x1f;
+            if (type == 5 || type == 7)
+                return true;
+            i += 2;
+        }
+    return false;
 }
 
 } // namespace puddle::pool

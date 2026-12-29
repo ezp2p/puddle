@@ -59,6 +59,8 @@ int puddle_voice_join(puddle_ctx *, const char *, int64_t, const char **code) { 
 int puddle_voice_leave(puddle_ctx *, const char **) { return 0; }
 int puddle_voice_state(puddle_ctx *, int, int, int, int, const char **code) { return *code = "no_voice", -1; }
 void puddle_voice_write(puddle_ctx *, puddle_jw *w) { puddle_jw_null(w); }
+int puddle_pool_voice_join(puddle_ctx *, const char *, const char *, const char **code) { return *code = "no_calls", -1; }
+void puddle_pool_voice_write(puddle_ctx *, const char *, puddle_jw *w) { puddle_jw_object(w), puddle_jw_end_object(w); }
 int puddle_voice_send_audio(puddle_calls *, const unsigned char *, size_t) { return -1; }
 int puddle_voice_send_video(puddle_calls *, const unsigned char *, size_t, int) { return -1; }
 
