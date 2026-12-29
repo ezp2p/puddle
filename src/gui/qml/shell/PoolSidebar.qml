@@ -14,6 +14,13 @@ Rectangle {
     color: "transparent"
     required property var chats
     readonly property var pools: chats.pools
+    readonly property var ponds: chats.ponds // the voice you are in is kept there, a Pool's room or a Pond's channel
+    property var video: null         // CallVideo (the voice panel)
+    property var view: null          // the shell's video pane state (the voice panel)
+    signal voiceOpenRequested()
+    property var backend: null       // who is talking (Backend.speaking)
+    readonly property var speaking: backend ? backend.speaking : []
+    signal voiceServerRequested(string channel, string choice)
     signal inviteRequested()
     signal newChannelRequested()
     signal settingsRequested(string section)
@@ -128,32 +135,99 @@ Rectangle {
                 required property var model
                 required property int index
                 readonly property bool selected: bar.pools.channel === model.id
+                readonly property bool voice: model.kind === "voice"
+                readonly property var people: model.people || []
+                // we are in this one's voice (connecting, or connected)
+                readonly property bool here: voice && bar.ponds.voicePool === bar.pools.current && bar.ponds.voiceChannel === model.id
+                                             && bar.ponds.voiceState !== "" && bar.ponds.voiceState !== "ended"
                 onSelectedChanged: if (selected) list.currentIndex = index
                 Component.onCompleted: if (selected) list.currentIndex = index
                 width: ListView.view.width
-                height: 34
+                height: 34 + (people.length ? inVoice.implicitHeight + 4 : 0)
                 Rectangle {
                     objectName: "poolChannel_" + row.model.name
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
+                    height: 34
                     radius: Theme.radius
                     color: row.selected ? Theme.tint(Theme.text, Theme.selected) : hover.hovered ? Theme.tint(Theme.text, Theme.hover) : "transparent"
                     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: bar.pools.openChannel(row.model.id) }
                     Accessible.role: Accessible.Button
-                    Accessible.name: row.model.name
+                    Accessible.name: row.voice ? qsTr("Voice channel %1").arg(row.model.name) : row.model.name
                     Accessible.onPressAction: bar.pools.openChannel(row.model.id)
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
-                        anchors.rightMargin: 10
+                        anchors.rightMargin: 6
                         spacing: 6
-                        Icon { glyph: "hash"; size: 18; opacity: row.selected ? 1 : 0.6 }
+                        Icon { glyph: row.voice ? "volume" : "hash"; size: 18; opacity: row.selected ? 1 : 0.6 }
                         Label { textFormat: Text.PlainText; text: row.model.name; Layout.fillWidth: true; elide: Text.ElideRight; opacity: row.selected ? 1 : 0.8; font.bold: row.selected }
+                        ToolButton {
+                            objectName: "poolVoiceServer_" + row.model.name
+                            visible: row.voice && bar.pools.isAuth && hover.hovered
+                            implicitWidth: 26; implicitHeight: 26
+                            icon.source: Theme.icon("settings"); icon.width: 14; icon.height: 14
+                            display: AbstractButton.IconOnly
+                            Accessible.name: qsTr("Voice server for %1").arg(row.model.name)
+                            ToolTip.text: qsTr("Voice server")
+                            ToolTip.visible: hovered
+                            onClicked: bar.voiceServerRequested(row.model.id, row.model.voice || "")
+                        }
+                        ToolButton {
+                            objectName: "poolVoiceJoin_" + row.model.name
+                            visible: row.voice && !row.here && bar.pools.isMember
+                            implicitWidth: 26; implicitHeight: 26
+                            icon.source: Theme.icon("phone"); icon.width: 14; icon.height: 14
+                            display: AbstractButton.IconOnly
+                            Accessible.name: qsTr("Join voice in %1").arg(row.model.name)
+                            ToolTip.text: qsTr("Join voice")
+                            ToolTip.visible: hovered
+                            onClicked: { bar.pools.openChannel(row.model.id); bar.pools.joinVoice(row.model.id) }
+                        }
+                    }
+                }
+                // who is in its voice
+                Column {
+                    id: inVoice
+                    y: 36
+                    x: 34
+                    width: parent.width - 42
+                    spacing: 2
+                    Repeater {
+                        model: row.people
+                        RowLayout {
+                            id: person
+                            required property var modelData
+                            width: inVoice.width
+                            height: 24
+                            spacing: 6
+                            Avatar { chats: bar.chats; name: person.modelData.name; hash: ""; size: 20 }
+                            Label {
+                                textFormat: Text.PlainText
+                                text: person.modelData.name
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                font.pixelSize: 12
+                                color: row.here && bar.speaking.indexOf(person.modelData.isMe ? "self" : person.modelData.id) >= 0 ? Theme.primary : palette.windowText
+                            }
+                            Icon { visible: person.modelData.muted === true; glyph: "microphone-off"; size: 12; opacity: 0.6 }
+                            Icon { visible: person.modelData.deafened === true; glyph: "headphones-off"; size: 12; opacity: 0.6 }
+                        }
                     }
                 }
             }
+        }
+
+        // the voice you are in, sliding up above what is below it (VoicePanel.qml)
+        VoicePanel {
+            Layout.fillWidth: true
+            chats: bar.chats
+            video: bar.video
+            view: bar.view
+            onOpenRequested: bar.voiceOpenRequested()
         }
 
         // you, and the app's Settings, as at the foot of a Pond's list

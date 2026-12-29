@@ -34,7 +34,7 @@ tags:
   - { name: groups, description: Group chats }
   - { name: ponds, description: "Community servers the owner is in: their channels and messages, through this Puddle (docs/ponds.md)" }
   - { name: pools, description: "Pools the owner is in: peer-to-peer communities (the wiki's protocol/pools)" }
-  - { name: lagoons, description: "The owner's Lagoons: seed nodes for Pools, on servers (the wiki's protocol/lagoon)" }
+  - { name: lagoons, description: "The owner's Lagoons: servers that seed Pools, carry their voice, or both (the wiki's protocol/lagoon)" }
   - { name: identity, description: This Puddle's keys }
   - { name: profiles, description: "The owner's profiles: files beside puddle.yaml, each shown only where the owner chooses (docs/profiles.md)" }
   - { name: invites, description: Links that are accepted automatically }
@@ -260,7 +260,7 @@ paths:
       - { name: pool, in: path, required: true, schema: { type: string } }
     get:
       tags: [pools]
-      summary: "One Pool: me (our id), founders, channels, members (founder, auth), pool nodes (never a member's address)"
+      summary: "One Pool: me (our id), founders, channels (a voice one has kind \"voice\" and voice, its choice of server), members (founder, auth), pool nodes and voice_servers [{id, address, location}] (never a member's address)"
       responses:
         "200": { description: OK }
   /api/v1/pools/{pool}/passphrase:
@@ -395,8 +395,43 @@ paths:
               required: [name]
               properties:
                 name: { type: string }
+                voice: { type: string, description: "Makes it a voice channel, on any voice server this allows: \"\" any, a country (\"AU\"), a state (\"AU-WA\") or a server's id" }
       responses:
         "204": { description: Done }
+  /api/v1/pools/{pool}/channels/{channel}/voice:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Auth Puddle: which voice servers a voice channel may use"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                voice: { type: string, description: "\"\" any, \"AU\", \"AU-WA\" or a server's id" }
+      responses:
+        "204": { description: Done }
+  /api/v1/pools/{pool}/channels/{channel}/voice/join:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+      - { name: channel, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [pools]
+      summary: "Join a voice channel of a Pool. Then /api/v1/voice, /api/v1/voice/state and /api/v1/voice/leave as for a Pond's; /api/v1/voice says pool, channel and server"
+      responses:
+        "200": { description: "{voice}" }
+        default: { description: "{error: no_calls, no_pool, not_voice, busy, full, no_server, unreachable or failed}" }
+  /api/v1/pools/{pool}/voice:
+    parameters:
+      - { name: pool, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [pools]
+      summary: "Who is in the Pool's voice rooms, as last heard"
+      responses:
+        "200": { description: "{channel id: {server, here: [{member, muted, deafened, camera, screen}]}}, empty rooms left out" }
   /api/v1/pools/{pool}/channels/{channel}/messages:
     parameters:
       - { name: pool, in: path, required: true, schema: { type: string } }
@@ -1145,14 +1180,14 @@ paths:
     post:
       tags: [ponds]
       summary: Make a channel
-      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string }, topic: { type: string }, kind: { enum: [text, voice] }, voice_server: { type: string, description: 'A voice channel on a Pond with `voice_servers`: "" any, a country ("AU"), a state ("AU-WA"), "pond" or a voice server''s id' } } } } } }
       responses: { "204": { description: Made } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/edit:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
     post:
       tags: [ponds]
-      summary: Rename a channel, or change its topic
-      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string } } } } } }
+      summary: Rename a channel, change its topic, or its choice of voice server
+      requestBody: { content: { application/json: { schema: { type: object, properties: { name: { type: string }, topic: { type: string }, voice_server: { type: string } } } } } }
       responses: { "204": { description: Done } }
   /api/v1/ponds/{pond}/admin/channels/{channel}/delete:
     parameters: [{ $ref: "#/components/parameters/Pond" }, { $ref: "#/components/parameters/Channel" }]
@@ -1392,7 +1427,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Voice" }
         "404": { description: "`no_pond`, `no_channel`" }
-        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_calls`" }
+        "409": { description: "`not_voice` (a text channel, or a Pond without voice), `busy` (in a call), `full`, `removed`, `no_voice_server` (none the channel may use is there), `no_calls`" }
         "502": { description: "`unreachable`, `certificate_changed`, `not_proven`, `failed`" }
   /api/v1/voice:
     get:

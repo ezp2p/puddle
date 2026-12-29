@@ -92,6 +92,18 @@ struct Remote {
     bool node = false;
 };
 
+/* A voice server a Pool lists (voice.add): a Lagoon that forwards its voice rooms, and where it says it is. */
+struct VoiceServer : Remote {
+    std::string location; /* ISO 3166: "AU" or "AU-WA"; "" if it doesn't say */
+};
+
+/* A location as a voice server may give it: a country, or a country and a state or region. */
+bool location_ok(const std::string &location);
+/* May a channel that asks for `choice` be on `server`? "" any, "AU" a country, "AU-WA" a state, or a server's id. */
+bool voice_matches(const std::string &choice, const std::string &server, const std::string &location);
+/* A choice that means something. */
+bool voice_choice_ok(const std::string &choice);
+
 /* pool://<address>?pool=&seed=&key=&k=[&invite=][&c=] ; `invite` is base32 of "<sig>\n<invite json>", `c` the Pool's current
  * key, so a newcomer can read without waiting for an Auth Puddle to be there */
 struct Link {

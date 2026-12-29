@@ -96,6 +96,9 @@ typedef struct {
     int (*voice_leave)(puddle_ctx *ctx, const char **code);
     int (*voice_state)(puddle_ctx *ctx, int muted, int deafened, int camera, int screen, const char **code);
     void (*voice_write)(puddle_ctx *ctx, puddle_jw *w);
+    /* a Pool's voice channels (the wiki's protocol/pools, "Voice rooms"): join one, and who is in them */
+    int (*pool_voice_join)(puddle_ctx *ctx, const char *pool, const char *channel, const char **code);
+    void (*pool_voice_write)(puddle_ctx *ctx, const char *pool, puddle_jw *w);
     /* direct messages through a Pond (federation/pond_dms.h): an event of ours sent as a letter; a friend offer; what waits,
      * tried now; whether the owner takes them in a Pond */
     int (*pdm_send_event)(puddle_ctx *ctx, const char *chat, const char *event, size_t len, char id[65], const char **code);

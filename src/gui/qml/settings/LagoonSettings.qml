@@ -33,8 +33,9 @@ ColumnLayout {
         wrapMode: Text.Wrap
         opacity: 0.65
         font.pixelSize: 12
-        text: qsTr("A Lagoon is a small server you run that seeds Pools, so they stay available while computers are off. It can't "
-                   + "read what it holds. On the server, run \"lagoond --link\" and paste the link it gives.")
+        text: qsTr("A Lagoon is a small server you run for Pools. It can seed them, so they stay available while computers are off, "
+                   + "and carry their voice channels. It can't read what it holds or hears. On the server, run \"lagoond --link\" and "
+                   + "paste the link it gives.")
     }
 
     Repeater {
@@ -55,6 +56,15 @@ ColumnLayout {
                           : !lagoon.modelData.reachable ? qsTr("Can't be reached")
                           : qsTr("%1 used, %2 free").arg(root.size(lagoon.modelData.used)).arg(root.size(lagoon.modelData.free))
                 }
+            }
+            Label {
+                objectName: "lagoonRoles"
+                visible: lagoon.modelData.reachable
+                font.pixelSize: 12
+                opacity: 0.65
+                text: (lagoon.modelData.seeds && lagoon.modelData.voice ? qsTr("Seeds and carries voice")
+                       : lagoon.modelData.voice ? qsTr("Carries voice only") : qsTr("Seeds"))
+                      + (lagoon.modelData.voice && lagoon.modelData.location !== "" ? " · " + lagoon.modelData.location : "")
             }
             Repeater {
                 model: lagoon.modelData.pools

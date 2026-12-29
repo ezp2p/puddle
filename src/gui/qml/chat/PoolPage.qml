@@ -17,6 +17,18 @@ Item {
     property bool contextShown: false
     signal toggleSidebar()
     signal toggleContext()
+    property var video: null           // CallVideo
+    property var view: null            // the shell's video pane state
+    property var backend: null
+    readonly property var ponds: chats.ponds // the voice you are in is kept there
+    readonly property bool voiceChannel: {
+        for (let i = 0; i < pools.channels.count; i++)
+            if (pools.channels.get(i).id === pools.channel)
+                return pools.channels.get(i).kind === "voice"
+        return false
+    }
+    readonly property bool inVoiceHere: ponds.voicePool !== "" && ponds.voicePool === pools.current && ponds.voiceChannel === pools.channel
+                                        && ponds.voiceState !== "" && ponds.voiceState !== "ended"
 
     readonly property bool canSend: pools.channel !== "" && pools.isMember
 
@@ -81,16 +93,42 @@ Item {
                 anchors.rightMargin: 12
                 spacing: 8
                 PanelToggle { glyph: "layout-sidebar"; label: qsTr("Channels"); active: page.sidebarShown; onClicked: page.toggleSidebar() }
-                Icon { glyph: "hash"; size: 20; opacity: 0.6; visible: page.pools.channel !== "" }
+                Icon { glyph: page.voiceChannel ? "volume" : "hash"; size: 20; opacity: 0.6; visible: page.pools.channel !== "" }
                 Label { textFormat: Text.PlainText; objectName: "poolChannelTitle"; text: page.pools.channelName; font.bold: true; font.pixelSize: 16; Layout.fillWidth: true; elide: Text.ElideRight }
+                Button {
+                    objectName: "poolJoinVoice"
+                    visible: page.voiceChannel && !page.inVoiceHere && page.pools.isMember
+                    text: qsTr("Join voice")
+                    onClicked: page.pools.joinVoice(page.pools.channel)
+                }
                 PanelToggle { glyph: "layout-sidebar-right"; label: qsTr("Members"); active: page.contextShown; onClicked: page.toggleContext() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.hairline }
         }
 
+        VideoPane {
+            id: videoPane
+            // in this channel's voice, and someone's camera or screen is on
+            readonly property bool here: page.inVoiceHere && page.ponds.voiceState === "active"
+            visible: here && page.video !== null && page.view !== null && !page.view.popped
+            video: page.video
+            view: page.view
+            backend: page.backend
+            chats: page.chats
+            people: page.ponds.voicePeople.filter(id => id !== page.pools.myId)
+            nameOf: key => page.pools.nameOf(key)
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: 8
+            Layout.preferredHeight: page.view ? Math.max(160, page.height * page.view.share) : 0
+            Layout.fillHeight: page.view !== null && page.view.full
+        }
+
         ScrollList {
             id: list
             objectName: "poolMessageList"
+            visible: !(videoPane.visible && page.view.full)
             Layout.fillWidth: true
             Layout.fillHeight: true
             model: page.pools.messages

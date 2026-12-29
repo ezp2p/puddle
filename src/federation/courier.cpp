@@ -56,6 +56,8 @@ const puddle_courier puddle_federation_courier = {
     puddle_voice_leave,
     puddle_voice_state,
     puddle_voice_write,
+    puddle_pool_voice_join,
+    puddle_pool_voice_write,
     puddle_pdm_send_event,
     puddle_pdm_befriend,
     puddle_pdm_retry,

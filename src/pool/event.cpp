@@ -287,4 +287,30 @@ bool parse_link(const std::string &given, Link *out)
     return true;
 }
 
+bool location_ok(const std::string &l)
+{
+    auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+    if (l.size() < 2 || !upper(l[0]) || !upper(l[1]))
+        return false;
+    if (l.size() == 2)
+        return true;
+    if (l.size() < 4 || l.size() > 6 || l[2] != '-')
+        return false;
+    return std::all_of(l.begin() + 3, l.end(), [&](char c) { return upper(c) || (c >= '0' && c <= '9'); });
+}
+
+bool voice_choice_ok(const std::string &c)
+{
+    return c.empty() || location_ok(c) || pp_id_valid(c.c_str());
+}
+
+bool voice_matches(const std::string &choice, const std::string &server, const std::string &location)
+{
+    if (choice.empty())
+        return true;
+    if (choice.size() == 2)
+        return location.compare(0, 2, choice) == 0;
+    return choice == location || choice == server;
+}
+
 } // namespace puddle::pool

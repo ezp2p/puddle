@@ -796,7 +796,7 @@ static Error voiceFailure(const char *code)
 {
     if (!strcmp(code, "no_pond") || !strcmp(code, "no_channel") || !strcmp(code, "no_voice"))
         return Error(404, code);
-    if (!strcmp(code, "busy") || !strcmp(code, "no_calls") || !strcmp(code, "not_voice") || !strcmp(code, "full") || !strcmp(code, "removed"))
+    if (!strcmp(code, "busy") || !strcmp(code, "no_calls") || !strcmp(code, "not_voice") || !strcmp(code, "full") || !strcmp(code, "removed") || !strcmp(code, "no_voice_server"))
         return Error(409, code);
     return Error(502, code); /* unreachable, not_proven, failed */
 }

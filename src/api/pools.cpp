@@ -1,6 +1,7 @@
 #include "api/api.h"
 #include "api/request.hpp"
 #include "core/account.h"
+#include "core/context.h"
 #include "core/devsync.h"
 #include "core/link.h"
 #include "http/client.h"
@@ -111,9 +112,16 @@ static int get_pool(const puddle_call *c, puddle_jw *)
     look(c, [&](Replica &r) {
         const pool::State &s = r.state();
         std::string channels, members, nodes;
-        for (const auto &[id, name] : s.channels)
+        for (const auto &[id, name] : s.channels) {
+            auto v = s.voice_channels.find(id);
             channels += (channels.empty() ? "" : ",") +
-                        ("{\"id\":\"" + id + "\",\"name\":" + pool::json_str(peer(c).name(r.id(), name)) + "}");
+                        ("{\"id\":\"" + id + "\",\"name\":" + pool::json_str(peer(c).name(r.id(), name)) +
+                         (v == s.voice_channels.end() ? "" : ",\"kind\":\"voice\",\"voice\":" + pool::json_str(v->second)) + "}");
+        }
+        std::string servers;
+        for (const auto &[id, v] : s.voice)
+            servers += (servers.empty() ? "" : ",") + ("{\"id\":\"" + id + "\",\"address\":" + pool::json_str(v.address) +
+                                                       ",\"location\":" + pool::json_str(v.location) + "}");
         for (const auto &[id, m] : s.members)
             if (m.in || m.banned) /* never an address: only seeders have one, and the app has no use for it */
                 members += (members.empty() ? "" : ",") +
@@ -129,7 +137,7 @@ static int get_pool(const puddle_call *c, puddle_jw *)
         for (const std::string &id : s.founders)
             founders += (founders.empty() ? "\"" : ",\"") + id + "\"";
         out += ",\"founders\":[" + founders + "]";
-        out += ",\"channels\":[" + channels + "],\"members\":[" + members + "],\"nodes\":[" + nodes + "]}";
+        out += ",\"channels\":[" + channels + "],\"members\":[" + members + "],\"nodes\":[" + nodes + "],\"voice_servers\":[" + servers + "]}";
     });
     return answer(c, out);
 }
@@ -346,12 +354,55 @@ static int leave(const puddle_call *c, puddle_jw *)
     return 204;
 }
 
+/* {"name", "voice"?: a voice channel, on whichever server this allows: "" any, "AU", "AU-WA" or a server's id} */
 static int create_channel(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
     look(c, [](Replica &) {});
-    did(peer(c).add_channel(puddle_param(c, "pool"), b.string("name", pool::NAME_MAX_BYTES)));
+    const std::string name = b.string("name", pool::NAME_MAX_BYTES);
+    std::optional<std::string> voice = b.optString("voice", 64);
+    did(voice ? peer(c).add_voice_channel(puddle_param(c, "pool"), name, *voice) : peer(c).add_channel(puddle_param(c, "pool"), name));
     return 204;
+}
+
+/* {"voice": choice}: another server, or kind of server, for a voice channel */
+static int channel_voice(const puddle_call *c, puddle_jw *)
+{
+    Body b(c);
+    const std::string choice = b.optString("voice", 64).value_or("");
+    look(c, [](Replica &) {});
+    did(peer(c).set_channel_voice(puddle_param(c, "pool"), puddle_param(c, "channel"), choice));
+    return 204;
+}
+
+static const puddle_courier &voice_courier(const puddle_call *c)
+{
+    if (!c->ctx->courier || !c->ctx->courier->pool_voice_join || !c->ctx->courier->pool_voice_write)
+        throw Error(409, "no_calls");
+    return *c->ctx->courier;
+}
+
+/* Who is in the Pool's voice rooms: {"<channel>":{"server","here":[...]}} */
+static int voice_rooms(const puddle_call *c, puddle_jw *w)
+{
+    look(c, [](Replica &) {});
+    voice_courier(c).pool_voice_write(c->ctx, puddle_param(c, "pool"), w);
+    return 200;
+}
+
+/* Join one (the owner is in one voice room, or call, at a time); then /api/v1/voice says how it goes */
+static int join_voice(const puddle_call *c, puddle_jw *w)
+{
+    look(c, [](Replica &) {});
+    const char *code = "failed";
+    const puddle_courier &cr = voice_courier(c);
+    if (cr.pool_voice_join(c->ctx, puddle_param(c, "pool"), puddle_param(c, "channel"), &code) != 0)
+        throw Error(!strcmp(code, "unreachable") ? 502 : 409, code);
+    puddle_jw_object(w);
+    puddle_jw_key(w, "voice");
+    cr.voice_write(c->ctx, w);
+    puddle_jw_end_object(w);
+    return 200;
 }
 
 /* the newest 100, or the 100 before {message}. One we hold no key for (sealed before we were given it) is "locked": it has no words. */
@@ -580,6 +631,9 @@ extern "C" const puddle_route puddle_pool_api_routes[] = {
     { "POST", POOL "/files/fetch", PUDDLE_AUTH_OWNER, 1024, fetch_file, NULL },
     { "POST", POOL "/leave", PUDDLE_AUTH_OWNER, 1024, leave, NULL },
     { "POST", POOL "/channels/create", PUDDLE_AUTH_OWNER, 4096, create_channel, NULL },
+    { "GET", POOL "/voice", PUDDLE_AUTH_OWNER, 0, voice_rooms, NULL },
+    { "POST", POOL "/channels/{channel:id}/voice", PUDDLE_AUTH_OWNER, 1024, channel_voice, NULL },
+    { "POST", POOL "/channels/{channel:id}/voice/join", PUDDLE_AUTH_OWNER, 256, join_voice, NULL },
     { "GET", POOL "/channels/{channel:id}/messages", PUDDLE_AUTH_OWNER, 0, messages, NULL },
     { "GET", POOL "/channels/{channel:id}/messages/before/{message:event}", PUDDLE_AUTH_OWNER, 0, messages, NULL },
     { "POST", POOL "/channels/{channel:id}/send", PUDDLE_AUTH_OWNER, 64 * 1024, send, NULL },

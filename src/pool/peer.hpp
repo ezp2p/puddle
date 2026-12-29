@@ -35,6 +35,7 @@ struct Options {
     int64_t member_sync_ms = 5000;
     size_t page_bytes = 192 * 1024;
     bool always_seeds = false; /* a dedicated node */
+    bool admin_only = false;   /* a voice server only: keep each Pool's admin log, and no messages or files */
     int64_t files_ms = 2000;   /* between rounds of fetching and pushing files */
     size_t chunks_per_round = 64;
     std::function<int64_t()> now_ms; /* NULL = the clock */
@@ -78,6 +79,30 @@ public:
     /* An admin event of `type` with these fields ("" or ,"k":v...). False if we may not, or it did not take. */
     bool act(const std::string &pool, const std::string &type, const std::string &fields);
     bool add_channel(const std::string &pool, const std::string &name);
+
+    /* ---- voice rooms (the wiki's protocol/pools, "Voice rooms") ---- */
+    /* A voice channel, on whichever server `choice` allows ("" any, "AU", "AU-WA", or a server's id). */
+    bool add_voice_channel(const std::string &pool, const std::string &name, const std::string &choice);
+    bool set_channel_voice(const std::string &pool, const std::string &channel, const std::string &choice);
+    /* List a voice server, or a new address or location of one. Who may: as for add_node(). */
+    bool add_voice_server(const std::string &pool, const Key &sign, const Key &seal, const std::string &address,
+                          const std::string &location);
+    bool remove_voice_server(const std::string &pool, const std::string &server);
+    /* The servers `channel` may be on, in the order every member asks them: the same for all who see the same list. */
+    std::vector<VoiceServer> voice_servers(const std::string &pool, const std::string &channel);
+    /* Ask one: POST /pool/v1/<pool>/voice/<what>. The HTTP status, 0 if nobody answered. */
+    int voice_call(const std::string &pool, const std::string &server, const std::string &what, const std::string &body,
+                   std::string *reply);
+    /* As that server: may `member` be in `channel`'s room here? */
+    bool voice_admits(const std::string &pool, const std::string &channel, const std::string &member);
+    /* The newest Pool key we hold, to seal what we say with; and one by the start of its id, to open what we hear. */
+    bool voice_key(const std::string &pool, Key *out);
+    bool voice_key_named(const std::string &pool, const std::string &kid_start, Key *out);
+    /* A voice server says what carries the rooms: what follows "/pool/v1/<pool>/voice/", from a member. Called with no lock
+     * held. Set before the first request. */
+    using VoiceHandler = std::function<Answer(const std::string &pool, const std::string &member, const std::string &what,
+                                              const std::string &body)>;
+    void serve_voice(VoiceHandler handler) { voice_ = std::move(handler); }
     /* The Pool's name (`channel` "") or a channel's. */
     bool rename(const std::string &pool, const std::string &channel, const std::string &name);
     /* A founder makes another, a member already or not yet. There is no taking it back. */
@@ -169,6 +194,7 @@ private:
     void maintain(const std::string &pool); /* an Auth Puddle: a new key when someone has gone, the key to who lacks it */
     void files_round(const std::string &pool);
     Held *held(const std::string &pool);
+    bool new_channel(const std::string &pool, const std::string &name, const std::string &more);
 
     Signer me_;
     Transport &net_;
@@ -177,6 +203,7 @@ private:
     Options opt_;
     std::recursive_mutex mu_;
     std::map<std::string, Held> pools_;
+    VoiceHandler voice_;
     std::map<std::string, std::set<std::string>> sealing_; /* pool -> files sealed and not yet sent */
     std::mt19937 rng_;
     int64_t last_ts_ = 0;

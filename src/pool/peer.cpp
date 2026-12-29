@@ -487,13 +487,134 @@ bool Peer::act(const std::string &pool, const std::string &type, const std::stri
     if (m == s.members.end() || !m->second.in)
         return false;
     static const char *const anyones[] = { "member.leave", "member.keys",   "seeder.on",    "seeder.off",
-                                           "lagoon.add",   "lagoon.remove", "lagoons.allow" }; /* some checked by the caller */
+                                           "lagoon.add",   "lagoon.remove", "lagoons.allow", "voice.add", "voice.remove" }; /* some checked by the caller */
     if (!m->second.auth && std::none_of(std::begin(anyones), std::end(anyones), [&](const char *k) { return type == k; }))
         return false;
     return publish(*h, pool, type, fields, stamp(h->replica->latest_admin()), nullptr);
 }
 
 bool Peer::add_channel(const std::string &pool, const std::string &name)
+{
+    return new_channel(pool, name, "");
+}
+
+bool Peer::add_voice_channel(const std::string &pool, const std::string &name, const std::string &choice)
+{
+    return voice_choice_ok(choice) && new_channel(pool, name, ",\"kind\":\"voice\",\"voice\":" + json_str(choice));
+}
+
+bool Peer::set_channel_voice(const std::string &pool, const std::string &channel, const std::string &choice)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h || !voice_choice_ok(choice) || !h->replica->state().voice_channels.count(channel))
+        return false;
+    return act(pool, "channel.voice", ",\"channel\":" + json_str(channel) + ",\"voice\":" + json_str(choice));
+}
+
+bool Peer::add_voice_server(const std::string &pool, const Key &sign, const Key &seal, const std::string &address,
+                            const std::string &location)
+{
+    Lock hold(mu_);
+    if (!may_add_node(pool) || (!location.empty() && !location_ok(location)))
+        return false;
+    return act(pool, "voice.add",
+               ",\"node\":\"" + node_id(sign) + "\",\"key\":" + key_json(sign) + ",\"seal\":" + key_json(seal) +
+                   ",\"address\":" + json_str(address) + ",\"location\":" + json_str(location));
+}
+
+bool Peer::remove_voice_server(const std::string &pool, const std::string &server)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(me_.id);
+    auto by = s.voice_by.find(server);
+    if (m == s.members.end() || !m->second.in || by == s.voice_by.end() || (!m->second.auth && by->second != me_.id))
+        return false;
+    return act(pool, "voice.remove", ",\"node\":" + json_str(server));
+}
+
+std::vector<VoiceServer> Peer::voice_servers(const std::string &pool, const std::string &channel)
+{
+    Lock hold(mu_);
+    std::vector<std::pair<std::string, VoiceServer>> found;
+    if (Held *h = held(pool)) {
+        const State &s = h->replica->state();
+        auto c = s.voice_channels.find(channel);
+        if (c != s.voice_channels.end())
+            for (const auto &[id, v] : s.voice)
+                if (voice_matches(c->second, id, v.location))
+                    found.emplace_back(sha256_hex(channel + "\n" + id), v);
+    }
+    std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    std::vector<VoiceServer> out;
+    for (auto &[order, v] : found)
+        out.push_back(std::move(v));
+    return out;
+}
+
+int Peer::voice_call(const std::string &pool, const std::string &server, const std::string &what, const std::string &body,
+                     std::string *reply)
+{
+    VoiceServer to;
+    {
+        Lock hold(mu_);
+        Held *h = held(pool);
+        if (!h)
+            return 0;
+        const State &s = h->replica->state();
+        auto v = s.voice.find(server);
+        if (v == s.voice.end())
+            return 0;
+        to = v->second;
+    }
+    return net_.call(to, "POST", "/pool/v1/" + pool + "/voice/" + what, body, reply);
+}
+
+bool Peer::voice_admits(const std::string &pool, const std::string &channel, const std::string &member)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h)
+        return false;
+    const State &s = h->replica->state();
+    auto m = s.members.find(member);
+    auto c = s.voice_channels.find(channel);
+    auto v = s.voice.find(me_.id);
+    return m != s.members.end() && m->second.in && c != s.voice_channels.end() && v != s.voice.end() &&
+           voice_matches(c->second, me_.id, v->second.location);
+}
+
+bool Peer::voice_key(const std::string &pool, Key *out)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    std::string kid;
+    const Key *k = h ? writing_key(*h, &kid) : nullptr;
+    if (k)
+        *out = *k;
+    return k != nullptr;
+}
+
+bool Peer::voice_key_named(const std::string &pool, const std::string &kid_start, Key *out)
+{
+    Lock hold(mu_);
+    Held *h = held(pool);
+    if (!h || kid_start.size() < 2 * VOICE_KID_LEN)
+        return false;
+    learn_keys(pool, *h);
+    for (const auto &[kid, k] : h->keys)
+        if (kid.compare(0, kid_start.size(), kid_start) == 0) {
+            *out = k;
+            return true;
+        }
+    return false;
+}
+
+bool Peer::new_channel(const std::string &pool, const std::string &name, const std::string &more)
 {
     Lock hold(mu_);
     Held *h = held(pool);
@@ -507,7 +628,7 @@ bool Peer::add_channel(const std::string &pool, const std::string &name)
     std::string nonce = random_hex(16), sealed = sealed_fields(*key, content_context(pool, pool, me_.id, ts), name);
     return !sealed.empty() &&
            publish(*h, pool, "channel.create",
-                   ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\"" + sealed, ts, nullptr);
+                   ",\"channel\":\"" + channel_id(pool, ts, nonce) + "\",\"nonce\":\"" + nonce + "\"" + more + sealed, ts, nullptr);
 }
 
 bool Peer::add_founder(const std::string &pool, const std::string &who)
@@ -942,6 +1063,8 @@ std::map<std::string, Key> Peer::node_callers()
             continue;
         for (const auto &[who, n] : h.replica->state().nodes)
             out[who] = n.sign;
+        for (const auto &[who, n] : h.replica->state().voice)
+            out[who] = n.sign;
     }
     return out;
 }
@@ -953,6 +1076,20 @@ Answer Peer::handle(const std::string &sender, const std::string &method, const 
     if (slash == std::string::npos)
         return a;
     std::string pool = path.substr(0, slash), rest = path.substr(slash + 1);
+
+    if (rest.compare(0, 6, "voice/") == 0) { /* only members, only where voice is carried; joining takes a while: no lock */
+        {
+            Lock hold(mu_);
+            Held *h = held(pool);
+            if (!voice_ || method != "POST" || !h)
+                return a;
+            const State &s = h->replica->state();
+            auto m = s.members.find(sender);
+            if (m == s.members.end() || !m->second.in)
+                return a;
+        }
+        return voice_(pool, sender, rest.substr(6), body);
+    }
 
     Lock hold(mu_);
     Held *h = held(pool);
@@ -1355,7 +1492,7 @@ void Peer::sync(const std::string &pool)
              with(pool, [&](Replica &r) { logs = r.logs(); });
              return logs;
          }()) {
-        if (log == pool)
+        if (log == pool || opt_.admin_only)
             continue;
         std::string mine;
         with(pool, [&](Replica &r) { mine = r.log_hash(log); });
@@ -1457,7 +1594,7 @@ void Peer::files_round(const std::string &pool)
     {
         Lock hold(mu_);
         Held *h = held(pool);
-        if (!h || !storage_ || now() < h->next_files)
+        if (!h || !storage_ || opt_.admin_only || now() < h->next_files)
             return;
         h->next_files = now() + opt_.files_ms;
         const auto &blobs = h->replica->blobs();

@@ -5,6 +5,7 @@
 
 #include "federation/calls.h"
 #include "core/account.h"
+#include "pool/crypt.hpp"
 
 #include <rtc/rtc.hpp>
 
@@ -110,11 +111,29 @@ struct GroupCall {
 
 using GroupPtr = std::shared_ptr<GroupCall>;
 
-/* Our connection to a Pond's voice channel (docs/ponds.md, "Voice channels"; the Pond's docs/voice.md). Not a call: nothing
+/* Someone in a Pool's voice room, as its server says (POST /pool/v1/<pool>/voice/who). */
+struct PoolPerson {
+    std::string member;
+    int slot = 0;
+    bool muted = false, deafened = false, camera = false, screen = false;
+};
+
+/* Our connection to a voice room: a Pool's (on a voice server, its frames sealed so that the server can't hear), or a Pond's
+ * voice channel (docs/ponds.md, "Voice channels"; the Pond's docs/voice.md). Not a call: nothing
  * rings and nothing goes in the history. We offer, the Pond answers; our voice goes up `track`, everyone else's comes back over
  * `dc` (`frames`), each marked with its sender's slot in the channel. */
 struct PondVoice {
     std::string pond, session;
+    /* a Pool's room instead (`pond` is then ""): the Pool, the channel, and the voice server it is on */
+    std::string pool, pool_channel, server;
+    std::vector<PoolPerson> here;                    /* who is in it, asked of the server every so often */
+    puddle::pool::Key seal_key{};                    /* the Pool key we seal with, */
+    bool have_key = false;                           /* if we hold one */
+    unsigned char salt[puddle::pool::VOICE_SALT_LEN] = {}; /* made for this connection */
+    uint32_t sealed = 0;                             /* frames sealed under it: never the same twice */
+    std::map<std::string, puddle::pool::Key> open_keys; /* by the start of their id */
+    int64_t who_at = 0, move_at = 0;                 /* when to ask again */
+    bool who_busy = false;
     int64_t channel = 0;
     int slot = 0;
     std::string state;      /* connecting, active, ended */
@@ -175,6 +194,12 @@ struct puddle_calls {
     int64_t beat_ms = PUDDLE_GROUP_CALL_BEAT_MS;
     uint64_t seq = 0;                        /* the last `seq` we put on a join or a leave: only ever goes up */
     std::map<std::string, uint64_t> seen;    /* "group/member": the last `seq` they sent, older ones are stale */
+    struct PoolRooms {                       /* who is in a Pool's voice rooms, last asked */
+        std::string json = "{}";
+        int64_t at = 0;
+        bool busy = false;
+    };
+    std::map<std::string, PoolRooms> pool_rooms;
 };
 
 namespace callsx {

@@ -49,7 +49,7 @@ Item {
     function status() {
         if (inVoice)
             return (phase === "active" ? qsTr("Voice connected") : phase === "connecting" ? qsTr("Connecting…")
-                    : ponds.voiceReason === "removed" ? qsTr("Disconnected by the Pond")
+                    : ponds.voiceReason === "removed" ? (ponds.voicePool !== "" ? qsTr("Disconnected from the room") : qsTr("Disconnected by the Pond"))
                     : ponds.voiceReason === "disconnected" ? qsTr("A moderator disconnected you") : qsTr("Voice disconnected"))
                    + (ponds.voicePondName !== "" ? " · " + ponds.voicePondName : "")
         const group = calls.group !== ""
