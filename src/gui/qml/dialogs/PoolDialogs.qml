@@ -94,7 +94,7 @@ Item {
         width: Math.min(420, Overlay.overlay ? Overlay.overlay.width - 24 : 420)
         footer: DialogButtonBox {
             Button { text: qsTr("Cancel"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
-            Button { text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+            Button { objectName: "poolChannelOk"; text: qsTr("OK"); DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
         }
         onAccepted: {
             if (channelName.text.trim() === "") return

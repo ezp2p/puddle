@@ -404,6 +404,26 @@ int main(int argc, char **argv)
         QFile got(QUrl(B.fileUrl(theFile(pb).second.value("id").toString(), "pool-note.txt")).toLocalFile());
         CHECK(got.open(QIODevice::ReadOnly) && got.readAll() == "kept by all of us\n");
 
+        /* a voice channel: any voice server unless another is chosen; with none listed, joining says so */
+        QSignalSpy voiceFailed(pa, &Pools::failed);
+        CHECK(clickName("poolHeader"));
+        CHECK(clickName("poolNewChannel"));
+        CHECK(until([&] { return find("poolChannelName") != nullptr; }, 5000));
+        CHECK(clickName("poolChannelName"));
+        typeText("lounge");
+        CHECK(clickName("poolChannelVoice"));
+        CHECK(until([&] { return find("poolChannelServer") && find("poolChannelServer")->isVisible(); }, 3000));
+        CHECK(find("poolChannelServer")->property("displayText").toString() == "Any available");
+        if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
+            settle(500);
+            win->grabWindow().save(shot + "-voice-new.png");
+        }
+        CHECK(clickName("poolChannelOk"));
+        CHECK(until([&] { return find("poolChannel_lounge") != nullptr; }, 10000));
+        CHECK(clickName("poolVoiceJoin_lounge"));
+        CHECK(until([&] { return voiceFailed.count() == 1; }, 10000));
+        CHECK(voiceFailed.value(0).value(0).toString().startsWith("No voice server is listed"));
+
         if (const QString shot = qEnvironmentVariable("PUDDLE_SHOT"); !shot.isEmpty()) {
             settle(1500);
             win->grabWindow().save(shot + "-pool.png");
