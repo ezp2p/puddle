@@ -54,18 +54,17 @@ endif()
 # includes a layer it may not use does not build. Every include names its folder: "core/identity.h".
 # api/ and federation/ are siblings: neither links the other. The objects link neither http nor federation.
 
-# platform: what differs per OS: clocks, files and directories
-add_library(puddle_platform STATIC
-  src/platform/clock.cpp
-  src/platform/fsutil.cpp)
+# platform, base, storage and pool are the protocol repository's (third_party/protocol/common), shared with Lagoon. Puddle adds
+# what is its own to the same targets: sockets, paths and the keychain to platform/, chat files, media and upgrades to storage/.
+add_subdirectory(third_party/protocol/common EXCLUDE_FROM_ALL)
 # The one place the OS is chosen: each file in src/platform/ ends in _posix or _windows.
 if(WIN32)
-  target_sources(puddle_platform PRIVATE src/platform/fs_windows.cpp src/platform/net_windows.cpp
-                 src/platform/paths_windows.cpp src/platform/process_windows.cpp src/platform/keychain_windows.cpp)
+  target_sources(puddle_platform PRIVATE src/platform/net_windows.cpp src/platform/paths_windows.cpp
+                 src/platform/keychain_windows.cpp)
   target_link_libraries(puddle_platform PUBLIC ws2_32 crypt32)
 else()
-  target_sources(puddle_platform PRIVATE src/platform/fs_posix.cpp src/platform/net_posix.cpp
-                 src/platform/paths_posix.cpp src/platform/process_posix.cpp src/platform/keychain_posix.cpp)
+  target_sources(puddle_platform PRIVATE src/platform/net_posix.cpp src/platform/paths_posix.cpp
+                 src/platform/keychain_posix.cpp)
 endif()
 # The OS's keychain (platform/keychain.h): the macOS Keychain; on Linux the Secret Service through libsecret, when it is there
 # (without it a Puddle unlocks with a passphrase or a container secret instead).
@@ -86,31 +85,11 @@ elseif(NOT WIN32 AND NOT ANDROID)
 endif()
 target_include_directories(puddle_platform PUBLIC src)
 
-# base: what every layer uses: hashing, JSON, encoding, logging, cleaning text
-add_library(puddle_base STATIC
-  src/base/json.cpp
-  src/base/log.cpp
-  src/base/text.cpp)
-target_link_libraries(puddle_base PUBLIC puddle_platform puddle_proto OpenSSL::Crypto Threads::Threads)
-
-# storage: everything kept in the data folder (storage.h), the chat logs, chat files and media
-add_library(puddle_storage STATIC
-  src/storage/storage.cpp
+target_include_directories(puddle_base PUBLIC src)
+target_sources(puddle_storage PRIVATE
   src/storage/files.cpp
   src/storage/migrate.cpp
-  src/storage/media.cpp
-  src/storage/store.cpp)
-target_link_libraries(puddle_storage PUBLIC puddle_base)
-
-# pool: Pools, peer to peer. Knows nothing of the owner, streams or HTTP, so a dedicated pool node can be built on it.
-add_library(puddle_pool STATIC
-  src/pool/crypt.cpp
-  src/pool/event.cpp
-  src/pool/files.cpp
-  src/pool/joining.cpp
-  src/pool/peer.cpp
-  src/pool/replica.cpp)
-target_link_libraries(puddle_pool PUBLIC puddle_storage)
+  src/storage/media.cpp)
 
 # core: config, keys, and the records kept through storage/ (streams, people, conversations, groups, the outbox's queue, profile assignments)
 add_library(puddle_core STATIC
@@ -577,7 +556,7 @@ add_test(NAME layers COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/
 # Nothing outside storage/ builds a path into the data folder (tests/data_paths.cmake).
 add_test(NAME data_paths COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/src -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/data_paths.cmake)
 
-foreach(t http json seal backup levee store storage migrate account keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
+foreach(t http seal backup levee migrate account keyring files transfers people conversations config yaml profile encoding identity auth reqsig phrase serve router routes link group groupapi groupowner streams ratelimit access owner_streams client outbox inbound open_request flow message messages keysync devices protocol_vectors wireprofile profiles e2e group_e2e call groupcall ponds)
   add_executable(${t}_test tests/${t}_test.c)
   target_link_libraries(${t}_test PRIVATE puddle_service)
   add_test(NAME ${t} COMMAND ${t}_test)
@@ -586,7 +565,7 @@ foreach(t http json seal backup levee store storage migrate account keyring file
 endforeach()
 add_executable(pools_test tests/pools_test.cpp)
 target_link_libraries(pools_test PRIVATE puddle_service)
-target_compile_definitions(pools_test PRIVATE PUDDLE_POOL_FIXTURES="${CMAKE_SOURCE_DIR}/tests/fixtures/pools")
+target_include_directories(pools_test PRIVATE third_party/protocol/common/tests)
 add_test(NAME pools COMMAND pools_test)
 add_executable(locked_test tests/locked_test.cpp)
 target_link_libraries(locked_test PRIVATE puddle_service)

@@ -55,8 +55,9 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
 
 - Changing a format (the data folder, a Pool's record or events, the Pool routes, the Pond database or protocol) means: a
   way up from every earlier version, and a line in the table on that wiki page.
-- The data folder: `storage/migrate.h`. Pools: `tests/fixtures/pools/` holds data earlier builds wrote, which `pools_test`
-  must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its `db.cpp`.
+- The data folder: `storage/migrate.h`. Pools: the protocol repository's `common/tests/fixtures/` holds data earlier builds
+  wrote, which its `pool_test` must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its
+  `db.cpp`.
 - Events and Pool records are never rewritten (they are signed): new code reads old ones, and an event of a kind a build
   doesn't know is kept and passed on.
 
@@ -68,8 +69,10 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
   Stream, Conversation, Message, Group), `http/` (TLS, server, router, client), `api/` (owner routes),
   `federation/` (stream routes), `service/` (the assembled Puddle, and `puddled`'s `main`). The plan for
   finishing the layering is at the end of the wiki's `puddle/design/cpp-port`
-- `src/pool/`: Pools (events, one Pool's state and logs, gossip and sync). Uses only `storage/`, `base/`, `platform/` and
-  libpuddle-proto, so the pool node can be built on it; `federation/pools.cpp` puts it on the wire, `api/pools.cpp` is the owner's
+- `pool/` (events, one Pool's state and logs, gossip and sync), `base/`, and most of `platform/` and `storage/` are not in
+  `src/`: they are the protocol repository's `third_party/protocol/common`, shared with Lagoon. Includes read the same
+  (`"pool/peer.hpp"`). Change them there first, then move the submodule. `federation/pools.cpp` puts Pools on the wire,
+  `api/pools.cpp` is the owner's
 - `src/service/`: `puddled`, the headless Puddle
 - `src/gui/`: `Puddle`, the desktop app (Qt Quick): `app/` is the C++ behind the window, `qml/` the screens by topic, `qml/theme/Theme.qml` every colour and size; see `src/gui/README.md`
 - `api/openapi.yaml`: API for phone clients and the desktop app. `api/federation.yaml`: streams.
@@ -90,7 +93,7 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
   are issues labelled `needs decision`; don't decide them alone. A feature that also needs Pond or protocol work gets
   its parent issue where the behaviour lives, with this repository's part as a sub-issue.
 - Build and test: `scripts/build.sh` (after `git submodule update --init`)
-- `third_party/protocol`: the protocol repository as a submodule; its `lib/` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
+- `third_party/protocol`: the protocol repository as a submodule. Its `common/` is built into Puddle (above); its `lib/` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
 - `.github/workflows/build.yml`: every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them. See the wiki's `puddle/releases`
 - `Dockerfile`, `dist/docker-entrypoint.sh`: the `puddled` image, published to ghcr by `.github/workflows/docker.yml` (`:dev` on a push to dev, the version on a release tag); see the wiki's `puddle/docker`. `compose.yaml` (with `.env.example`) is the quick start for running one; `compose.test.yaml` is two Puddles for testing only
 
