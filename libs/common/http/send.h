@@ -17,7 +17,7 @@
 #include "http/verify.h"
 #include "platform/net.h"
 
-#include <openssl/ssl.h>
+typedef struct ssl_st SSL; /* OpenSSL's. Its headers would bring in windows.h, whose macros take names pool/ uses */
 
 #ifdef __cplusplus
 extern "C" {
