@@ -14,6 +14,7 @@ add_library(puddle_proto STATIC
   src/history.cpp
   src/json.cpp
   src/keys.cpp
+  src/pake.cpp
   src/reqsig.cpp
   src/seal.cpp
   src/unlock.cpp

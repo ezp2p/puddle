@@ -818,6 +818,81 @@ static void test_pond_chain(void)
     CHECK(text == three);
 }
 
+/* joining with a passphrase (spec/15): RFC 9382's own vectors for SPAKE2-P256-SHA256-HKDF-HMAC, then our use of it */
+static void test_pake(void)
+{
+    struct V {
+        const char *a, *b, *w, *x, *y, *pa, *pb, *ke, *ca, *cb;
+    };
+    static const V rfc[] = {
+    { "server", "client", "2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f", "43dd0fd7215bdcb482879fca3220c6a968e66d70b1356cac18bb26c84a78d729", "dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be",
+      "04a56fa807caaa53a4d28dbb9853b9815c61a411118a6fe516a8798434751470f9010153ac33d0d5f2047ffdb1a3e42c9b4e6be662766e1eeb4116988ede5f912c",
+      "0406557e482bd03097ad0cbaa5df82115460d951e3451962f1eaf4367a420676d09857ccbc522686c83d1852abfa8ed6e4a1155cf8f1543ceca528afb591a1e0b7",
+      "0e0672dc86f8e45565d338b0540abe69",
+      "58ad4aa88e0b60d5061eb6b5dd93e80d9c4f00d127c65b3b35b1b5281fee38f0",
+      "d3e2e547f1ae04f2dbdbf0fc4b79f8ecff2dff314b5d32fe9fcef2fb26dc459b" },
+    { "", "client", "0548d8729f730589e579b0475a582c1608138ddf7054b73b5381c7e883e2efae", "403abbe3b1b4b9ba17e3032849759d723939a27a27b9d921c500edde18ed654b", "903023b6598908936ea7c929bd761af6039577a9c3f9581064187c3049d87065",
+      "04a897b769e681c62ac1c2357319a3d363f610839c4477720d24cbe32f5fd85f44fb92ba966578c1b712be6962498834078262caa5b441ecfa9d4a9485720e918a",
+      "04e0f816fd1c35e22065d5556215c097e799390d16661c386e0ecc84593974a61b881a8c82327687d0501862970c64565560cb5671f696048050ca66ca5f8cc7fc",
+      "642f05c473c2cd79909f9a841e2f30a7",
+      "47d29e6666af1b7dd450d571233085d7a9866e4d49d2645e2df975489521232b",
+      "3313c5cefc361d27fb16847a91c2a73b766ffa90a4839122a9b70a2f6bd1d6df" },
+    { "server", "", "626e0cdc7b14c9db3e52a0b1b3a768c98e37852d5db30febe0497b14eae8c254", "07adb3db6bc623d3399726bfdbfd3d15a58ea776ab8a308b00392621291f9633", "b6a4fc8dbb629d4ba51d6f91ed1532cf87adec98f25dd153a75accafafedec16",
+      "04f88fb71c99bfffaea370966b7eb99cd4be0ff1a7d335caac4211c4afd855e2e15a873b298503ad8ba1d9cbb9a392d2ba309b48bfd7879aefd0f2cea6009763b0",
+      "040c269d6be017dccb15182ac6bfcd9e2a14de019dd587eaf4bdfd353f031101e7cca177f8eb362a6e83e7d5e729c0732e1b528879c086f39ba0f31a9661bd34db",
+      "005184ff460da2ce59062c87733c299c",
+      "bc9f9bbe99f26d0b2260e6456e05a86196a3307ec6663a18bf6ac825736533b2",
+      "c2370e1bf813b086dff0d834e74425a06e6390f48f5411900276dcccc5a297ec" },
+    { "", "", "7bf46c454b4c1b25799527d896508afd5fc62ef4ec59db1efb49113063d70cca", "8cef65df64bb2d0f83540c53632de911b5b24b3eab6cc74a97609fd659e95473", "d7a66f64074a84652d8d623a92e20c9675c61cb5b4f6a0063e4648a2fdc02d53",
+      "04a65b367a3f613cf9f0654b1b28a1e3a8a40387956c8ba6063e8658563890f46ca1ef6a676598889fc28de2950ab8120b79a5ef1ea4c9f44bc98f585634b46d66",
+      "04589f13218822710d98d8b2123a079041052d9941b9cf88c6617ddb2fcc0494662eea8ba6b64692dc318250030c6af045cb738bc81ba35b043c3dcb46adf6f58d",
+      "fc6374762ba5cf11f4b2caa08b2cd1b9",
+      "dfb4db8d48ae5a675963ea5e6c19d98d4ea028d8e898dad96ea19a80ade95dca",
+      "d0f0609d1613138d354f7e95f19fb556bf52d751947241e8c7118df5ef0ae175" }
+    };
+    auto hex = [](const char *h) {
+        std::string out(strlen(h) / 2, '\0');
+        CHECK(pp_hex_decode(h, (unsigned char *)&out[0], out.size()) == 0);
+        return out;
+    };
+    auto u = [](std::string &s) { return (unsigned char *)&s[0]; };
+    for (const V &v : rfc) {
+        std::string w = hex(v.w), x = hex(v.x), y = hex(v.y), pa = hex(v.pa), pb = hex(v.pb), ke = hex(v.ke), ca = hex(v.ca),
+                    cb = hex(v.cb);
+        unsigned char share[PP_PAKE_SHARE_LEN];
+        CHECK(pp_pake_share(0, u(w), u(x), share) == 0 && !memcmp(share, u(pa), sizeof share));
+        CHECK(pp_pake_share(1, u(w), u(y), share) == 0 && !memcmp(share, u(pb), sizeof share));
+        for (int server = 0; server < 2; server++) {
+            pp_pake_keys k;
+            CHECK(pp_pake_finish(server, u(w), u(server ? y : x), u(server ? pb : pa), u(server ? pa : pb), v.a, v.b, &k) == 0);
+            CHECK(!memcmp(k.ke, u(ke), 16) && !memcmp(k.ca, u(ca), 32) && !memcmp(k.cb, u(cb), 32));
+        }
+    }
+
+    /* a passphrase end to end: the same one agrees, another doesn't; the invite opens only with the key */
+    unsigned char w[32], other[32], x[32], y[32], pa[PP_PAKE_SHARE_LEN], pb[PP_PAKE_SHARE_LEN];
+    CHECK(pp_pake_password("purple ducks", w) == 0 && pp_pake_password("purple duck", other) == 0 && memcmp(w, other, 32));
+    std::string v = slurp(vectors_dir + "/join.json"), want = str(v.data(), v.size(), "w");
+    char got[65];
+    pp_hex_encode(w, 32, got);
+    CHECK(str(v.data(), v.size(), "passphrase") == "purple ducks" && want == got);
+    CHECK(pp_pake_scalar(x) == 0 && pp_pake_scalar(y) == 0 && pp_pake_share(0, w, x, pa) == 0 && pp_pake_share(1, w, y, pb) == 0);
+    pp_pake_keys client, server, wrong;
+    CHECK(pp_pake_finish(0, w, x, pa, pb, PP_JOIN_ID_CLIENT, PP_JOIN_ID_SERVER, &client) == 0);
+    CHECK(pp_pake_finish(1, w, y, pb, pa, PP_JOIN_ID_CLIENT, PP_JOIN_ID_SERVER, &server) == 0);
+    CHECK(!memcmp(&client, &server, sizeof client));
+    CHECK(pp_pake_finish(1, other, y, pb, pa, PP_JOIN_ID_CLIENT, PP_JOIN_ID_SERVER, &wrong) == 0 && memcmp(wrong.ca, client.ca, 32));
+    pb[64] ^= 1; /* off the curve */
+    CHECK(pp_pake_finish(0, w, x, pa, pb, PP_JOIN_ID_CLIENT, PP_JOIN_ID_SERVER, &wrong) != 0);
+    const std::string invite = "pool://pool.example.org?pool=x";
+    std::vector<unsigned char> box(invite.size() + 16), open(invite.size());
+    CHECK(pp_pake_seal(server.ke, invite.data(), invite.size(), box.data()) == 0);
+    CHECK(pp_pake_open(client.ke, box.data(), box.size(), open.data()) == 0 && !memcmp(open.data(), invite.data(), open.size()));
+    CHECK(pp_pake_open(wrong.ke, box.data(), box.size(), open.data()) != 0 || !memcmp(wrong.ke, client.ke, 16));
+    box[0] ^= 1;
+    CHECK(pp_pake_open(client.ke, box.data(), box.size(), open.data()) != 0);
+}
+
 int main(int argc, char **argv)
 {
     vectors_dir = argc > 1 ? argv[1] : "../vectors";
@@ -831,6 +906,7 @@ int main(int argc, char **argv)
     test_history();
     test_unlock();
     test_pond_chain();
+    test_pake();
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);
     else
