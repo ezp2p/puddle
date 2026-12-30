@@ -2,6 +2,8 @@
 
 #include "pool/event.hpp"
 
+#include <vector>
+#include <cstdlib>
 #include <yaml-cpp/yaml.h>
 
 #include <arpa/inet.h>
@@ -79,14 +81,33 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                 return false;
             }
         }
-        if (YAML::Node r = root["roles"]) {
+        /* LEVEE_ROLES and LEVEE_LOCATION win over the file, so a container is given a new role without editing it */
+        std::vector<std::string> names;
+        const char *env = getenv("LEVEE_ROLES");
+        if (env && *env) {
+            std::string one;
+            for (const char *ch = env;; ch++) {
+                if (*ch && *ch != ',' && *ch != ' ') {
+                    one += *ch;
+                    continue;
+                }
+                if (!one.empty())
+                    names.push_back(one);
+                one.clear();
+                if (!*ch)
+                    break;
+            }
+        } else if (YAML::Node r = root["roles"]) {
             if (!r.IsSequence() || r.size() == 0) {
                 err = "roles: a list of relay, seed, voice and store";
                 return false;
             }
+            for (const auto &n : r)
+                names.push_back(n.as<std::string>());
+        }
+        if (!names.empty()) {
             c.roles = Roles{ false, false, false, false };
-            for (const auto &n : r) {
-                const std::string name = n.as<std::string>();
+            for (const std::string &name : names) {
                 if (name == "relay")
                     c.roles.relay = true;
                 else if (name == "seed")
@@ -103,8 +124,9 @@ bool load_config(const std::string &path, Config &c, std::string &err)
         }
         if (root["voice_port"] && !unsigned_of(root["voice_port"], "voice_port", 65535, c.voice_port, err))
             return false;
-        if (root["location"]) {
-            c.location = root["location"].as<std::string>();
+        const char *where = getenv("LEVEE_LOCATION");
+        if ((where && *where) || root["location"]) {
+            c.location = where && *where ? where : root["location"].as<std::string>();
             if (!c.location.empty() && !puddle::pool::location_ok(c.location)) {
                 err = "location: " + c.location + " is not an ISO 3166 code such as AU or AU-WA";
                 return false;

@@ -1,4 +1,4 @@
-# levee.yaml: one Levee for one Puddle (README.md).
+# levee.yaml: a Levee for one Puddle (README.md).
 
 # Where leveed listens for HTTPS. Put a reverse proxy (Apache, nginx, Caddy, ...) in front if you like: any certificate
 # works, the Puddle Protocol doesn't look at them.
@@ -23,6 +23,17 @@ data_dir: /var/lib/levee
 # unlock_secret_file: /run/secrets/levee_unlock
 
 # threads: 2
+
+# What this Levee may do; the owner chooses in Puddle what it does for them. LEVEE_ROLES overrides it.
+#   relay   be the Puddle's public address
+#   seed    keep and serve Pools
+#   voice   carry Pools' voice channels (UDP voice_port)
+#   store   keep the Puddle's backups
+# roles: [relay]
+# voice_port: 3479
+# location: AU-QLD        # where a voice server says it is
+# store:
+#   keep: 3               # backups kept from each device
 
 # Reverse proxies in front of leveed (addresses or ranges). A request from one of them is taken to come from the address
 # it names in X-Forwarded-For, so strangers are rate-limited each on their own rather than all as the proxy. Leave it out

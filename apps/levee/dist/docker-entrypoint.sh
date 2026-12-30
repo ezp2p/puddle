@@ -9,6 +9,10 @@
 #   LEVEE_PUBLIC_IP    the server's public IPv4 address, for calls (default: LEVEE_ADDRESS's host, looked up)
 #   LEVEE_TRUSTED_PROXIES  the reverse proxies in front, whose X-Forwarded-For is believed, space-separated (default: the
 #                      private ranges, where Docker puts a proxy on this host or in another container); "none" for none
+# leveed itself reads these on every start, over what the file says:
+#   LEVEE_ROLES        what it may do: relay (the default), seed, voice, store; comma-separated
+#   LEVEE_LOCATION     where a voice server says it is: a country or state code (AU-QLD)
+#   LEVEE_UNLOCK_SECRET, LEVEE_UNLOCK_SECRET_FILE   what unlocks a wrapped levee.key
 # Arguments go to leveed.
 set -eu
 cd /data

@@ -172,9 +172,11 @@ bool parse_link(const std::string &text, Link *out)
         }
         at = end + 1;
     }
-    if (old)
+    /* a Lagoon's link names the node as "id", with or without its scheme: it has nothing of a relay's */
+    const bool lagoon = old || (node.empty() && k.empty() && token.empty() && !sign.empty() && !seal.empty());
+    if (lagoon)
         node = id;
-    out->join = !old && !id.empty() && !k.empty() && !token.empty();
+    out->join = !lagoon && !id.empty() && !k.empty() && !token.empty();
     if (!node.empty()) {
         out->at.id = node;
         out->node = sign.size() == 52 && seal.size() == 52 && pp_base32_decode(sign.c_str(), out->at.sign.data(), 32) == 0 &&

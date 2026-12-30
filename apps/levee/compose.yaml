@@ -14,9 +14,12 @@ services:
       LEVEE_PUBLIC_IP: ${LEVEE_PUBLIC_IP:-}
       LEVEE_JOIN_TOKEN: ${LEVEE_JOIN_TOKEN:-}
       LEVEE_TRUSTED_PROXIES: ${LEVEE_TRUSTED_PROXIES:-}
+      LEVEE_ROLES: ${LEVEE_ROLES:-}          # relay (the default), seed, voice, store
+      LEVEE_LOCATION: ${LEVEE_LOCATION:-}    # for a voice server, e.g. AU-QLD
     ports:
       - "127.0.0.1:8443:8443"
       - "3478:3478/udp"
+      - "3479:3479/udp"                      # voice channels, with the voice role
       - "49160-49199:49160-49199/udp"
     volumes:
       - levee:/data

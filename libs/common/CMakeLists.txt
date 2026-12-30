@@ -1,8 +1,8 @@
-# What a program that holds Pools is built from, shared by Puddle and Lagoon: the Pool library (pool/) and the parts under it
+# What a program that holds Pools is built from, shared by Puddle and Levee: the Pool library (pool/) and the parts under it
 # (platform/, base/, storage/), and HTTPS (http/). It holds nothing of a member's identity; a program brings its own signer (pool/peer.hpp).
-# Apart from libpuddle-proto (../lib), which is only the protocol's bytes. Needs OpenSSL and threads.
+# Apart from libpuddle-proto (../proto), which is only the protocol's bytes. Needs OpenSSL and threads.
 #
-#     add_subdirectory(third_party/protocol/common EXCLUDE_FROM_ALL)
+#     add_subdirectory(libs/common EXCLUDE_FROM_ALL)
 #
 # gives puddle_platform, puddle_base, puddle_storage, puddle_pool, puddle_https (needs OpenSSL's libssl) and puddle_yaml
 # (needs libyaml), and puddle_proto if it wasn't there already. A program
@@ -17,7 +17,7 @@ endif()
 find_package(OpenSSL 3 REQUIRED)
 find_package(Threads REQUIRED)
 if(NOT TARGET puddle_proto)
-  add_subdirectory(../lib ${CMAKE_CURRENT_BINARY_DIR}/proto EXCLUDE_FROM_ALL)
+  add_subdirectory(../proto ${CMAKE_CURRENT_BINARY_DIR}/proto EXCLUDE_FROM_ALL)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_compile_definitions(_GNU_SOURCE) # glibc hides nftw() and memmem() unless asked

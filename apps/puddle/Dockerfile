@@ -1,11 +1,11 @@
 # puddled, the headless Puddle, as a container image.
 #
-#   docker build -t puddle .
+#   docker build -t puddle -f apps/puddle/Dockerfile .     # from the root of the repository
 #   docker run -d --name puddle -p 8443:8443 -p 8443:8443/udp -v puddle:/data -e PUDDLE_ADVERTISE=home.example.org:8443 puddle
 #   docker exec -it puddle puddled --init     # once: makes the identity, shows the recovery phrase; then it starts
 #
 # Everything the Puddle keeps (puddle.yaml, profiles.yaml, its certificate, keys and chats) is in the /data volume.
-# See docs/docker.md.
+# See the wiki (puddle/docker).
 
 FROM debian:trixie-slim AS build
 RUN apt-get update \
@@ -19,12 +19,12 @@ RUN git clone --depth 1 --branch v0.24.5 --recurse-submodules --shallow-submodul
  && ldconfig
 WORKDIR /src
 COPY CMakeLists.txt ./
-COPY src src
-COPY third_party third_party
-COPY tests tests
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPUDDLE_BUILD_GUI=OFF \
+COPY cmake cmake
+COPY libs libs
+COPY apps apps
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=puddle -DEZP2P_BUILD_TESTS=OFF -DPUDDLE_BUILD_GUI=OFF \
  && cmake --build build --parallel 4 --target puddled \
- && strip build/puddled
+ && strip build/apps/puddle/puddled
 
 FROM debian:trixie-slim
 RUN apt-get update \
@@ -32,10 +32,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin puddle \
  && mkdir /data && chown puddle:puddle /data && chmod 700 /data
-COPY --from=build /src/build/puddled /usr/local/bin/puddled
+COPY --from=build /src/build/apps/puddle/puddled /usr/local/bin/puddled
 COPY --from=build /usr/local/lib/libdatachannel.so* /usr/local/lib/
 RUN ldconfig
-COPY dist/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY apps/puddle/dist/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 USER puddle
 ENV HOME=/data PUDDLE_CONFIG=/data/puddle.yaml

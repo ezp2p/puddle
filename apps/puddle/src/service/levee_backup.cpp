@@ -6,7 +6,6 @@
 #include "core/identity.h"
 #include "http/send.h"
 #include "platform/clock.h"
-#include "platform/fsutil.h"
 #include "storage/storage.h"
 
 #include <memory>
@@ -127,15 +126,15 @@ bool upload(Worker *w, const Node &node, const std::string &path)
 bool back_up(Worker *w, const Node &node)
 {
     puddle_ctx *ctx = w->ctx;
-    const std::string dir = std::string(ctx->config->data_dir) + "/" PUDDLE_TRASH_DIR, path = dir + "/levee-backup.puddle";
-    puddle_mkdir_p(dir.c_str());
-    char err[300] = "";
-    if (puddle_backup_write_with(ctx->config, ctx->storage, ctx->identity, path.c_str(), nullptr, nullptr, err, sizeof err) != 0) {
+    char path[4096], err[300] = "";
+    if (puddle_storage_scratch(ctx->config->data_dir, "levee-backup.puddle", path, sizeof path) != 0)
+        return false;
+    if (puddle_backup_write_with(ctx->config, ctx->storage, ctx->identity, path, nullptr, nullptr, err, sizeof err) != 0) {
         puddle_log(PUDDLE_LOG_WARN, "cannot write a backup for the Levee: %s", err);
         return false;
     }
     const bool ok = upload(w, node, path);
-    remove(path.c_str());
+    remove(path);
     puddle_log(ok ? PUDDLE_LOG_INFO : PUDDLE_LOG_WARN, ok ? "backed up to the Levee at %s" : "could not back up to the Levee at %s",
                node.address.c_str());
     return ok;

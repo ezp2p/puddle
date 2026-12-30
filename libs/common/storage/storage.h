@@ -163,6 +163,9 @@ typedef struct {
     uint64_t files, bytes;       /* in the trash now, all told */
 } puddle_trash_report;
 int puddle_storage_trash_leftovers(puddle_storage *s, int64_t older_than_ms, puddle_trash_report *r);
+/* A path for a file that is only passing through, such as a backup on its way out: in the trash, which backups leave out.
+ * Makes the folder. 0, or -1 if it doesn't fit. Remove the file when done with it. */
+int puddle_storage_scratch(const char *data_dir, const char *name, char *out, size_t cap);
 
 /* ---- the history key (the wiki's protocol/storage) ----
  * Once the history key is given, every blob is written encrypted, but the keyring (keyring.json, what unlocks the rest) and

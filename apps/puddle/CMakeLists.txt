@@ -33,7 +33,13 @@ endif()
 find_package(OpenSSL 3.0 REQUIRED)
 find_package(Threads REQUIRED)
 
-# libs/proto and libs/common are added by the CMakeLists.txt at the root of the repository.
+# libs/proto and libs/common are added by the CMakeLists.txt at the root of the repository, or here when Puddle is
+# configured by itself (cmake -S apps/puddle), as its packaging scripts and release builds do.
+if(PROJECT_IS_TOP_LEVEL)
+  set(EZP2P_LIBS ${CMAKE_CURRENT_SOURCE_DIR}/../../libs)
+  add_subdirectory(${EZP2P_LIBS}/proto ${CMAKE_CURRENT_BINARY_DIR}/libs/proto EXCLUDE_FROM_ALL)
+  add_subdirectory(${EZP2P_LIBS}/common ${CMAKE_CURRENT_BINARY_DIR}/libs/common EXCLUDE_FROM_ALL)
+endif()
 
 add_compile_options(-Wall -Wextra)
 # Paths are built as "<data_dir>/<name>" in PUDDLE_PATH_MAX buffers; data_dir is capped at

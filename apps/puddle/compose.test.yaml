@@ -24,7 +24,7 @@ x-puddle: &puddle
 services:
   alice:
     <<: *puddle
-    build: .            # the one image both use, built once (two builds of one tag at a time collide)
+    build: { context: ../.., dockerfile: apps/puddle/Dockerfile }   # the one image both use, built once (two builds of one tag at a time collide)
     hostname: alice
     environment:
       PUDDLE_ADVERTISE: alice:8443

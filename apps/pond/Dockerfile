@@ -8,28 +8,27 @@
 FROM debian:trixie-slim AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential cmake git ca-certificates \
-      libssl-dev libmariadb-dev libhiredis-dev libjsoncpp-dev libyaml-cpp-dev uuid-dev zlib1g-dev libqrencode-dev \
+      libssl-dev libmariadb-dev libhiredis-dev libjsoncpp-dev libyaml-cpp-dev libyaml-dev uuid-dev zlib1g-dev libqrencode-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY CMakeLists.txt ./
-COPY patches patches
-COPY src src
-COPY third_party third_party
-COPY tests tests
-# Drogon and libdatachannel are fetched and built here, at the releases CMakeLists.txt names, and linked in
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+COPY cmake cmake
+COPY libs libs
+COPY apps apps
+# Drogon and libdatachannel are fetched and built here, at the releases cmake/deps.cmake names, and linked in
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=pond -DEZP2P_BUILD_TESTS=OFF \
  && cmake --build build --parallel 4 --target pondd pondctl \
- && strip build/pondd build/pondctl
+ && strip build/apps/pond/pondd build/apps/pond/pondctl
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3t64 libmariadb3 libhiredis1.1.0 libjsoncpp26 libyaml-cpp0.8 libuuid1 zlib1g libqrencode4 \
+ && apt-get install -y --no-install-recommends libssl3t64 libmariadb3 libhiredis1.1.0 libjsoncpp26 libyaml-cpp0.8 libyaml-0-2 libuuid1 zlib1g libqrencode4 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin pond \
  && mkdir /data && chown pond:pond /data && chmod 700 /data
-COPY --from=build /src/build/pondd /src/build/pondctl /usr/local/bin/
-COPY dist/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-COPY pond.yaml.example /usr/local/share/pond/pond.yaml.example
+COPY --from=build /src/build/apps/pond/pondd /src/build/apps/pond/pondctl /usr/local/bin/
+COPY apps/pond/dist/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY apps/pond/pond.yaml.example /usr/local/share/pond/pond.yaml.example
 
 USER pond
 WORKDIR /data

@@ -1760,6 +1760,14 @@ void puddle_storage_set_history_key(puddle_storage *s, const unsigned char *hk)
     }
 }
 
+int puddle_storage_scratch(const char *data_dir, const char *name, char *out, size_t cap)
+{
+    const std::string dir = std::string(data_dir) + "/" PUDDLE_TRASH_DIR;
+    puddle_mkdir_p(dir.c_str());
+    const int n = snprintf(out, cap, "%s/%s", dir.c_str(), name);
+    return (n > 0 && (size_t)n < cap) ? 0 : -1;
+}
+
 int puddle_storage_trash_leftovers(puddle_storage *s, int64_t older_than_ms, puddle_trash_report *r)
 {
     puddle_trash_report scratch = {};
