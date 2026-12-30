@@ -1,0 +1,69 @@
+title: ezp2p
+description: Chat that runs on your own computer, with no servers in the middle. Puddle, Pond, Pools and Levee.
+url: "https://www.ezp2p.org"
+baseurl: ""
+github: https://github.com/ezp2p
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+
+permalink: pretty
+
+# The top navigation, in order.
+nav:
+  - title: Puddle
+    url: /puddle/
+  - title: Pond
+    url: /pond/
+  - title: Pools
+    url: /pools/
+  - title: Levee
+    url: /levee/
+  - title: Terminology
+    url: /terminology/
+  - title: Wiki
+    url: /wiki/
+
+# The wiki's sections, in order. Each one is a folder in wiki/.
+wikis:
+  - id: about
+    title: About ezp2p
+    repo: ezp2p/website
+  - id: decisions
+    title: Decisions
+    repo: ezp2p/website
+  - id: encryption
+    title: Encryption Explained
+    repo: ezp2p/website
+  - id: puddle
+    title: Puddle
+    repo: ezp2p/puddle
+  - id: pond
+    title: Pond
+    repo: ezp2p/pond
+  - id: pools
+    title: Pools
+    repo: ezp2p/puddle
+  - id: lagoon
+    title: Lagoon
+    repo: ezp2p/lagoon
+  - id: levee
+    title: Levee
+    repo: ezp2p/levee
+  - id: protocol
+    title: Protocol
+    repo: ezp2p/protocol
+
+defaults:
+  - scope: { path: "" }
+    values: { layout: page }
+  - scope: { path: "wiki" }
+    values: { layout: wiki }
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - vendor
+  - .jekyll-cache
