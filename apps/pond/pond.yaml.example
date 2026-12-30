@@ -1,0 +1,53 @@
+# Pond configuration (docs/design.md, "pond.yaml")
+
+# Where pondd listens: one IP address, or a list ([192.0.2.1, "2001:db8::1"]). Put IPv6 addresses in quotes.
+listen: 0.0.0.0
+
+# The two ports, both 443 unless said: open 443 for TCP and UDP on the router.
+ports:
+  chat: 443     # TCP (HTTPS): everything but voice: joining, channels, messages, files
+  voice: 443    # UDP: voice and video in voice channels
+
+# How people reach this Pond, host[:chat port] (the port is left off when it is 443). Invite links say it, and members'
+# Puddles are told. To move, put the new address first and keep the old one working beside it for a week or so:
+#   address: [new.example.org, pond.example.org]
+address: pond.example.org
+
+# The Pond's key (pond.key) and TLS certificate (cert.pem, key.pem; a self-signed one is made if there is none).
+data_dir: /var/lib/pond
+
+# pond.key can be kept wrapped, so a copy of the data folder alone is not the Pond (pondctl key wrap). Then pondd needs what
+# unlocks it: a file holding a container secret (or POND_UNLOCK_SECRET_FILE, or POND_UNLOCK_SECRET), or a passphrase typed
+# when pondd starts in a terminal.
+# unlock_secret_file: /run/secrets/pond_unlock
+
+# Threads answering requests; 0 is one per CPU.
+threads: 0
+
+# Redis, or Valkey (6.2 or later): only when several pondds serve this Pond, sharing this data_dir and database
+# (docs/scaling.md). The Pond's own voice is then off, and voice needs a voice server.
+# redis:
+#   host: valkey.example.org
+#   port: 6379
+#   username: ""
+#   password: ""
+#   database: 0
+
+# Voice channels. `voice: false` turns them off.
+# voice:
+#   max_in_channel: 0     # 0 is no limit
+#   own: true           # the Pond carries voice itself; false leaves it to voice servers
+#   location: AU-WA       # where this is (ISO 3166-2: a country, or a state), for channels that ask for one
+
+# A voice server: a pondd that carries voice for a Pond on another machine, and nothing else. It needs no database. Set
+# voice_only, `address`, `data_dir` and the ports, run `pondd -c pond.yaml --voice-link`, and give the link to the Pond:
+# `pondctl voice add <link>`.
+# voice_only: true
+
+database:
+  host: 127.0.0.1     # "localhost" is the client library's default Unix socket
+  port: 3306
+  user: pond
+  password: secret
+  name: pond
+  connections: 16
