@@ -30,6 +30,7 @@ Releases are tagged by hand (`git tag 0.3.0 && git push origin 0.3.0`), from whi
 | `Puddle-<v>-windows-x64.zip`              | the desktop app: unzip, run `Puddle.exe` (`puddled.exe` beside it runs without a window) |
 | `Puddle-<v>-macos-arm64.zip`, `-intel`    | the desktop app, `Puddle.app`; signed ad hoc only, so right-click → Open the first time   |
 | `Puddle-<v>-linux-x86_64.AppImage`        | the desktop app as one file: `chmod +x`, run; `puddled` is inside too                   |
+| `puddle-<v>-debian13-….deb`, `-fedora44-`, `-fedora45-….rpm`, `-archlinux-x86_64.pkg.tar.zst` | the desktop app and `puddled` as distribution packages |
 | `puddled-<v>-linux-amd64.tar.gz`, `arm64` | the Puddle without a window, for a server: OpenSSL built in, a systemd `--user` unit     |
 | `SHA256SUMS`                             | the checksums of all of the above                                                     |
 
@@ -40,6 +41,9 @@ How each is made:
 
 - **Linux desktop**: Ubuntu 22.04 (so it runs on any glibc from 2.35), Qt from Qt's own builds, libdatachannel built from
   source (Ubuntu has no package), then `scripts/package-appimage.sh` (linuxdeploy and its Qt plugin).
+- **Linux packages**: each in a container of its distribution (`scripts/package-linux.sh`), with that distribution's
+  libraries. Debian has no libdatachannel, so the `.deb` carries its own in `/usr/lib/puddle`. A dev build is versioned
+  `0.0.1~dev.<commits>.g<commit>` (Arch: without the `~`), so each upgrades the last and the release upgrades them all.
 - **macOS**: Homebrew's Qt and libraries, libdatachannel built from source (Homebrew has none), `macdeployqt`, re-signed ad
   hoc.
 - **Windows**: MSYS2's UCRT64 (GCC, Qt and the libraries as packages; libdatachannel built from source, as MSYS2 has
@@ -48,6 +52,12 @@ How each is made:
 - **Linux server**: as before, `puddled` alone with OpenSSL linked in.
 
 Every desktop build stops if CMake did not find libdatachannel, rather than publishing an app without calls.
+
+## Repositories
+
+[`ezp2p/packages`](https://github.com/ezp2p/packages#readme) serves the distribution packages as apt, dnf and pacman
+repositories, so that a system's own updates keep Puddle current. It has two channels: `main` (the newest release) and
+`dev` (the dev build).
 
 ## Not yet
 
