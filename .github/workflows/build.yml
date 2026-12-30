@@ -4,7 +4,9 @@ name: build
 #   a pull request        built and tested, nothing published
 #   a push to dev         the "dev-build" prerelease is replaced with this commit's downloads (one link to hand friends)
 #   a tag like 0.3.0      a release of that version (a tag with a "-", such as 0.3.0-rc.1, a prerelease)
-# Downloads: the desktop app for Linux (AppImage), macOS (arm64 and Intel) and Windows; puddled alone for Linux servers.
+# Downloads: the desktop app for Linux (AppImage, and Debian, Fedora and Arch packages), macOS (arm64 and Intel) and
+# Windows; puddled alone for Linux servers. ezp2p/packages serves the distribution packages of the dev build and of the
+# newest release as apt, dnf and pacman repositories.
 
 on:
   push:
@@ -173,6 +175,40 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Linux distribution packages, each built in a container of that distribution (scripts/package-linux.sh)
+  packages:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: package-debian13-amd64,   os: ubuntu-24.04,     image: 'debian:trixie' }
+          - { name: package-debian13-arm64,   os: ubuntu-24.04-arm, image: 'debian:trixie' }
+          - { name: package-fedora44-x86_64,  os: ubuntu-24.04,     image: 'fedora:44' }
+          - { name: package-fedora44-aarch64, os: ubuntu-24.04-arm, image: 'fedora:44' }
+          - { name: package-fedora45-x86_64,  os: ubuntu-24.04,     image: 'fedora:45' }
+          - { name: package-fedora45-aarch64, os: ubuntu-24.04-arm, image: 'fedora:45' }
+          - { name: package-archlinux-x86_64, os: ubuntu-24.04,     image: 'archlinux:latest' }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+          fetch-depth: 0   # the dev version counts commits, and starts from the newest tag
+
+      - name: Build the package
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then V="$(scripts/package-version.sh "${{ github.ref_name }}")"
+          else V="$(scripts/package-version.sh)"; fi
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" -e VERSION="$V" ${{ matrix.image }} \
+            /src/scripts/package-linux.sh /out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
   # Windows: the desktop app, built with MSYS2's UCRT64 (GCC, and every library as a package). No tests yet: they use POSIX headers.
   windows:
     name: desktop-windows-x64
@@ -291,7 +327,7 @@ jobs:
   release:
     # also when a job above didn't succeed: the first step below says whether that stops the release
     if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev') }}
-    needs: [build, windows]
+    needs: [build, packages, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -307,10 +343,10 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
-          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop|package)-")) | select(.conclusion != "success")
             | select($tag or ((.steps // []) | length) > 0) | .name' jobs.json > failed
           if [ -s failed ]; then echo "Not releasing. Failed: $(tr '\n' ' ' < failed)"; exit 1; fi
-          jq -r '.jobs[] | select(.name | test("^(server|desktop)-")) | select(.conclusion != "success")
+          jq -r '.jobs[] | select(.name | test("^(server|desktop|package)-")) | select(.conclusion != "success")
             | "::warning::\(.name) never got a machine: released without it"' jobs.json
       - uses: actions/download-artifact@v4
         with:
@@ -349,6 +385,7 @@ jobs:
           - **Windows**: \`Puddle-…-windows-x64.zip\`. Unzip it anywhere and run \`Puddle.exe\`. Windows may say it "protected your PC": *More info* → *Run anyway* (the build isn't signed).
           - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (it isn't notarized).
           - **Linux**: \`Puddle-…-linux-x86_64.AppImage\`. \`chmod +x\` it and run it.
+          - **Debian 13, Fedora, Arch**: a \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\`, or add the [repository](https://github.com/ezp2p/packages#readme) to get updates.
           - **Linux servers**: \`puddled-…\` is the Puddle without a window (\`puddled.service\` inside runs it under systemd --user).
           EOF
           gh release delete "$BUILD" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
