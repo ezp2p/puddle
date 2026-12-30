@@ -62,7 +62,7 @@ static const char *said(Receipt r)
 int main()
 {
     const char *env = getenv("POND_PROTOCOL_DIR");
-    std::string dir = env && *env ? std::string(env) + "/vectors" : std::string(POND_SOURCE_DIR) + "/third_party/protocol/vectors";
+    std::string dir = env && *env ? std::string(env) + "/vectors" : std::string(POND_VECTORS_DIR);
     if (!std::filesystem::exists(dir + "/signatures.json")) {
         printf("protocol_test: skipped, no protocol checkout at %s\n", dir.c_str());
         return 77;

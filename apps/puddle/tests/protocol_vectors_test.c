@@ -363,7 +363,7 @@ int main(void)
     }
     char dir[1100];
     const char *env = getenv("PUDDLE_PROTOCOL_DIR");
-    snprintf(dir, sizeof dir, "%s/vectors", env && *env ? env : PUDDLE_SOURCE_DIR "/third_party/protocol");
+    snprintf(dir, sizeof dir, "%s/vectors", env && *env ? env : PUDDLE_PROTOCOL_DIR);
     struct stat st;
     if (stat(dir, &st) != 0) {
         printf("no protocol checkout at %s: skipped (set PUDDLE_PROTOCOL_DIR)\n", dir);

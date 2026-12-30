@@ -33,14 +33,7 @@ endif()
 find_package(OpenSSL 3.0 REQUIRED)
 find_package(Threads REQUIRED)
 
-# libpuddle-proto: the protocol's bytes (ids, chains, signatures, receipts, sealing), shared with Pond and Levee. A git
-# submodule: `git submodule update --init` after cloning.
-if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/protocol/lib/CMakeLists.txt)
-  message(FATAL_ERROR "third_party/protocol is missing: run git submodule update --init")
-endif()
-if(NOT TARGET puddle_proto)
-  add_subdirectory(third_party/protocol/lib EXCLUDE_FROM_ALL)
-endif()
+# libs/proto and libs/common are added by the CMakeLists.txt at the root of the repository.
 
 add_compile_options(-Wall -Wextra)
 # Paths are built as "<data_dir>/<name>" in PUDDLE_PATH_MAX buffers; data_dir is capped at
@@ -56,11 +49,7 @@ endif()
 # includes a layer it may not use does not build. Every include names its folder: "core/identity.h".
 # api/ and federation/ are siblings: neither links the other. The objects link neither http nor federation.
 
-# platform, base, storage and pool are the protocol repository's (third_party/protocol/common), shared with Lagoon. Puddle adds
-# what is its own to the same targets: sockets, paths and the keychain to platform/, chat files, media and upgrades to storage/.
-if(NOT TARGET puddle_pool) # a program that pulls Puddle in may have its own already
-  add_subdirectory(third_party/protocol/common EXCLUDE_FROM_ALL)
-endif()
+# platform, base, storage and pool are libs/common, shared with Lagoon. Puddle adds
 # The one place the OS is chosen: each file in src/platform/ ends in _posix or _windows.
 if(WIN32)
   target_sources(puddle_platform PRIVATE  src/platform/paths_windows.cpp
@@ -532,7 +521,7 @@ if(PUDDLE_BUILD_GUI)
         src/gui/app/phone.cpp src/gui/app/phone.h)
       set_target_properties(ui_test PROPERTIES AUTOMOC ON)
       target_include_directories(ui_test PRIVATE src/gui/app)
-      target_compile_definitions(ui_test PRIVATE PUDDLE_GUI_DIR="${CMAKE_SOURCE_DIR}/src/gui/qml")
+      target_compile_definitions(ui_test PRIVATE PUDDLE_GUI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/gui/qml")
       target_link_libraries(ui_test PRIVATE puddle_service Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Multimedia Qt6::Test)
       target_sources(ui_test PRIVATE src/gui/app/callaudio.cpp src/gui/app/callaudio.h src/gui/app/callvideo.cpp src/gui/app/callvideo.h)
       puddle_call_sound(backend_test)
@@ -597,7 +586,7 @@ add_test(NAME voiceguard COMMAND voiceguard_test)
 
 add_executable(pools_test tests/pools_test.cpp)
 target_link_libraries(pools_test PRIVATE puddle_service)
-target_include_directories(pools_test PRIVATE third_party/protocol/common/tests)
+target_include_directories(pools_test PRIVATE ${EZP2P_LIBS}/common/tests)
 add_test(NAME pools COMMAND pools_test)
 add_executable(locked_test tests/locked_test.cpp)
 target_link_libraries(locked_test PRIVATE puddle_service)
@@ -605,7 +594,7 @@ add_test(NAME locked COMMAND locked_test)
 # call and groupcall skip (77) when built without libdatachannel
 set_tests_properties(call groupcall PROPERTIES SKIP_RETURN_CODE 77)
 # The Puddle Protocol's vectors, from the submodule third_party/protocol (or PUDDLE_PROTOCOL_DIR)
-target_compile_definitions(protocol_vectors_test PRIVATE PUDDLE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(protocol_vectors_test PRIVATE PUDDLE_PROTOCOL_DIR="${EZP2P_LIBS}")
 endif()
 
 # No test touches the system keychain of whoever runs it (platform/keychain.h): keyring_test tries it only when asked
