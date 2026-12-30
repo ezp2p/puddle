@@ -241,7 +241,13 @@ if(PUDDLE_BUILD_GUI)
   if(Qt6_FOUND)
     qt_standard_project_setup()
     qt_policy(SET QTP0001 NEW)
-    qt_policy(SET QTP0004 NEW)
+    # Qt 6.8 (Debian 13) refuses to start with the qmldir files the NEW policy writes beside each folder ("Puddle" is
+    # ambiguous). There, only theme/ gets one, so that Theme is still a singleton (below).
+    if(Qt6_VERSION VERSION_LESS 6.9)
+      qt_policy(SET QTP0004 OLD)
+    else()
+      qt_policy(SET QTP0004 NEW)
+    endif()
     qt_add_executable(puddle WIN32 MACOSX_BUNDLE
       src/gui/main.cpp
       src/gui/app/backend.cpp
@@ -433,6 +439,13 @@ if(PUDDLE_BUILD_GUI)
         src/gui/qml/components/WheelScroll.qml
         src/gui/qml/theme/Theme.qml
       RESOURCES src/gui/assets/puddle.png ${PUDDLE_ICONS})
+    if(Qt6_VERSION VERSION_LESS 6.9)
+      set(theme_qmldir ${CMAKE_CURRENT_BINARY_DIR}/theme.qmldir)
+      file(WRITE ${theme_qmldir} "singleton Theme 1.0 Theme.qml\n")
+      set_source_files_properties(${theme_qmldir} PROPERTIES QT_RESOURCE_ALIAS qmldir)
+      qt_add_resources(puddle theme_qmldir PREFIX /qt/qml/Puddle/src/gui/qml/theme BASE ${CMAKE_CURRENT_BINARY_DIR}
+                       FILES ${theme_qmldir})
+    endif()
     target_link_libraries(puddle PRIVATE puddle_service Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Svg Qt6::Multimedia)
     # The tray icon (Qt.labs.platform) is drawn with Qt Widgets on Linux and Windows, which needs a QApplication
     if(NOT ANDROID AND NOT APPLE)
@@ -464,6 +477,16 @@ if(PUDDLE_BUILD_GUI)
       set_property(TARGET puddle APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${OPENSSL_SSL_LIBRARY} ${OPENSSL_CRYPTO_LIBRARY})
     endif()
     install(TARGETS puddle BUNDLE DESTINATION . RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
+    # what a Linux package puts beside the programs: the menu entry, its icon, and puddled's systemd user unit
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+      install(FILES dist/puddle.desktop DESTINATION share/applications)
+      install(FILES src/gui/assets/puddle.png DESTINATION share/icons/hicolor/128x128/apps)
+      # the unit in dist/ is for a puddled unpacked into ~/.local; an installed one is where this install put it
+      file(READ dist/puddled.service unit)
+      string(REPLACE "%h/.local/bin/puddled" "${CMAKE_INSTALL_PREFIX}/bin/puddled" unit "${unit}")
+      file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/puddled.service "${unit}")
+      install(FILES ${CMAKE_CURRENT_BINARY_DIR}/puddled.service DESTINATION lib/systemd/user)
+    endif()
 
     if(PUDDLE_BUILD_TESTS)
       # The first-run state machine, against the real core, with no window (needs the offscreen platform).

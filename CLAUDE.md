@@ -94,7 +94,7 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
   its parent issue where the behaviour lives, with this repository's part as a sub-issue.
 - Build and test: `scripts/build.sh` (after `git submodule update --init`)
 - `third_party/protocol`: the protocol repository as a submodule. Its `common/` is built into Puddle (above); its `lib/` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
-- `.github/workflows/build.yml`: every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them. See the wiki's `puddle/releases`
+- `.github/workflows/build.yml`: every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them (the Linux distribution packages from `dist/linux/`, served as repositories by `ezp2p/packages`). See the wiki's `puddle/releases`
 - `Dockerfile`, `dist/docker-entrypoint.sh`: the `puddled` image, published to ghcr by `.github/workflows/docker.yml` (`:dev` on a push to dev, the version on a release tag); see the wiki's `puddle/docker`. `compose.yaml` (with `.env.example`) is the quick start for running one; `compose.test.yaml` is two Puddles for testing only
 
 ## Branches
