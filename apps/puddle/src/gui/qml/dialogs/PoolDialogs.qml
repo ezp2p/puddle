@@ -133,7 +133,7 @@ Item {
                 wrapMode: Text.Wrap
                 font.pixelSize: 12
                 color: Theme.warning
-                text: qsTr("No voice server is listed yet, so nobody can talk there. Add a Lagoon that carries voice, in Settings > Lagoons.")
+                text: qsTr("No voice server is listed yet, so nobody can talk there. Add a Levee that carries voice, in Settings > Levee.")
             }
         }
     }

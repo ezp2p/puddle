@@ -236,7 +236,7 @@ void Pools::joinVoice(const QString &channelId)
             return;
         }
         const QString code = doc.object().value("error").toString();
-        emit failed(code == QLatin1String("no_server")     ? tr("No voice server is listed for that channel. Add a Lagoon with voice, or change its server.")
+        emit failed(code == QLatin1String("no_server")     ? tr("No voice server is listed for that channel. Add a Levee with voice, or change its server.")
                     : code == QLatin1String("unreachable") ? tr("No voice server for that channel answered.")
                     : code == QLatin1String("full")        ? tr("That voice channel is full.")
                     : code == QLatin1String("busy")        ? tr("You are in a call. Hang up first.")

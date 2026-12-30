@@ -624,7 +624,7 @@ Pane {
                     }
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.hairline }
-                LagoonSettings {
+                LeveeNodes {
                     Layout.fillWidth: true
                     Layout.margins: 16
                     chats: page.chats
