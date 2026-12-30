@@ -12,7 +12,7 @@ those devices link through: see [Puddle, Nimbus and Levee](/wiki/decisions/archi
 
 | Question | Decision |
 |---|---|
-| Who runs it | One Levee per Puddle, run by its owner, like an extension of the Puddle in a DMZ. It may know the owner's friends (their public keys), never their messages. |
+| Who runs it | One relaying Levee per Puddle, run by its owner, like an extension of the Puddle in a DMZ. It may know the owner's friends (their public keys), never their messages. |
 | Joining | `leveectl join` on the Levee makes a one-time `levee://` link, and the owner pastes it into Settings → Levee. |
 | Live, or a mailbox | Both. Requests pass straight through while the Puddle is attached, and the one-way ones are spooled while it isn't, with a custody receipt to the sender. |
 | What goes out | Everything, through the Levee, so nobody the Puddle talks to learns its home address. |
@@ -23,9 +23,14 @@ those devices link through: see [Puddle, Nimbus and Levee](/wiki/decisions/archi
 | Storage | Plain files in the Levee's data folder, with no database. |
 | Certificate pinning | Gone with sealing: who answers rests on signatures and sealing, and the Levee's TLS is transport only. *(2026-11-25)* |
 | How long it holds things | Until the Puddle comes back, up to the operator's limits (1 GiB, 30 days). What it gives up on, it tells both ends. *(2026-11-25)* |
-| Several Levees | No. A Puddle has one Levee, and a Levee one Puddle. A spare isn't worth the complexity. *(2026-11-25)* |
+| Several Levees | One relays; a spare relay isn't worth the complexity *(2026-11-25)*. Any number may seed Pools, carry voice or keep backups *(2026-12-30, ezp2p/puddle#237)*. |
 | Direct and Levee together | Always the Levee. Friends dial only the newest address record, which names the Levee alone. *(2026-11-25)* |
 | Phones | Through the Levee like friends: signed by the device key and sealed to the Puddle, so no owner token travels. |
+
+### Lagoon and Nimbus become part of Levee
+
+**Decided 2026-12-30** (ezp2p/puddle#237). There is no separate seed node or backup node. A Levee's admin chooses what it
+may do (`relay`, `seed`, `voice`, `store`), and the owner chooses in Puddle what it does for them.
 
 ### When the Levee gives up
 

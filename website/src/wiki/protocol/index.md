@@ -15,7 +15,7 @@ apart, in their own code and upgraded at their own pace, still understand each o
 | **Phone client** (inside `ezp2p/puddle`) | A thin client of its owner's Puddle | devices |
 | **Pond** (`ezp2p/pond`) | A community server, like a Discord server. Its channels live on the Pond; Puddles cache them | identity, signatures, ponds |
 | **Levee** (`ezp2p/levee`) | The public side of one Puddle: its address, spools while it is offline, carries what it sends, its files and its calls | identity, signatures, sealing, levee |
-| **Lagoon** (`ezp2p/lagoon`) | A dedicated seed for Pools, run by one Puddle. Holds no Pool key | signatures, sealing, pools, lagoon |
+| **Levee node** (`apps/levee`) | Seeds Pools, carries voice and keeps backups for one Puddle. Holds no Pool key | signatures, sealing, pools, levee nodes |
 | **Drip** (`ezp2p/drip`) | P2P social media (not designed yet) | identity, signatures, events; see [Drip](/wiki/protocol/drip/) |
 
 ## The parts
@@ -31,7 +31,7 @@ Where a part says MUST, it is a rule an implementation breaks at its peril.
 - [Ponds](/wiki/protocol/ponds/): a Puddle and a Pond
 - [Pools](/wiki/protocol/pools/): a community held by its members' Puddles (in development)
 - [Levee](/wiki/protocol/levee/): a Puddle behind a Levee: joining, passing through, spooling, sending, files and calls
-- [Lagoon](/wiki/protocol/lagoon/): a seed node for Pools, and the Puddle that runs it (in development)
+- [Levee nodes](/wiki/protocol/lagoon/): seeding Pools, voice and backups
 - [Joining with a passphrase](/wiki/protocol/joining/): an address and something short to type, for a Pond or a Pool (in development)
 - [Drip](/wiki/protocol/drip/): what Drip can take from all this
 - [Calls](/wiki/protocol/calls/): live voice and video between friends, and in groups

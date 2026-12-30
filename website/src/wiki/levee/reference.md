@@ -28,13 +28,14 @@ your Puddle at the Levee's address:
 have, and it signs nothing in your name. It does see what any carrier sees: who talks to your Puddle, when and how much.
 Run it yourself, or have someone you trust run it.
 
-One Levee serves one Puddle. It is a headless daemon with a config file and a data folder: no database, no app.
+A Puddle relays through one Levee, and a Levee relays for one Puddle. It can also [seed Pools, carry voice and keep
+backups](/wiki/levee/pools/). It is a headless daemon with a config file and a data folder: no database, no app.
 
 ## The protocol
 
-A Levee speaks the [Puddle Protocol](/wiki/protocol/) (`ezp2p/protocol`, in the levee repository as the submodule
-`third_party/protocol`): [part 06](/wiki/protocol/levee/) is the Levee's own, and it uses the protocol's library, **libpuddle-proto** (`third_party/protocol/lib`), for ids, key chains,
-signatures, receipts and sealing, as Puddle and Pond do.
+A Levee speaks the [Puddle Protocol](/wiki/protocol/) (`docs/protocol.md` and `libs/` in `ezp2p/puddle`):
+[part 06](/wiki/protocol/levee/) is the Levee's own and [part 14](/wiki/protocol/lagoon/) covers seeding, voice and
+backups. It uses the protocol's library, **libpuddle-proto** (`libs/proto`), as Puddle and Pond do.
 
 ## levee.yaml
 
@@ -49,6 +50,10 @@ signatures, receipts and sealing, as Puddle and Pond do.
 | `spool.max_mb`, `spool.keep_days` | 1024, 30 | what waits for your Puddle while it is off; the oldest goes first, and what is given up on is said to the sender and your Puddle. `keep_days` may be a fraction (`0.5`: twelve hours) |
 | `files.max_mb`, `files.total_mb`, `files.keep_days` | 100, 4096, 30 | files left for friends |
 | `trusted_proxies` | none | reverse proxies in front (`[127.0.0.1, 172.16.0.0/12]`): a request from one is taken to come from the address its `X-Forwarded-For` names |
+| `roles` | `[relay]` | what it may do: `relay`, `seed`, `voice`, `store` (`LEVEE_ROLES=relay,seed` with Docker) |
+| `voice_port` | 3479 | voice channels (UDP), with `voice` |
+| `location` | none | where a voice server says it is: a country or state code (`AU-QLD`) |
+| `store.keep` | 3 | backups kept from each device, with `store` |
 | `turn.port`, `turn.relay_ports`, `turn.public_ip` | 3478, `49160-49199`, the address's host | the relay for calls (UDP); `turn: false` turns it off |
 
 ## leveectl
@@ -58,7 +63,9 @@ signatures, receipts and sealing, as Puddle and Pond do.
 | `leveectl init` | make the key and certificate; says the Levee's id |
 | `leveectl join` | a link for your Puddle to join with (good once). The first doesn't expire; later ones do |
 | `leveectl join --replace` | the same, when another Puddle is joined: the one that joins with it replaces it, and everything kept for the old one goes |
-| `leveectl status` | who is joined, how much waits |
+| `leveectl link` | a link for Settings → Levee, offering everything its roles allow (good once) |
+| `leveectl release` | forget the owner of its Pools and backups, deleting them |
+| `leveectl status` | what it offers, who is joined, how much waits |
 
 ## The data folder
 
@@ -89,9 +96,5 @@ at least 16 bytes. Keep it somewhere other than the volume's backups. With Docke
 
 ## Tests
 
-In the [levee repository](https://github.com/ezp2p/levee/tree/dev):
-
-`ctest --test-dir build`: `config` (levee.yaml, and where a request comes from behind a proxy), `store` (the data folder), `turn` (the relay, as a TURN client and a peer meet it) and `levee`
-(leveed as a Puddle and its friends meet it: joining, spooling, passing through, a notice from a friend's Levee, sending,
-files, leaving). `e2e` puts a real `puddled` behind it (`-DPUDDLED=<path>`; skipped without one), including a message the
-Levee gives up on, which both Puddles are told about and the sender sends again.
+In [`ezp2p/puddle`](https://github.com/ezp2p/puddle): `ctest --test-dir build -R levee`. `levee_node` covers seeding,
+voice and backups with real Puddles.

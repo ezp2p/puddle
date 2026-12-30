@@ -10,16 +10,11 @@ The design is in [Protocol: Pools](/wiki/protocol/pools/). Voice is under [Calls
 **Decided:** only its members. Names, messages and files are encrypted end to end and at rest. Dedicated pool nodes hold
 and pass on content they can't read.
 
-## What is Lagoon?
+## What seeds a Pool on a server?
 
-**Decided:** the dedicated pool node, a program of its own ([`ezp2p/lagoon`](https://github.com/ezp2p/lagoon)). It holds a
-Pool's data and seeds it for that Pool, and nothing else of anyone's Puddle. It is separate from Nimbus, which backs up a
-Puddle. *(2026-12-28)*
-
-**Decided:** it is bound to a Puddle with a one-time `lagoon://` link, as a Levee is. *(2026-12-28, ezp2p/lagoon#3)*
-
-**Planned:** it runs on a server, is registered with a Puddle, and is monitored, managed and assigned to a Pool from
-there. See [Lagoon](/wiki/lagoon/). Not built yet.
+**Decided:** a Levee with the `seed` role. *(2026-12-30, ezp2p/puddle#237. Before that it was a program of its own,
+Lagoon.)* It holds a Pool's data and seeds it, and for Pools nothing else of anyone's Puddle. See
+[Pools, voice and backups](/wiki/levee/pools/).
 
 ## Who keeps files?
 

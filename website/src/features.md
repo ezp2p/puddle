@@ -129,6 +129,15 @@ groups:
         notes: Encrypted under keys the Levee never sees.
       - name: Calls through the Levee's relay
         status: done
+      - name: Several Levees
+        status: done
+        notes: One relays; the others can seed Pools or keep backups.
+      - name: Seeding Pools and carrying their voice
+        status: done
+        notes: "[Pools, voice and backups](/wiki/levee/pools/)."
+      - name: Keeping your Puddle's backups
+        status: done
+        notes: Sealed with your recovery phrase, which is all a new computer needs.
       - name: Behind a reverse proxy
         status: done
       - name: Docker image
@@ -136,10 +145,10 @@ groups:
         notes: "`ghcr.io/ezp2p/levee:dev`. [Installing a Levee](/wiki/levee/installation/)."
       - name: "Wire protocol: part 06"
         status: done
-        notes: "[Part 06 of the Puddle Protocol](https://github.com/ezp2p/protocol/blob/master/spec/06-levee.md)."
+        notes: "[Part 06 of the Puddle Protocol](/wiki/protocol/levee/)."
       - name: Releases from master
         status: planned
-        notes: For now Levee is built from its `dev` branch.
+        notes: For now Levee is built from the `dev` branch.
 
   - title: Drip
     url: /drip/

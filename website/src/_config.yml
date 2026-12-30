@@ -2,14 +2,11 @@ title: ezp2p
 description: Chat that runs on your own computer, with no servers in the middle. Puddle, Pond, Pools and Levee.
 url: "https://www.ezp2p.org"
 baseurl: ""
-github: https://github.com/ezp2p
+github: https://github.com/ezp2p/puddle
 
-markdown: kramdown
-kramdown:
-  input: GFM
-  hard_wrap: false
-
-permalink: pretty
+# Built with Lanyon (github.com/lanyonssg/lanyon); _plugins/site.py adds what the pages need beyond it.
+plugins:
+  - https://github.com/lanyonssg/markdown-mistune.git
 
 # The top navigation, in order.
 nav:
@@ -30,40 +27,17 @@ nav:
 wikis:
   - id: about
     title: About ezp2p
-    repo: ezp2p/website
   - id: decisions
     title: Decisions
-    repo: ezp2p/website
   - id: encryption
     title: Encryption Explained
-    repo: ezp2p/website
   - id: puddle
     title: Puddle
-    repo: ezp2p/puddle
   - id: pond
     title: Pond
-    repo: ezp2p/pond
   - id: pools
     title: Pools
-    repo: ezp2p/puddle
-  - id: lagoon
-    title: Lagoon
-    repo: ezp2p/lagoon
   - id: levee
     title: Levee
-    repo: ezp2p/levee
   - id: protocol
     title: Protocol
-    repo: ezp2p/protocol
-
-defaults:
-  - scope: { path: "" }
-    values: { layout: page }
-  - scope: { path: "wiki" }
-    values: { layout: wiki }
-
-exclude:
-  - Gemfile
-  - Gemfile.lock
-  - vendor
-  - .jekyll-cache

@@ -5,7 +5,7 @@ nav_order: 20
 
 *Moved here from `ezp2p/puddle/docs/levee.md` on 2026-11-25.*
 
-A **Levee** is the public side of one Puddle: a small daemon (`ezp2p/levee`) its owner runs on a server with a public
+A **Levee** is the public side of one Puddle: a small daemon (`apps/levee`) its owner runs on a server with a public
 address, usually behind a reverse proxy. The Puddle connects **out** to it and needs no open ports. The wire is the
 protocol's part 06 ([`third_party/protocol/spec/06-levee.md`](/wiki/protocol/levee/)); this page is Puddle's side of it.
 
@@ -13,7 +13,7 @@ Built 2026-11-21. Decided with the owner:
 
 | Question | Decision |
 |---|---|
-| Who runs it | One Levee per Puddle, run by its owner, like an extension of the Puddle in a DMZ. It may know the owner's friends (their public keys), never their messages. |
+| Who runs it | One relaying Levee per Puddle, run by its owner, like an extension of the Puddle in a DMZ. It may know the owner's friends (their public keys), never their messages. |
 | Joining | `leveectl join` on the Levee makes a `levee://` link, good once; the owner pastes it in Settings, "Levee". |
 | Live or mailbox | Both: requests pass straight through while the Puddle is attached; the one-way ones are spooled while it is not, with a custody receipt to the sender. |
 | What goes out | Everything, through the Levee: nobody the Puddle talks to learns its home address. |
@@ -24,7 +24,7 @@ Built 2026-11-21. Decided with the owner:
 | Storage | Plain files in the Levee's data folder; no database. |
 | Certificate pinning | Gone with sealing (protocol part 09): who answers rests on signatures and sealing, and the Levee's TLS is transport only. *(2026-11-25)* |
 | How long it holds things | Until the Puddle comes back, which gets everything pending, up to the operator's limits (1 GiB, 30 days). What it gives up on, it tells both ends: see "Given up" below. *(2026-11-25)* |
-| Several Levees | No. A Puddle has one Levee and a Levee one Puddle; a spare isn't worth the complexity. *(2026-11-25)* |
+| Several Levees | One relays; a spare relay isn't worth the complexity *(2026-11-25)*. Any number may seed Pools, carry voice or keep backups *(2026-12-30, ezp2p/puddle#237)*. |
 | Direct and Levee together | Always the Levee: friends dial only the newest address record, which names the Levee alone. *(2026-11-25)* |
 
 These answer the seven open questions of the first draft (mailbox or tunnel, pinning, strangers, who runs it, how long,

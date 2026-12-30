@@ -147,13 +147,13 @@ The call ports are UDP and are always published directly.
 Build it (CMake, a C++20 compiler, OpenSSL 3, jsoncpp and yaml-cpp):
 
 ```sh
-git clone -b dev --recurse-submodules https://github.com/ezp2p/levee && cd levee
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 4
-cp levee.yaml.example levee.yaml     # set address: and data_dir:
-build/leveed -c levee.yaml           # prints the join link
+git clone -b dev https://github.com/ezp2p/puddle && cd puddle
+scripts/build.sh levee
+cp apps/levee/levee.yaml.example levee.yaml     # set address: and data_dir:
+build/levee/apps/levee/leveed -c levee.yaml      # prints the join link
 ```
 
-Every setting is in the [reference](/wiki/levee/reference/#leveeyaml).
+Every setting is in the [reference](/wiki/levee/reference/#levee-yaml).
 
 ## What it can see
 

@@ -25,7 +25,8 @@ needs no open ports:
 sees, and it signs nothing in the Puddle's name. It sees what any carrier sees: who talks to the Puddle, when, how much,
 and which routes.
 
-One Levee serves one identity, and an identity has one Levee at most: neither side ever holds a second join. Several
+As a relay, one Levee serves one identity, and an identity relays through one Levee at most: neither side ever holds a
+second join. (Other Levees may seed or keep backups for it, part 14.) Several
 devices of that person can be attached at once ("Several devices", below). It is a
 headless daemon with a config file and its own data folder; no database.
 
@@ -342,8 +343,9 @@ The seven open questions of the first draft (Puddle's [`docs/levee.md`](/wiki/pu
    sealing to the Puddle's key, so a Levee's certificate is checked by nothing.
 3. **Strangers and spam:** the Puddle tells its Levee its friends and phones (`peers`); anyone else is refused, except
    first contacts, which are rate-limited and held apart ("Coming in").
-4. **Who runs it:** the Puddle's owner, one Levee for one Puddle, joined by a one-time link ("Joining").
+4. **Who runs it:** the Puddle's owner, one relaying Levee for one Puddle, joined by a one-time link ("Joining").
 5. **How long it holds things:** until the Puddle attaches, up to the operator's limits (1 GiB, 30 days). What it gives
    up on, it tells both the sender and the Puddle ("When the Levee gives up").
-6. **Several Levees:** no. One identity, one Levee, both ways; nothing gained by a spare was worth the complexity.
+6. **Several Levees:** one relays. One identity, one relay, both ways; a spare relay wasn't worth the complexity.
+   Any number may seed Pools or keep backups (part 14).
 7. **Direct and Levee together:** always the Levee ("The Puddle's address").

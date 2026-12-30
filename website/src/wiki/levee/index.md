@@ -13,6 +13,7 @@ It runs on a server with a public address; your Puddle connects out to it.
 
 - [Reference]({{ '/wiki/levee/reference/' | relative_url }}): what a Levee does, every setting in `levee.yaml`, every
   `leveectl` command, and what is kept in the data folder.
+- [Pools, voice and backups]({{ '/wiki/levee/pools/' | relative_url }}): the other things a Levee can do for you.
 
 What a Levee says on the wire is [part 06 of the Puddle Protocol]({{ '/wiki/protocol/levee/' | relative_url }}). The
 Puddle's side is [Design: Levee]({{ '/wiki/puddle/design/levee/' | relative_url }}).

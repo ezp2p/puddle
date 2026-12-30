@@ -25,6 +25,9 @@ your own), and your Puddle connects *out* to it. Friends then reach your Puddle 
 - **Holds your files** for friends, encrypted under keys it never sees, until each friend has fetched them.
 - **Relays calls**, since nothing can reach your Puddle directly for voice and video either.
 
+- **Seeds your Pools, carries their voice and keeps your backups**, if you let it. You can have several Levees doing
+  these, and one that relays. See [Pools, voice and backups](/wiki/levee/pools/).
+
 ## What a Levee can't do
 
 **Your chats stay on your Puddle.** A Levee only holds what is in transit. It decrypts nothing and signs nothing in your
@@ -38,15 +41,15 @@ you while you're away, it gives the sender a signed receipt, so the sender sees 
 ## Status
 
 Levee works and is ready to test. It's a headless service (`leveed`) with an admin tool (`leveectl`): no database, just a
-config file and a data folder. One Levee serves one Puddle. Run it on a server with a public address, such as a small
+config file and a data folder. A Puddle relays through one Levee. Run it on a server with a public address, such as a small
 VPS, then join your Puddle to it with a one-time link.
 
 What it says on the wire is
-[part 06 of the Puddle Protocol](https://github.com/ezp2p/protocol/blob/master/spec/06-levee.md).
+[part 06 of the Puddle Protocol](https://github.com/ezp2p/puddle/blob/dev/docs/protocol.md).
 
 ## Next
 
 - [Install a Levee]({{ '/wiki/levee/installation/' | relative_url }})
 - [Bind it to your Puddle]({{ '/wiki/levee/binding/' | relative_url }})
 - [Levee wiki]({{ '/wiki/levee/' | relative_url }})
-- [Source on GitHub](https://github.com/ezp2p/levee)
+- [Source on GitHub](https://github.com/ezp2p/puddle/tree/dev/apps/levee)

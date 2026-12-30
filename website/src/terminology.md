@@ -190,12 +190,11 @@ sections:
           their address to the Pool; other members connect out to a few seeders, so their own address stays hidden.
           Auth Puddles seed by default.
         see: [Pool, Gossip]
-      - term: Lagoon
-        aka: [Pool node]
+      - term: Pool node
         definition: >-
-          A dedicated seed for Pools, run on a server and not built yet. It keeps a Pool's content and serves it to
-          members without being able to read it. [More about Lagoon](/wiki/lagoon/).
-        see: [Pool, Seeder]
+          A dedicated seed for Pools, run on a server: a Levee with the seed role. It keeps a Pool's content and serves
+          it to members without being able to read it. [More](/wiki/levee/pools/).
+        see: [Pool, Seeder, Levee]
       - term: Gossip
         definition: >-
           How seeders spread a Pool's events: each passes them on to a few others, so nobody sends to everyone and a

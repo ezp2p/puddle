@@ -11,7 +11,7 @@ How to install, run and use each part of ezp2p, how each part is designed, and t
 
 ## Editing the wiki
 
-The wiki lives in the [`website`](https://github.com/ezp2p/website) repository, under `src/wiki/`, with one folder per
+The wiki lives in the [`puddle`](https://github.com/ezp2p/puddle) repository, under `website/src/wiki/`, with one folder per
 program. Every page has an **Edit this page on GitHub** link at the bottom.
 
 When a change to Puddle, Pond or Levee changes how people install or use it, update the matching page in the same
