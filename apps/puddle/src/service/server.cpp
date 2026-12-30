@@ -4,6 +4,7 @@
 
 #include "core/levee.h"
 #include "service/levee.h"
+#include "service/levee_backup.h"
 
 #include "core/account.h"
 #include "core/account_import.h"
@@ -575,6 +576,7 @@ void puddle_server_destroy(puddle_server *s)
     puddle_roll_slot_free(s->roll_slot);
     puddle_pond_followers_stop(s->ctx.pond_followers); /* if it ran and was not stopped */
     puddle_pdm_stop(&s->ctx);
+    puddle_levee_backup_stop(&s->ctx);
     puddle_levee_worker_stop(&s->ctx); /* before the Pools, which it asks who may call */
     puddle_pools_close(&s->ctx);       /* before the store and storage it keeps through */
     puddle_calls_stop(s->ctx.calls);
@@ -736,6 +738,7 @@ int puddle_server_run(puddle_server *s)
     puddle_pdm_start(&s->ctx);
     puddle_pools_start(&s->ctx);
     puddle_levee_worker_start(&s->ctx, &s->router); /* attached to our Levee, if we are behind one */
+    puddle_levee_backup_start(&s->ctx);             /* backups to the Levees that keep them */
     /* copying from the owner's other devices (federation/own.h), once a minute, on a thread of its own */
     std::mutex own_mu;
     std::condition_variable own_cv;
@@ -847,6 +850,7 @@ int puddle_server_run(puddle_server *s)
     }
     own_cv.notify_all();
     own.join();
+    puddle_levee_backup_stop(&s->ctx);
     puddle_levee_worker_stop(&s->ctx);
     puddle_calls *calls = s->ctx.calls; /* a call going on ends, and the friend is told */
     s->ctx.calls = NULL;

@@ -2,11 +2,14 @@
  *
  *   leveectl [-c levee.yaml] init              make the key and certificate; says the Levee's id
  *   leveectl [-c levee.yaml] join [--replace]  a join link for the Puddle; --replace when another is joined now
+ *   leveectl [-c levee.yaml] link              the link a Puddle binds this Levee with (for backups after a loss, too)
+ *   leveectl [-c levee.yaml] release           forget which Puddle owns its seeding, voice and storage
  *   leveectl [-c levee.yaml] status            who is joined, what waits
  *   leveectl [-c levee.yaml] key               whether levee.key is wrapped
  *   leveectl [-c levee.yaml] key wrap [--secret-file F] [--passphrase]   keep levee.key wrapped (store.h)
  *   leveectl [-c levee.yaml] key unwrap        keep it as a plain hex line again */
 
+#include "bind.h"
 #include "qr.h"
 #include "config.h"
 #include "store.h"
@@ -22,8 +25,8 @@
 
 using namespace levee;
 
-static const char USAGE[] = "usage: leveectl [-c levee.yaml] init | join [--replace] | status | key [wrap [--secret-file F] "
-                            "[--passphrase] | unwrap]\n";
+static const char USAGE[] = "usage: leveectl [-c levee.yaml] init | join [--replace] | link | release | status |\n"
+                            "       key [wrap [--secret-file F] [--passphrase] | unwrap]\n";
 
 /* what the terminal types, not shown */
 static std::string read_hidden(const char *prompt)
@@ -120,7 +123,7 @@ int main(int argc, char **argv)
         else
             cmd = "?";
     }
-    if (cmd != "init" && cmd != "join" && cmd != "status" && cmd != "key") {
+    if (cmd != "init" && cmd != "join" && cmd != "link" && cmd != "release" && cmd != "status" && cmd != "key") {
         fputs(USAGE, stderr);
         return 2;
     }
@@ -141,6 +144,42 @@ int main(int argc, char **argv)
         return 1;
     }
     Join &j = store.join();
+    std::unique_ptr<node::Home> home;
+    if (cfg.roles.node()) {
+        home = std::make_unique<node::Home>();
+        if (!home->open(cfg.data_dir, err)) {
+            fprintf(stderr, "leveectl: %s\n", err.c_str());
+            return 1;
+        }
+    }
+    if (cmd == "release") {
+        if (!home || !node::release(home->st)) {
+            fprintf(stderr, "leveectl: %s\n", home ? "could not release it" : "this Levee only relays; there is nothing to release");
+            return 1;
+        }
+        return 0;
+    }
+    if (cmd == "link") {
+        /* with a join token while no Puddle relays through it */
+        std::string join;
+        if (cfg.roles.relay && j.puddle.empty()) {
+            if (!open_join_token(j, cfg.join_token, cfg.join_expiry_hours, wall_ms(), false, err) || !store.save_join()) {
+                fprintf(stderr, "leveectl: could not make the join link %s\n", err.c_str());
+                return 1;
+            }
+            join = join_link(cfg.data_dir, cfg.address, key, j.token);
+        }
+        const std::string link = bind_link(cfg, join, home.get());
+        if (link.empty()) {
+            fprintf(stderr, "leveectl: a Puddle is joined; `join --replace` makes a link another may join with\n");
+            return 1;
+        }
+        printf("%s\n", link.c_str());
+        fflush(stdout);
+        if (isatty(1))
+            print_qr(stdout, link);
+        return 0;
+    }
     if (cmd == "init") {
         printf("Levee %s, reached at %s\n", key.id.c_str(), address_with_port(cfg.address).c_str());
         return 0;
@@ -152,9 +191,19 @@ int main(int argc, char **argv)
         printf("waiting for the Puddle: %zu (%.0f KB)\n", store.spooled_after(0, SIZE_MAX, SIZE_MAX).size(), (double)store.spool_bytes() / 1024);
         printf("files waiting for friends: %zu (%.1f MB)\n", store.files().size(), (double)store.files_bytes() / (1 << 20));
         printf("join link open: %s\n", j.token.empty() ? "no" : "yes");
+        printf("offers:%s%s%s%s\n", cfg.roles.relay ? " relay" : "", cfg.roles.seed ? " seed" : "",
+               cfg.roles.voice ? " voice" : "", cfg.roles.store ? " store" : "");
+        if (home) {
+            const std::string by = node::owner(home->st).id;
+            printf("node:  %s\nowner: %s\n", home->key.id.c_str(), by.empty() ? "none (`link` to bind it)" : by.c_str());
+        }
         return 0;
     }
     /* join */
+    if (!cfg.roles.relay) {
+        fprintf(stderr, "leveectl: this Levee doesn't relay (`roles` in levee.yaml); `link` gives what it offers\n");
+        return 1;
+    }
     if (!open_join_token(j, cfg.join_token, cfg.join_expiry_hours, wall_ms(), replace, err)) {
         fprintf(stderr, "leveectl: %s\n", err.c_str());
         return 1;
@@ -163,7 +212,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "leveectl: could not save the join link\n");
         return 1;
     }
-    const std::string link = join_link(cfg.data_dir, cfg.address, key, j.token);
+    const std::string link = bind_link(cfg, join_link(cfg.data_dir, cfg.address, key, j.token), home.get());
     printf("%s\n", link.c_str());
     fflush(stdout);
     if (isatty(1)) print_qr(stdout, link); /* a script reading the link gets only the link */

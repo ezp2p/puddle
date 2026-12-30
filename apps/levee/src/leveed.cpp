@@ -1,6 +1,7 @@
 /* leveed: the Levee service. Serves the protocol's spec/06 over HTTPS on one port, and the relay for calls on UDP, until it is
  * asked to stop (Ctrl-C or SIGTERM). Usage: leveed [-c levee.yaml] */
 
+#include "bind.h"
 #include "qr.h"
 #include "config.h"
 #include "util.h"
@@ -10,6 +11,12 @@
 #include "turn.h"
 
 #include <drogon/drogon.h>
+
+#include "base/log.h"
+
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -62,21 +69,50 @@ int main(int argc, char **argv)
         fprintf(stderr, "leveed: %s\n", err.c_str());
         return 1;
     }
-    /* before any Puddle has ever joined there is a link waiting, printed here and kept in <data_dir>/join-link */
-    if (!store.join().ever && store.join().puddle.empty()) {
+    /* what it does besides relaying has a folder of its own (node.h) */
+    std::unique_ptr<node::Home> home;
+    if (cfg.roles.node()) {
+        home = std::make_unique<node::Home>();
+        if (!home->open(cfg.data_dir, err, true)) {
+            fprintf(stderr, "leveed: %s\n", err.c_str());
+            return 1;
+        }
+    }
+    /* before anyone has bound it there is a link waiting, printed here (a join link also in <data_dir>/join-link) */
+    std::string join;
+    const bool never_joined = cfg.roles.relay && !store.join().ever && store.join().puddle.empty();
+    if (never_joined) {
         if (!open_join_token(store.join(), cfg.join_token, cfg.join_expiry_hours, wall_ms(), false, err) || !store.save_join()) {
             fprintf(stderr, "leveed: could not make the join link %s\n", err.c_str());
             return 1;
         }
-        const std::string link = join_link(cfg.data_dir, cfg.address, key, store.join().token);
-        printf("No Puddle has joined yet. Give yours this link (good once):\n%s\n", link.c_str());
+        join = join_link(cfg.data_dir, cfg.address, key, store.join().token);
+    }
+    if (never_joined || (home && node::owner(home->st).id.empty())) {
+        const std::string link = bind_link(cfg, join, home.get());
+        printf("No Puddle has bound this Levee yet. Give yours this link (good once):\n%s\n", link.c_str());
         print_qr(stdout, link);
     }
 
     Levee lv(cfg, key, store, app().getLoop());
 
+    std::unique_ptr<node::Node> nd;
+    std::atomic<bool> stopping{ false };
+    std::thread tick;
+    if (home) {
+        nd = std::make_unique<node::Node>(cfg, home->dir, home->key, home->store, home->st);
+        if (cfg.roles.relay)
+            nd->set_relay_link([&lv, &cfg, &home] {
+                const std::string j = lv.relay_link();
+                return j.empty() ? j : bind_link(cfg, j, home.get());
+            });
+        if (const char *level = getenv("LEVEE_LOG"))
+            if (!strcmp(level, "debug"))
+                puddle_log_set_level(PUDDLE_LOG_DEBUG);
+    }
+
     std::unique_ptr<Turn> turn;
-    if (cfg.turn.on) {
+    if (cfg.turn.on && cfg.roles.relay) {
         TurnSettings ts;
         ts.bind = cfg.listen == "0.0.0.0" || cfg.listen == "::" ? "" : cfg.listen;
         ts.port = cfg.turn.port;
@@ -99,7 +135,36 @@ int main(int argc, char **argv)
 
     /* every request goes to the Levee, whatever its path and method, so nothing is answered differently from an unknown path */
     app().registerHandlerViaRegex(
-        "/.*", [&lv](const HttpRequestPtr &req, std::function<void(const HttpResponsePtr &)> &&cb) { lv.handle(req, std::move(cb)); },
+        "/.*",
+        [&lv, &nd, &cfg](const HttpRequestPtr &req, std::function<void(const HttpResponsePtr &)> &&cb) {
+            if (nd) {
+                node::Request r;
+                r.method = req->method() == Get ? "GET" : req->method() == Post ? "POST" : "";
+                r.path = req->path();
+                r.target = req->query().empty() ? r.path : r.path + "?" + req->query();
+                r.signature = req->getHeader("x-puddle-signature");
+                r.seal = req->getHeader("x-puddle-seal");
+                if (r.path.compare(0, 11, "/lagoon/v1/") == 0 || r.path.compare(0, 9, "/pool/v1/") == 0) {
+                    r.body = std::string(req->body());
+                    if (nd->mine(r)) {
+                        if (r.body.size() > (2u << 20))
+                            return cb(Levee::not_found());
+                        node::Answer a = nd->respond(r);
+                        if (a.type.empty())
+                            return cb(Levee::not_found());
+                        auto out = HttpResponse::newHttpResponse();
+                        out->setStatusCode((HttpStatusCode)a.status);
+                        out->setContentTypeString(a.type);
+                        out->addHeader("X-Puddle-Receipt", a.receipt);
+                        out->setBody(std::move(a.body));
+                        return cb(out);
+                    }
+                }
+            }
+            if (!cfg.roles.relay)
+                return cb(Levee::not_found());
+            lv.handle(req, std::move(cb));
+        },
         {Get, Post, Put, Delete, Patch, Options, Head});
     app().setCustom404Page(Levee::not_found(), false);
     auto stop = [&lv, &turn] {
@@ -127,6 +192,16 @@ int main(int argc, char **argv)
         if (turn)
             LOG_INFO << "relay for calls on UDP " << turn->port() << ", relaying from " << cfg.turn.relay_from << "-" << cfg.turn.relay_to;
     });
+    if (nd)
+        tick = std::thread([&nd, &stopping] {
+            while (!stopping) {
+                nd->tick();
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+        });
     app().run();
+    stopping = true;
+    if (tick.joinable())
+        tick.join();
     return 0;
 }

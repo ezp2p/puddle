@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-apps=${1:-"puddle;pond;levee;lagoon"}
+apps=${1:-"puddle;pond;levee"}
 dir=build/${1:-all}
 cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=Debug -DEZP2P_APPS="$apps"
 cmake --build "$dir" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"

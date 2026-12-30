@@ -20,15 +20,25 @@ find_package(OpenSSL 3 REQUIRED)
 
 
 add_library(levee_lib STATIC
+  src/bind.cpp
   src/config.cpp
   src/levee.cpp
+  src/node.cpp
+  src/voice.cpp
   src/qr.cpp
   src/store.cpp
   src/tls.cpp
   src/turn.cpp
   src/util.cpp)
 target_include_directories(levee_lib PUBLIC src)
-target_link_libraries(levee_lib PUBLIC drogon yaml-cpp::yaml-cpp puddle_proto OpenSSL::Crypto)
+# the node (seed, voice, store) is built on libs/common: the Pool library, its storage, and request signatures
+target_link_libraries(levee_lib PUBLIC drogon yaml-cpp::yaml-cpp puddle_proto puddle_pool puddle_https OpenSSL::Crypto)
+# voice rooms need libdatachannel (cmake/deps.cmake); without it a Levee still relays, seeds and stores
+if(EZP2P_VOICE)
+  target_link_libraries(levee_lib PUBLIC puddle_sfu)
+  target_compile_definitions(levee_lib PRIVATE LEVEE_HAVE_VOICE=1)
+endif()
+target_compile_definitions(levee_lib PRIVATE LEVEE_VERSION="${PROJECT_VERSION}")
 target_compile_options(levee_lib PRIVATE -Wall -Wextra)
 
 # join and invite links are printed as QR codes too, where libqrencode is found
@@ -63,4 +73,13 @@ add_dependencies(levee_e2e_test leveed leveectl)
 
 # the end-to-end test talks to the puddled built from this same commit
 add_dependencies(levee_e2e_test puddled)
+
+# seeding, voice and storage against real Puddles (Puddle's service layer), over HTTPS on this computer
+add_executable(levee_node_test tests/node_test.cpp)
+target_link_libraries(levee_node_test PRIVATE levee_lib puddle_service)
+target_compile_definitions(levee_node_test PRIVATE NODE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+                           LEVEE_BIN_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+add_dependencies(levee_node_test leveed leveectl)
+add_test(NAME levee_node COMMAND levee_node_test)
+set_tests_properties(levee_node PROPERTIES ENVIRONMENT "PUDDLE_NO_KEYCHAIN=1" TIMEOUT 300)
 endif()

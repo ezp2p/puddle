@@ -1,5 +1,7 @@
 #include "config.h"
 
+#include "pool/event.hpp"
+
 #include <yaml-cpp/yaml.h>
 
 #include <arpa/inet.h>
@@ -51,7 +53,7 @@ bool load_config(const std::string &path, Config &c, std::string &err)
         err = path + ": not a map of settings";
         return false;
     }
-    if (!check_keys(root, {"listen", "port", "address", "data_dir", "unlock_secret_file", "join_token", "join_expiry_hours", "threads", "spool", "files", "turn", "trusted_proxies"}, "", err))
+    if (!check_keys(root, {"listen", "port", "address", "data_dir", "unlock_secret_file", "join_token", "join_expiry_hours", "threads", "spool", "files", "turn", "trusted_proxies", "roles", "voice_port", "location", "store"}, "", err))
         return false;
     try {
         if (root["listen"])
@@ -75,6 +77,48 @@ bool load_config(const std::string &path, Config &c, std::string &err)
             if (!(c.join_expiry_hours > 0 && c.join_expiry_hours <= 24 * 365)) {
                 err = "join_expiry_hours: out of range";
                 return false;
+            }
+        }
+        if (YAML::Node r = root["roles"]) {
+            if (!r.IsSequence() || r.size() == 0) {
+                err = "roles: a list of relay, seed, voice and store";
+                return false;
+            }
+            c.roles = Roles{ false, false, false, false };
+            for (const auto &n : r) {
+                const std::string name = n.as<std::string>();
+                if (name == "relay")
+                    c.roles.relay = true;
+                else if (name == "seed")
+                    c.roles.seed = true;
+                else if (name == "voice")
+                    c.roles.voice = true;
+                else if (name == "store")
+                    c.roles.store = true;
+                else {
+                    err = "roles: what is `" + name + "`? (relay, seed, voice, store)";
+                    return false;
+                }
+            }
+        }
+        if (root["voice_port"] && !unsigned_of(root["voice_port"], "voice_port", 65535, c.voice_port, err))
+            return false;
+        if (root["location"]) {
+            c.location = root["location"].as<std::string>();
+            if (!c.location.empty() && !puddle::pool::location_ok(c.location)) {
+                err = "location: " + c.location + " is not an ISO 3166 code such as AU or AU-WA";
+                return false;
+            }
+        }
+        if (YAML::Node s = root["store"]) {
+            if (!s.IsMap() || !check_keys(s, {"keep"}, "store.", err))
+                return err.empty() ? (err = "store: a map", false) : false;
+            if (s["keep"]) {
+                const std::string text = s["keep"].as<std::string>();
+                if (text == "0")
+                    c.store_keep = 0;
+                else if (!unsigned_of(s["keep"], "store.keep", 1000, c.store_keep, err))
+                    return false;
             }
         }
         if (root["unlock_secret_file"])

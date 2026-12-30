@@ -33,7 +33,7 @@ const puddle_route *puddle_all_routes(size_t *count)
             { puddle_pond_api_routes, &puddle_pond_api_routes_count },
             { puddle_device_routes, &puddle_device_routes_count },
             { puddle_pool_api_routes, &puddle_pool_api_routes_count },
-            { puddle_lagoon_routes, &puddle_lagoon_routes_count },
+            { puddle_levee_node_routes, &puddle_levee_node_routes_count },
             { puddle_pool_routes, &puddle_pool_routes_count },
             { puddle_levee_routes, &puddle_levee_routes_count },
             { puddle_inbound_routes, &puddle_inbound_routes_count },

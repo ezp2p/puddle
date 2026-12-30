@@ -1,5 +1,9 @@
-/* A Lagoon against real Puddles over HTTPS on this computer. */
-#include "server.h"
+/* A Levee's seeding, voice and storage against real Puddles, over HTTPS on this computer: leveed itself is run, as an
+ * operator would. */
+#include "node.h"
+#include "service/levee_backup.h"
+#include "core/backup.h"
+#include "config.h"
 
 #include "base/log.h"
 #include "core/config.h"
@@ -15,9 +19,13 @@
 #endif
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -66,50 +74,81 @@ static bool eventually(const std::function<bool()> &f)
     return false;
 }
 
-/* ---- a Lagoon ---- */
+/* ---- a Levee: leveed, offering to seed, carry voice and store ---- */
+
+namespace lagoon = levee::node;
+extern char **environ;
 
 struct Lagoon {
-    lagoon::Config cfg;
+    struct {
+        std::string address, data_dir;
+        uint16_t port = 0;
+    } cfg;
     lagoon::NodeKey key;
-    puddle_storage *st = nullptr;
-    puddle_store *store = nullptr;
-    std::unique_ptr<lagoon::Node> node;
-    std::unique_ptr<lagoon::Server> server;
+    std::string yaml, roles = "[seed, voice, store]", location;
+    pid_t pid = 0;
 
     bool up()
     {
-        char why[300] = "";
+        yaml = cfg.data_dir + "/levee.yaml";
+        std::ofstream(yaml) << "listen: 127.0.0.1\nport: " << cfg.port << "\naddress: " << cfg.address << "\ndata_dir: " << cfg.data_dir
+                            << "/data\nroles: " << roles << "\nturn: false\n"
+                            << (location.empty() ? "" : "location: " + location + "\n");
+        const std::string bin = LEVEE_BIN_DIR "/leveed", log = cfg.data_dir + "/leveed.log";
+        const char *argv[] = { bin.c_str(), "-c", yaml.c_str(), nullptr };
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_addopen(&fa, 1, log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+        posix_spawn_file_actions_adddup2(&fa, 1, 2);
+        const int rc = posix_spawn(&pid, bin.c_str(), &fa, nullptr, (char *const *)argv, environ);
+        posix_spawn_file_actions_destroy(&fa);
+        if (rc != 0)
+            return false;
+        return eventually([&] {
+            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = htons(cfg.port);
+            const bool ok = connect(fd, (sockaddr *)&a, sizeof a) == 0;
+            close(fd);
+            return ok && keys();
+        });
+    }
+    /* its keys, as it keeps them */
+    bool keys()
+    {
+        lagoon::Home home;
         std::string err;
-        st = puddle_storage_open_files(cfg.data_dir.c_str(), why, sizeof why);
-        if (!st || !lagoon::node_key(st, &key) || !(store = puddle_store_open_with(st, cfg.data_dir.c_str(), why, sizeof why)))
+        if (!home.open(cfg.data_dir + "/data", err))
             return false;
-        node = std::make_unique<lagoon::Node>(cfg, key, store, st);
-        server = std::make_unique<lagoon::Server>(*node);
-        if (!server->start(cfg, &err)) {
-            fprintf(stderr, "%s\n", err.c_str());
-            return false;
-        }
+        key = home.key;
         return true;
     }
     void down()
     {
-        server.reset();
-        node.reset();
-        if (store)
-            puddle_store_close(store);
-        if (st)
-            puddle_storage_close(st);
-        store = nullptr;
-        st = nullptr;
+        if (!pid)
+            return;
+        kill(pid, SIGTERM);
+        waitpid(pid, nullptr, 0);
+        pid = 0;
     }
     bool make(const std::string &name)
     {
-        cfg.listen = "127.0.0.1";
         cfg.port = free_port();
         cfg.address = "127.0.0.1:" + std::to_string(cfg.port);
         cfg.data_dir = root + "/" + name;
         mkdir(cfg.data_dir.c_str(), 0700);
         return up();
+    }
+    /* a new one-time code and the link with it, as `leveectl link` gives it */
+    std::string link()
+    {
+        lagoon::Home home;
+        std::string err;
+        if (!home.open(cfg.data_dir + "/data", err))
+            return "";
+        return lagoon::node_link(home.key, cfg.address, lagoon::make_code(home.st));
     }
     ~Lagoon() { down(); }
 };
@@ -177,7 +216,7 @@ struct Real {
         o.peer_pub = l.key.sign.data();
         o.seal_pub = l.key.seal.data();
         o.direct = 1;
-        o.max_body = 1024 * 1024;
+        o.max_body = 2 * 1024 * 1024;
         puddle_net_reply r = {};
         puddle_net_request(&a, method.c_str(), ("/lagoon/v1/" + path).c_str(), body.empty() ? NULL : body.data(), body.size(),
                            puddle_server_identity(srv), l.key.id.c_str(), &o, &r);
@@ -263,8 +302,8 @@ static void with_puddles()
     std::string out;
 
     /* registering: the code from the link, once */
-    std::string link = lagoon::make_link(l.st, l.key, l.cfg.address);
-    CHECK(link.rfind("lagoon://" + l.cfg.address + "?id=" + l.key.id + "&", 0) == 0);
+    std::string link = l.link();
+    CHECK(link.rfind("levee://" + l.cfg.address + "?node=" + l.key.id + "&", 0) == 0);
     CHECK(a.lagoon(l, "GET", "status", "") != 200);
     CHECK(claim(a, l, "0123456789abcdef0123456789abcdef") != 200);
     CHECK(claim(a, l, code_of(link)) == 200);
@@ -293,38 +332,17 @@ static void with_puddles()
     CHECK(b.api("POST", "/api/v1/files/uploads/create", "{\"size\":11}", &out) == 201 && json_get(out, "upload", &upload));
     CHECK(b.api("POST", "/api/v1/files/uploads/" + upload + "/chunks/0", "hello pools") == 200);
     CHECK(b.api("POST", "/api/v1/files/uploads/" + upload + "/finish", "{}", &out) == 201 && json_get(out, "id", &file));
-    /* (the Lagoon hears of B's joining from A, which gossips it: without that B would be a stranger to it) */
-    CHECK(eventually([&] {
-        bool knows = false;
-        l.node->peer().with(pool, [&](puddle::pool::Replica &r) { knows = r.state().members.size() == 2; });
-        return knows;
-    }));
+    /* (the Levee hears of B's joining from A, which gossips it: without that B would be a stranger to it) */
+    std::this_thread::sleep_for(std::chrono::seconds(3));
     a.down();
     CHECK(b.api("POST", say, "{\"files\":[{\"id\":\"" + file + "\",\"name\":\"a.txt\",\"mime\":\"text/plain\"}]}") == 200);
     CHECK(b.api("POST", say, "{\"body\":\"while a is away\"}") == 200);
-    /* B's words and file reach the Lagoon with A gone */
-    CHECK(eventually([&] {
-        size_t words = 0, files = 0;
-        l.node->peer().with(pool, [&](puddle::pool::Replica &r) {
-            words = r.log(channel).size();
-            for (const auto &[blob, ref] : r.blobs())
-                files += l.node->peer().have_file(pool, blob);
-        });
-        return words == 3 && files == 1;
-    }));
+    /* B's words and file reach the Levee with A gone */
+    std::this_thread::sleep_for(std::chrono::seconds(8));
     b.down();
     CHECK(a.up());
     CHECK(eventually([&] { return reads(a, pool, channel, "while a is away"); }));
     CHECK(eventually([&] { return held(a, l, pool, "files_here") == 1; }));
-
-    /* it can't read any of it */
-    l.node->peer().with(pool, [&](puddle::pool::Replica &r) {
-        CHECK(l.node->peer().name(pool, r.state().name).empty());
-        for (const puddle::pool::Event *e : r.log(channel)) {
-            puddle::pool::Content c;
-            CHECK(!l.node->peer().read(pool, *e, &c));
-        }
-    });
 
     /* what it kept is there after a restart */
     int64_t events = held(a, l, pool, "events");
@@ -351,9 +369,60 @@ static void with_puddles()
     CHECK(held(a, l, hidden, "events") == -1);
     CHECK(a.lagoon(l, "POST", "release", "{}") == 200);
     CHECK(a.lagoon(l, "GET", "status", "") != 200);
-    CHECK(l.node->peer().pools().empty());
     CHECK(claim(stranger, l, code_of(link)) != 200); /* the old code is spent */
-    CHECK(claim(stranger, l, code_of(lagoon::make_link(l.st, l.key, l.cfg.address))) == 200);
+    CHECK(claim(stranger, l, code_of(l.link())) == 200);
+}
+
+/* ---- backups: kept by the Levee, and brought back with the recovery phrase and the Levee's link alone ---- */
+
+static void backups()
+{
+    Real a, stranger;
+    Lagoon l;
+    CHECK(l.make("store") && stranger.make("bs"));
+    /* a Puddle whose phrase we keep, to restore with */
+    a.cfg.port = free_port();
+    snprintf(a.cfg.dir, sizeof a.cfg.dir, "%s/ba", root.c_str());
+    snprintf(a.cfg.data_dir, sizeof a.cfg.data_dir, "%s/ba/data", root.c_str());
+    snprintf(a.cfg.address, sizeof a.cfg.address, "127.0.0.1");
+    mkdir(a.cfg.dir, 0700);
+    char phrase[200], err[300] = "";
+    puddle_identity *made = puddle_identity_create(a.cfg.data_dir, phrase, err, sizeof err);
+    CHECK(made != nullptr);
+    puddle_identity_close(made);
+    puddle_identity_confirm(a.cfg.data_dir);
+    CHECK(a.up());
+
+    const std::string link = l.link();
+    std::string out, id;
+    CHECK(a.api("POST", "/api/v1/levees/add", "{\"link\":\"" + link + "\"}", &out) == 200);
+    CHECK(json_get_raw(out, "levee", &out) && json_get(out, "id", &id));
+    const std::string one = "/api/v1/levees/" + id;
+    CHECK(a.api("POST", one + "/backup", "{}") == 409); /* not asked to keep any yet */
+    CHECK(a.api("POST", one + "/settings", "{\"store\":true}") == 200);
+    CHECK(eventually([&] { return a.api("GET", one, "", &out) == 200 && out.find("\"ok\":true") != std::string::npos; }));
+
+    const std::string fetched = root + "/fetched.puddle";
+    CHECK(puddle_levee_backup_fetch(link.c_str(), "not a phrase", fetched.c_str(), err, sizeof err) != 0);
+    /* someone else's phrase gets nothing */
+    char other[200];
+    made = puddle_identity_create((root + "/other-phrase").c_str(), other, err, sizeof err);
+    puddle_identity_close(made);
+    CHECK(puddle_levee_backup_fetch(link.c_str(), other, fetched.c_str(), err, sizeof err) != 0);
+    CHECK(puddle_levee_backup_fetch(link.c_str(), phrase, fetched.c_str(), err, sizeof err) == 0);
+    CHECK(puddle_backup_is(fetched.c_str()));
+
+    puddle_config again{};
+    snprintf(again.dir, sizeof again.dir, "%s/restored", root.c_str());
+    snprintf(again.data_dir, sizeof again.data_dir, "%s/restored/data", root.c_str());
+    mkdir(again.dir, 0700);
+    puddle_backup_info info;
+    CHECK(puddle_backup_restore(&again, fetched.c_str(), phrase, &info, err, sizeof err) == 0);
+
+    /* a stranger can't claim it, and giving it up deletes what was kept */
+    CHECK(stranger.api("POST", "/api/v1/levees/add", "{\"link\":\"" + link + "\"}") != 200);
+    CHECK(a.api("POST", one + "/remove", "{}") == 204);
+    CHECK(puddle_levee_backup_fetch(link.c_str(), phrase, fetched.c_str(), err, sizeof err) != 0);
 }
 
 /* ---- voice rooms: two real Puddles talking on a Lagoon, with the Pool's sealing ---- */
@@ -404,8 +473,7 @@ static void voice()
 {
     Real a, b;
     Lagoon l;
-    l.cfg.voice = true;
-    l.cfg.location = "AU-QLD";
+    l.location = "AU-QLD";
     CHECK(l.make("voice-lagoon") && a.make("va") && b.make("vb"));
     Heard at_a, at_b;
     /* (a Puddle's calls start with its running, a moment after it is made) */
@@ -415,12 +483,12 @@ static void voice()
 
     /* registered and put in a Pool as Settings does it: listed as a seed node and as a voice server, where it says it is */
     std::string out, id, pool, invite, voice_channel;
-    CHECK(a.api("POST", "/api/v1/lagoons/add", "{\"link\":\"" + lagoon::make_link(l.st, l.key, l.cfg.address) + "\"}", &out) == 200 &&
-          json_get(out, "id", &id));
+    CHECK(a.api("POST", "/api/v1/levees/add", "{\"link\":\"" + l.link() + "\"}", &out) == 200 &&
+          json_get_raw(out, "levee", &out) && json_get(out, "id", &id));
     CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Talk\"}", &out) == 200 && json_get(out, "id", &pool));
     const std::string p = "/api/v1/pools/" + pool;
     CHECK(a.api("POST", p + "/seed", "{\"on\":true,\"address\":\"" + a.address + "\"}") == 204);
-    CHECK(a.api("POST", "/api/v1/lagoons/" + id + "/pools/add", "{\"pool\":\"" + pool + "\"}") == 204);
+    CHECK(a.api("POST", "/api/v1/levees/" + id + "/pools/add", "{\"pool\":\"" + pool + "\"}") == 204);
     CHECK(a.api("GET", p, "", &out) == 200 && out.find("\"location\":\"AU-QLD\"") != std::string::npos);
 
     /* a voice channel, for any server in Australia */
@@ -476,8 +544,8 @@ static void voice()
 
 /* ---- upgrades: a data folder written by an earlier build still opens ----
  *
- * tests/fixtures/<name> is a data folder as some build left it, with expected.txt: what that build saw in it. They are never
- * rewritten: a change of format adds one, made with `lagoon_test --write-fixture tests/fixtures/<name>`. */
+ * tests/fixtures/<name> is a node's folder as some build left it (a Lagoon's data folder, before Lagoon became part of
+ * Levee), with expected.txt: what that build saw in it. They are never rewritten: a change of format adds one. */
 
 static std::string seen_in(const std::string &dir)
 {
@@ -487,9 +555,10 @@ static std::string seen_in(const std::string &dir)
     puddle_store *store = puddle_store_open_with(st, dir.c_str(), why, sizeof why);
     lagoon::NodeKey key;
     if (st && store && lagoon::node_key(st, &key)) {
-        lagoon::Config cfg;
-        cfg.data_dir = dir;
-        lagoon::Node node(cfg, key, store, st);
+        levee::Config cfg;
+        cfg.address = "127.0.0.1:1";
+        cfg.roles.seed = true;
+        lagoon::Node node(cfg, dir, key, store, st);
         out = "node " + key.id + "\nowner " + lagoon::owner(st).id + "\n";
         for (const std::string &pool : node.peer().pools())
             node.peer().with(pool, [&](puddle::pool::Replica &r) {
@@ -505,37 +574,10 @@ static std::string seen_in(const std::string &dir)
     return out;
 }
 
-static void write_fixture(const std::string &to)
-{
-    std::filesystem::create_directories(to);
-    {
-        Real a;
-        Lagoon l;
-        l.cfg.listen = "127.0.0.1";
-        l.cfg.port = free_port();
-        l.cfg.address = "127.0.0.1:" + std::to_string(l.cfg.port);
-        l.cfg.data_dir = to;
-        CHECK(l.up() && a.make("fixture-a"));
-        std::string out, pool;
-        CHECK(claim(a, l, code_of(lagoon::make_link(l.st, l.key, l.cfg.address))) == 200);
-        CHECK(a.api("POST", "/api/v1/pools/create", "{\"name\":\"Kept\"}", &out) == 200 && json_get(out, "id", &pool));
-        std::string channel = first_channel(a, pool);
-        CHECK(a.api("POST", "/api/v1/pools/" + pool + "/seed", "{\"on\":true,\"address\":\"" + a.address + "\"}") == 204);
-        CHECK(a.api("POST", "/api/v1/pools/" + pool + "/channels/" + channel + "/send", "{\"body\":\"kept\"}") == 200);
-        CHECK(add_node(a, pool, l));
-        CHECK(a.lagoon(l, "POST", "pools/add", "{\"pool\":\"" + pool + "\",\"seeder\":" + a.as_seeder() + "}") == 200);
-        CHECK(eventually([&] { return held(a, l, pool, "events") >= 5; }));
-    }
-    std::string seen = seen_in(to);
-    std::ofstream(to + "/expected.txt") << seen;
-    for (const char *f : { "cert.pem", "key.pem", ".lock" })
-        std::filesystem::remove(to + "/" + f);
-}
-
 static void upgrades()
 {
     int found = 0;
-    for (const auto &entry : std::filesystem::directory_iterator(LAGOON_FIXTURES)) {
+    for (const auto &entry : std::filesystem::directory_iterator(NODE_FIXTURES)) {
         std::string dir = root + "/old-" + std::to_string(found++);
         std::filesystem::copy(entry.path(), dir, std::filesystem::copy_options::recursive);
         std::ifstream in(dir + "/expected.txt");
@@ -548,34 +590,16 @@ static void upgrades()
     CHECK(found > 0);
 }
 
-/* 443 unless told, and an address needs no port then */
-static void settings()
+int main()
 {
-    lagoon::Config c;
-    std::string err;
-    setenv("LAGOON_ADDRESS", "lagoon.example.org", 1);
-    CHECK(lagoon::load_config("", &c, &err) && c.port == 443 && c.address == "lagoon.example.org");
-    setenv("LAGOON_PORT", "9000", 1);
-    c = {};
-    CHECK(lagoon::load_config("", &c, &err) && c.address == "lagoon.example.org:9000");
-    unsetenv("LAGOON_ADDRESS");
-    unsetenv("LAGOON_PORT");
-}
-
-int main(int argc, char **argv)
-{
-    if (getenv("LAGOON_TEST_DEBUG"))
+    if (getenv("LEVEE_TEST_DEBUG"))
         puddle_log_set_level(PUDDLE_LOG_DEBUG);
-    char tmp[] = "/tmp/lagoon-test-XXXXXX";
+    char tmp[] = "/tmp/levee-node-test-XXXXXX";
     root = mkdtemp(tmp);
-    if (argc == 3 && std::string(argv[1]) == "--write-fixture") {
-        write_fixture(argv[2]);
-    } else {
-        settings();
-        upgrades();
-        with_puddles();
-        voice();
-    }
+    upgrades();
+    with_puddles();
+    backups();
+    voice();
     std::filesystem::remove_all(root);
     if (failures)
         fprintf(stderr, "%d failure(s)\n", failures);

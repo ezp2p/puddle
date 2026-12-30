@@ -24,7 +24,20 @@ struct IpNet {
     unsigned bits = 0;
 };
 
+/* What the operator lets this Levee do ("roles" in levee.yaml); a Puddle can only use what is offered. */
+struct Roles {
+    bool relay = true;  /* be a Puddle's public side */
+    bool seed = false;  /* keep Pools and pass them on */
+    bool voice = false; /* carry Pools' voice rooms */
+    bool store = false; /* keep a Puddle's backups */
+    bool node() const { return seed || voice || store; }
+};
+
 struct Config {
+    Roles roles;
+    unsigned voice_port = 0;  /* UDP: what every voice connection shares; 0 = `port`'s number */
+    std::string location;     /* where it is, for people choosing a voice server: ISO 3166, "AU" or "AU-WA"; "" not said */
+    unsigned store_keep = 3;  /* backups kept from each of the owner's devices; 0 = all */
     std::string listen = "0.0.0.0";
     unsigned port = 8443;    /* TCP: HTTPS, everything but calls */
     std::string address;     /* host[:port] others reach the Puddle at, through a reverse proxy or not: required */

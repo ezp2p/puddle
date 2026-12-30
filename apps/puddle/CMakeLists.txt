@@ -148,7 +148,7 @@ add_library(puddle_api STATIC
   src/api/conversations.cpp
   src/api/devices.cpp
   src/api/levee.cpp
-  src/api/lagoons.cpp
+  src/api/levees.cpp
   src/api/files.cpp
   src/api/groups.cpp
   src/api/ponds.cpp
@@ -204,6 +204,7 @@ endif()
 # service: the assembled Puddle (server.cpp) and every route together
 add_library(puddle_service STATIC
   src/service/levee.cpp
+  src/service/levee_backup.cpp
   src/service/main.cpp
   src/service/routes.cpp
   src/service/server.cpp

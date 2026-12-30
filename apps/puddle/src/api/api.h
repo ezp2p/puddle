@@ -32,8 +32,8 @@ extern const puddle_route puddle_pond_api_routes[];      /* api/ponds.cpp: Ponds
 extern const size_t puddle_pond_api_routes_count;
 extern const puddle_route puddle_pool_api_routes[];      /* api/pools.cpp: Pools, their channels and messages */
 extern const size_t puddle_pool_api_routes_count;
-extern const puddle_route puddle_lagoon_routes[];        /* api/lagoons.cpp: the owner's Lagoons (seed nodes for Pools) */
-extern const size_t puddle_lagoon_routes_count;
+extern const puddle_route puddle_levee_node_routes[];    /* api/levees.cpp: the owner's Levees that seed and store */
+extern const size_t puddle_levee_node_routes_count;
 extern const puddle_route puddle_call_api_routes[];      /* api/calls.cpp: calls with friends */
 extern const size_t puddle_call_api_routes_count;
 extern const puddle_route puddle_levee_routes[];         /* api/levee.cpp: joining and leaving a Levee */

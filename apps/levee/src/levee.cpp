@@ -270,6 +270,18 @@ void Levee::handle(const HttpRequestPtr &req, Callback &&cb)
     cb(not_found());
 }
 
+std::string Levee::relay_link()
+{
+    std::lock_guard<std::mutex> g(mu_);
+    Join &j = store_.join();
+    std::string err;
+    if (!open_join_token(j, cfg_.join_token, cfg_.join_expiry_hours, wall_ms(), true, err) || !store_.save_join()) {
+        LOG_WARN << "could not make a join link " << err;
+        return "";
+    }
+    return join_link(cfg_.data_dir, cfg_.address, key_, j.token);
+}
+
 /* ---------------------------------------------------------------- coming in */
 
 void Levee::incoming(const HttpRequestPtr &req, Callback &&cb)

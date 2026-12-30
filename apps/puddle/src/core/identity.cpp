@@ -163,6 +163,16 @@ static void user_id_from_roll_pub(const unsigned char first_sign_pub[32], const 
     user_id_of(first_sign_pub, commit, out);
 }
 
+int puddle_identity_sign_seed(const char *phrase, unsigned char seed[32])
+{
+    generation g;
+    if (derive_generation(phrase, &g) != 0)
+        return -1;
+    memcpy(seed, g.sign.priv, 32);
+    OPENSSL_cleanse(&g, sizeof g);
+    return 0;
+}
+
 int puddle_identity_keys_from_phrase(const char *phrase, puddle_phrase_keys *out)
 {
     generation g;

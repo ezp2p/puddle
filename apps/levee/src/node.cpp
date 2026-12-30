@@ -10,7 +10,10 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <filesystem>
+#include <map>
+#include <stdio.h>
 
 using puddle::pool::json_get;
 using puddle::pool::json_get_raw;
@@ -20,7 +23,7 @@ using puddle::pool::Key;
 using puddle::pool::Peer;
 using puddle::pool::Replica;
 
-namespace lagoon {
+namespace levee::node {
 
 static const char *const COLLECTION = "lagoon";
 
@@ -83,17 +86,58 @@ Owner owner(puddle_storage *st)
     return o;
 }
 
-std::string make_link(puddle_storage *st, const NodeKey &k, const std::string &address)
+std::string make_code(puddle_storage *st)
 {
     unsigned char raw[16];
     char code[33];
-    if (address.empty() || RAND_bytes(raw, sizeof raw) != 1)
+    if (RAND_bytes(raw, sizeof raw) != 1)
         return "";
     pp_hex_encode(raw, sizeof raw, code);
-    if (!keep(st, "code", std::string(",\"code\":\"") + code + "\""))
-        return "";
-    return "lagoon://" + address + "?id=" + k.id + "&key=" + base32(k.sign.data(), 32) + "&seal=" + base32(k.seal.data(), 32) +
-           "&code=" + code;
+    return keep(st, "code", std::string(",\"code\":\"") + code + "\"") ? code : "";
+}
+
+std::string open_code(puddle_storage *st)
+{
+    std::string code;
+    return json_get(record(st, "code"), "code", &code) && !code.empty() ? code : make_code(st);
+}
+
+std::string node_link(const NodeKey &k, const std::string &address, const std::string &code)
+{
+    return "levee://" + address + "?node=" + k.id + "&key=" + base32(k.sign.data(), 32) + "&seal=" + base32(k.seal.data(), 32) +
+           (code.empty() ? "" : "&code=" + code);
+}
+
+bool Home::open(const std::string &data_dir, std::string &err, bool serve)
+{
+    dir = data_dir + "/node";
+    std::error_code ec;
+    if (std::filesystem::create_directories(dir, ec))
+        std::filesystem::permissions(dir, std::filesystem::perms::owner_all, ec);
+    char why[300] = "";
+    st = puddle_storage_open_files(dir.c_str(), why, sizeof why);
+    if (!st) {
+        err = why;
+        return false;
+    }
+    if (!node_key(st, &key)) {
+        err = "cannot read or make the node's key in " + dir;
+        return false;
+    }
+    if (!serve)
+        return true;
+    store = puddle_store_open_with(st, dir.c_str(), why, sizeof why);
+    if (!store)
+        err = why;
+    return store != nullptr;
+}
+
+Home::~Home()
+{
+    if (store)
+        puddle_store_close(store);
+    if (st)
+        puddle_storage_close(st);
 }
 
 bool release(puddle_storage *st)
@@ -127,8 +171,8 @@ struct Node::Net : puddle::pool::Transport {
     }
 };
 
-Node::Node(const Config &cfg, const NodeKey &key, puddle_store *store, puddle_storage *st)
-    : cfg_(cfg), key_(key), st_(st), net_(std::make_unique<Net>()), replay_(puddle_replay_new(0)),
+Node::Node(const Config &cfg, const std::string &dir, const NodeKey &key, puddle_store *store, puddle_storage *st)
+    : cfg_(cfg), dir_(dir), key_(key), st_(st), net_(std::make_unique<Net>()), replay_(puddle_replay_new(0)),
       strangers_(puddle_bucket_new(5, 50)), started_(puddle_wall_ms())
 {
     net_->node = this;
@@ -143,9 +187,9 @@ Node::Node(const Config &cfg, const NodeKey &key, puddle_store *store, puddle_st
     /* no chain and no unseal: it is not a member, and holds no Pool keys */
     puddle::pool::Options o;
     o.always_seeds = true;
-    o.admin_only = !cfg_.seed;
+    o.admin_only = !cfg_.roles.seed;
     peer_ = std::make_unique<Peer>(me, *net_, store, st, o);
-    if (cfg_.voice && (voice_ = Voice::make(cfg_, *peer_)))
+    if (cfg_.roles.voice && (voice_ = Voice::make(cfg_, *peer_)))
         peer_->serve_voice([this](const std::string &pool, const std::string &member, const std::string &what, const std::string &body) {
             return voice_->handle(pool, member, what, body);
         });
@@ -159,21 +203,29 @@ Node::~Node()
     puddle_bucket_free(strangers_);
 }
 
-size_t Node::body_limit(const puddle_request &req) const
+bool Node::mine(const Request &req) const
 {
-    std::string path = req.path;
-    if (strcmp(req.method, "POST") != 0)
-        return 0;
-    if (path.rfind("/lagoon/v1/", 0) == 0)
-        return path == "/lagoon/v1/pools/add" ? 2 << 20 : 128 * 1024;
-    if (path.rfind("/pool/v1/", 0) != 0)
-        return 0;
-    if (path.find("/files/") != std::string::npos)
-        return 640 * 1024; /* a manifest or a chunk */
-    return path.find("/events/push") != std::string::npos ? 256 * 1024 : 128 * 1024;
+    if (req.path.rfind("/lagoon/v1/", 0) == 0)
+        return true;
+    if (req.path.rfind("/pool/v1/", 0) != 0 || !(cfg_.roles.seed || cfg_.roles.voice))
+        return false;
+    puddle_reqsig claimed;
+    return !req.seal.empty() && puddle_reqsig_parse(req.signature.c_str(), &claimed) == 0 && opens(req, claimed);
 }
 
 /* ---- who may ask ---- */
+
+bool Node::opens(const Request &req, const puddle_reqsig &claimed) const
+{
+    const size_t len = req.body.size();
+    if (len && len < PUDDLE_SEAL_TAG_LEN)
+        return false;
+    std::string out(len ? len - PUDDLE_SEAL_TAG_LEN : 0, '\0');
+    unsigned char answer_key[32];
+    return pp_open_request(req.seal.c_str(), key_.seal_secret.data(), claimed.id, key_.id.c_str(), claimed.nonce,
+                           req.method.c_str(), req.target.c_str(), (const unsigned char *)req.body.data(), len,
+                           (unsigned char *)out.data(), answer_key) == 0;
+}
 
 static bool named(const Key &k, const std::string &kid)
 {
@@ -262,9 +314,9 @@ void Node::drop(const std::string &pool)
 std::string Node::status()
 {
     std::error_code ec;
-    auto space = std::filesystem::space(cfg_.data_dir, ec);
+    auto space = std::filesystem::space(dir_, ec);
     uint64_t used = 0;
-    for (auto it = std::filesystem::recursive_directory_iterator(cfg_.data_dir, ec);
+    for (auto it = std::filesystem::recursive_directory_iterator(dir_, ec);
          !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         std::error_code e;
         if (it->is_regular_file(e) && !e) {
@@ -304,8 +356,9 @@ std::string Node::status()
                   ",\"files\":" + std::to_string(files) + ",\"files_here\":" + std::to_string(have) +
                   ",\"bytes\":" + std::to_string(bytes) + "}");
     }
-    return "{\"id\":\"" + key_.id + "\",\"version\":\"" LAGOON_VERSION "\",\"address\":" + json_str(cfg_.address) +
-           ",\"seed\":" + (cfg_.seed ? "true" : "false") + ",\"voice\":" + (voice_ ? "true" : "false") +
+    return "{\"id\":\"" + key_.id + "\",\"version\":\"" LEVEE_VERSION "\",\"address\":" + json_str(address_with_port(cfg_.address)) +
+           ",\"seed\":" + (cfg_.roles.seed ? "true" : "false") + ",\"voice\":" + (voice_ ? "true" : "false") +
+           ",\"store\":" + (cfg_.roles.store ? "true" : "false") + ",\"relay\":" + (cfg_.roles.relay ? "true" : "false") +
            ",\"location\":" + json_str(cfg_.location) + ",\"started\":" + std::to_string(started_) + ",\"disk_used\":" + std::to_string(used) +
            ",\"disk_free\":" + std::to_string(ec ? 0 : space.available) + ",\"received\":" + std::to_string(received_.load()) +
            ",\"sent\":" + std::to_string(sent_.load()) + ",\"pools\":[" + pools + "]}";
@@ -314,6 +367,13 @@ std::string Node::status()
 int Node::lagoon(const std::string &path, const std::string &method, const std::string &sender, const std::string &body,
                  std::string *out)
 {
+    if (path == "relay" && method == "POST") { /* have us relay for the owner: the join link for it */
+        std::string link = cfg_.roles.relay && relay_link_ ? relay_link_() : "";
+        if (link.empty())
+            return 409;
+        *out = "{\"link\":" + json_str(link) + "}";
+        return 200;
+    }
     if (method == "GET") {
         if (path != "status")
             return 404;
@@ -339,6 +399,7 @@ int Node::lagoon(const std::string &path, const std::string &method, const std::
         std::lock_guard<std::mutex> hold(owner_mu_);
         for (const std::string &id : peer_->pools())
             drop(id);
+        drop_backups();
         if (!release(st_))
             return 500;
         *out = "{}";
@@ -351,7 +412,7 @@ int Node::lagoon(const std::string &path, const std::string &method, const std::
         *out = "{}";
         return 200;
     }
-    if (path != "pools/add")
+    if (path != "pools/add" || !(cfg_.roles.seed || cfg_.roles.voice))
         return 404;
     /* {"pool", "seeder"?: {id, address, sign, seal}, "events"?: [{event, sig}]}: where to fetch it from, and as much of its
      * admin log as the owner's Puddle cares to hand over (all of it, when we can't call that Puddle) */
@@ -376,28 +437,27 @@ int Node::lagoon(const std::string &path, const std::string &method, const std::
 
 /* ---- answering ---- */
 
-size_t Node::respond(const puddle_request &req, const unsigned char *body, size_t len, char *out, size_t cap, int *status,
-                     puddle_big *big)
+Answer Node::respond(const Request &req)
 {
-    auto not_found = [&] {
-        *status = 404;
-        return puddle_http_error(404, out, cap);
-    };
-    std::string path = req.path, method = req.method;
-    bool mine = path.rfind("/lagoon/v1/", 0) == 0, pools = path.rfind("/pool/v1/", 0) == 0;
-    if ((!mine && !pools) || (method != "GET" && method != "POST"))
-        return not_found();
+    const Answer nothing;
+    const std::string &path = req.path, &method = req.method;
+    const bool managing = path.rfind("/lagoon/v1/", 0) == 0,
+               pools = path.rfind("/pool/v1/", 0) == 0 && (cfg_.roles.seed || cfg_.roles.voice);
+    if ((!managing && !pools) || (method != "GET" && method != "POST"))
+        return nothing;
+    const unsigned char *body = (const unsigned char *)req.body.data();
+    const size_t len = req.body.size();
 
     /* every request is sealed to us and signed (spec/09): open it, then see who signed */
     puddle_reqsig claimed, sig;
-    if (!req.seal[0] || puddle_reqsig_parse(req.signature, &claimed) != 0)
-        return not_found();
+    if (req.seal.empty() || puddle_reqsig_parse(req.signature.c_str(), &claimed) != 0)
+        return nothing;
     std::string opened(len >= PUDDLE_SEAL_TAG_LEN ? len - PUDDLE_SEAL_TAG_LEN : 0, '\0');
     unsigned char answer_key[32];
     if ((len && len < PUDDLE_SEAL_TAG_LEN) ||
-        pp_open_request(req.seal, key_.seal_secret.data(), claimed.id, key_.id.c_str(), claimed.nonce, req.method, req.target,
-                        body, len, (unsigned char *)opened.data(), answer_key) != 0)
-        return not_found();
+        pp_open_request(req.seal.c_str(), key_.seal_secret.data(), claimed.id, key_.id.c_str(), claimed.nonce, method.c_str(),
+                        req.target.c_str(), body, len, (unsigned char *)opened.data(), answer_key) != 0)
+        return nothing;
 
     struct Look {
         Node *node;
@@ -408,6 +468,8 @@ size_t Node::respond(const puddle_request &req, const unsigned char *body, size_
         const std::string &p = *l->path;
         if (p == "/lagoon/v1/claim")
             return l->node->claim_key(*l->body, sender, kid, pub);
+        if (p.rfind("/lagoon/v1/recover/", 0) == 0)
+            return l->node->recovery_key(kid, pub);
         if (p.rfind("/lagoon/", 0) == 0)
             return l->node->owner_key(sender, kid, pub);
         /* joining a Pool, which a stranger does with an invite; joining a voice room (".../voice/join") is a member's */
@@ -416,60 +478,233 @@ size_t Node::respond(const puddle_request &req, const unsigned char *body, size_
         return l->node->pool_key(sender, kid, pub);
     };
     int64_t now = puddle_wall_ms();
-    puddle_authn a = puddle_reqsig_authenticate(req.signature, req.method, req.target, body, len, key_.id.c_str(), lookup, &look,
-                                                replay_, now, &sig);
+    puddle_authn a = puddle_reqsig_authenticate(req.signature.c_str(), method.c_str(), req.target.c_str(), body, len,
+                                                key_.id.c_str(), lookup, &look, replay_, now, &sig);
     if (a == PUDDLE_AUTHN_REJECT) {
-        puddle_log(PUDDLE_LOG_DEBUG, "%s %s from %.8s: not let in", req.method, req.path, claimed.id);
-        return not_found();
+        puddle_log(PUDDLE_LOG_DEBUG, "%s %s from %.8s: not let in", method.c_str(), path.c_str(), claimed.id);
+        return nothing;
     }
 
-    std::string answer;
+    Answer answer;
     if (a == PUDDLE_AUTHN_SKEW) {
-        *status = 401;
-        answer = "{\"error\":\"clock_skew\",\"now\":" + std::to_string(now) + "}";
+        answer.status = 401;
+        answer.body = "{\"error\":\"clock_skew\",\"now\":" + std::to_string(now) + "}";
     } else if (a == PUDDLE_AUTHN_REPLAYED) {
-        *status = 401;
-        answer = "{\"error\":\"replayed\"}";
+        answer.status = 401;
+        answer.body = "{\"error\":\"replayed\"}";
     } else if (a != PUDDLE_AUTHN_OK) {
-        *status = 503;
-        answer = "{\"error\":\"busy\"}";
+        answer.status = 503;
+        answer.body = "{\"error\":\"busy\"}";
     } else {
         received_ += opened.size();
-        if (mine) {
-            *status = lagoon(path.substr(strlen("/lagoon/v1/")), method, sig.id, opened, &answer);
+        if (managing) {
+            std::string what = path.substr(strlen("/lagoon/v1/"));
+            Request inner = req;
+            inner.body = opened;
+            if (what.rfind("backups", 0) == 0)
+                answer = backups(inner, what, false);
+            else if (what.rfind("recover/", 0) == 0)
+                answer = backups(inner, what.substr(8), true);
+            else
+                answer.status = lagoon(what, method, sig.id, opened, &answer.body);
         } else {
             puddle::pool::Answer r = peer_->handle(sig.id, method, path.substr(strlen("/pool/v1/")), opened);
-            *status = r.status;
-            answer = std::move(r.body);
+            answer.status = r.status;
+            answer.body = std::move(r.body);
         }
-        sent_ += answer.size();
-        puddle_log(PUDDLE_LOG_DEBUG, "lagoon answered %s %s from %.8s with %d", req.method, req.path, sig.id, *status);
+        sent_ += answer.body.size();
+        puddle_log(PUDDLE_LOG_DEBUG, "answered %s %s from %.8s with %d", method.c_str(), path.c_str(), sig.id, answer.status);
     }
 
     /* sealed back to the asker, with our receipt for exactly what is sent */
-    std::string sealed(puddle_seal_answer_len(answer.size()), '\0');
-    if (puddle_seal_answer(answer_key, *status, answer.data(), answer.size(), (unsigned char *)sealed.data()) != 0)
-        return puddle_http_error(500, out, cap);
-    char hash[65], receipt[PP_RECEIPT_MAX], header[PP_RECEIPT_MAX + 32];
+    std::string sealed(puddle_seal_answer_len(answer.body.size()), '\0');
+    Answer out;
+    out.status = 500;
+    if (puddle_seal_answer(answer_key, answer.status, answer.body.data(), answer.body.size(), (unsigned char *)sealed.data()) != 0)
+        return out;
+    char hash[65], receipt[PP_RECEIPT_MAX];
     pp_sha256_hex(sealed.data(), sealed.size(), hash);
     pp_signer signer;
     pp_signer_from_seed(&signer, key_.id.c_str(), key_.seed);
-    if (pp_receipt_sign(&signer, sig.nonce, *status, hash, receipt, sizeof receipt) != 0)
-        return puddle_http_error(500, out, cap);
-    snprintf(header, sizeof header, "X-Puddle-Receipt: %s\r\n", receipt);
-    size_t head = puddle_http_head(*status, PUDDLE_SEALED_TYPE, header, sealed.size(), out, cap);
-    if (!head)
-        return puddle_http_error(500, out, cap);
-    if (head + sealed.size() <= cap) {
-        memcpy(out + head, sealed.data(), sealed.size());
-        return head + sealed.size();
-    }
-    big->data = (unsigned char *)malloc(sealed.size());
-    if (!big->data)
-        return puddle_http_error(500, out, cap);
-    memcpy(big->data, sealed.data(), sealed.size());
-    big->len = sealed.size();
-    return head;
+    if (pp_receipt_sign(&signer, sig.nonce, answer.status, hash, receipt, sizeof receipt) != 0)
+        return out;
+    out.status = answer.status;
+    out.type = PUDDLE_SEALED_TYPE;
+    out.receipt = receipt;
+    out.body = std::move(sealed);
+    return out;
 }
 
-} // namespace lagoon
+/* ---- backups (store) ---- */
+
+namespace {
+
+constexpr size_t BACKUP_CHUNK = 512 * 1024;
+
+/* "<device>.<made ms>.puddle": nothing that could leave the folder */
+bool backup_name(const std::string &n)
+{
+    if (n.empty() || n.size() > 100 || n[0] == '.' || n.size() < 7 || n.compare(n.size() - 7, 7, ".puddle") != 0)
+        return false;
+    return std::all_of(n.begin(), n.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'; });
+}
+
+std::string query(const std::string &target, const std::string &name)
+{
+    size_t at = target.find('?');
+    while (at != std::string::npos) {
+        size_t end = target.find('&', at + 1);
+        std::string part = target.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+        if (part.compare(0, name.size() + 1, name + "=") == 0)
+            return part.substr(name.size() + 1);
+        at = end;
+    }
+    return "";
+}
+
+bool number(const std::string &s, uint64_t *out)
+{
+    if (s.empty() || s.size() > 18 || !std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return false;
+    *out = strtoull(s.c_str(), nullptr, 10);
+    return true;
+}
+
+/* newest first by name within a device, which carries the time it was made */
+std::vector<std::pair<std::string, uint64_t>> kept(const std::string &dir)
+{
+    std::vector<std::pair<std::string, uint64_t>> out;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::string n = it->path().filename().string();
+        std::error_code e;
+        if (backup_name(n))
+            out.emplace_back(n, (uint64_t)it->file_size(e));
+    }
+    std::sort(out.rbegin(), out.rend());
+    return out;
+}
+
+} // namespace
+
+bool Node::recovery_key(const std::string &kid, unsigned char pub[32])
+{
+    Owner o = owner(st_);
+    std::vector<Key> keys;
+    Key enc;
+    uint64_t seq;
+    if (!cfg_.roles.store || o.id.empty() || !puddle_bucket_take(strangers_, puddle_mono_ms()) ||
+        !puddle::pool::chain_keys(o.chain, o.id, &keys, &enc, &seq) || !named(keys.back(), kid))
+        return false;
+    memcpy(pub, keys.back().data(), 32);
+    return true;
+}
+
+void Node::drop_backups()
+{
+    std::lock_guard<std::mutex> hold(backups_mu_);
+    std::error_code ec;
+    std::filesystem::remove_all(dir_ + "/backups", ec);
+}
+
+Answer Node::backups(const Request &req, const std::string &what, bool readonly)
+{
+    Answer a;
+    if (!cfg_.roles.store)
+        return a;
+    std::lock_guard<std::mutex> hold(backups_mu_);
+    const std::string dir = dir_ + "/backups";
+    std::error_code ec;
+    if (std::filesystem::create_directories(dir, ec))
+        std::filesystem::permissions(dir, std::filesystem::perms::owner_all, ec);
+    const bool get = req.method == "GET";
+    if (get && what == "backups") {
+        a.status = 200;
+        a.body = "{\"backups\":[";
+        for (const auto &[n, size] : kept(dir))
+            a.body += (a.body.back() == '[' ? "" : ",") + ("{\"name\":\"" + n + "\",\"size\":" + std::to_string(size) + "}");
+        a.body += "]}";
+        return a;
+    }
+    if (get && what == "backups/get") {
+        std::string name = query(req.target, "name");
+        uint64_t at = 0;
+        if (!backup_name(name) || !number(query(req.target, "at"), &at))
+            return a;
+        FILE *f = fopen((dir + "/" + name).c_str(), "rb");
+        if (!f)
+            return a;
+        a.body.resize(BACKUP_CHUNK);
+        a.body.resize(fseeko(f, (off_t)at, SEEK_SET) == 0 ? fread(a.body.data(), 1, BACKUP_CHUNK, f) : 0);
+        fclose(f);
+        a.status = 200;
+        return a;
+    }
+    if (readonly || get)
+        return a;
+    if (what == "backups/delete") {
+        std::string name;
+        if (!json_get(req.body, "name", &name) || !backup_name(name))
+            a.status = 400;
+        else {
+            std::filesystem::remove(dir + "/" + name, ec);
+            a.status = 200;
+            a.body = "{}";
+        }
+        return a;
+    }
+    if (what != "backups/put")
+        return a;
+    /* a piece at a time, in order: {name, at, total} in the query, the bytes in the body */
+    std::string name = query(req.target, "name");
+    uint64_t at = 0, total = 0;
+    if (!backup_name(name) || !number(query(req.target, "at"), &at) || !number(query(req.target, "total"), &total) ||
+        req.body.size() > BACKUP_CHUNK || at + req.body.size() > total) {
+        a.status = 400;
+        return a;
+    }
+    const std::string part = dir + "/" + name + ".part";
+    uint64_t have = std::filesystem::exists(part, ec) ? (uint64_t)std::filesystem::file_size(part, ec) : 0;
+    if (at == 0 && have) { /* starting over, and any other unfinished one from that device with it */
+        std::filesystem::remove(part, ec);
+        have = 0;
+    }
+    if (at == 0) {
+        const std::string device = name.substr(0, name.find('.') + 1);
+        for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::string n = it->path().filename().string();
+            std::error_code e;
+            if (n.compare(0, device.size(), device) == 0 && n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0)
+                std::filesystem::remove(it->path(), e);
+        }
+    }
+    if (at != have) {
+        a.status = 409;
+        a.body = "{\"have\":" + std::to_string(have) + "}";
+        return a;
+    }
+    FILE *f = fopen(part.c_str(), "ab");
+    bool ok = f && fwrite(req.body.data(), 1, req.body.size(), f) == req.body.size();
+    ok = (!f || fclose(f) == 0) && ok;
+    if (!ok) {
+        a.status = 507;
+        return a;
+    }
+    if (at + req.body.size() == total) {
+        std::filesystem::rename(part, dir + "/" + name, ec);
+        if (ec) {
+            a.status = 500;
+            return a;
+        }
+        /* keep the newest few from each device */
+        std::map<std::string, unsigned> seen;
+        for (const auto &[n, size] : kept(dir))
+            if (cfg_.store_keep && ++seen[n.substr(0, n.find('.'))] > cfg_.store_keep)
+                std::filesystem::remove(dir + "/" + n, ec);
+    }
+    a.status = 200;
+    a.body = "{}";
+    return a;
+}
+
+} // namespace levee::node

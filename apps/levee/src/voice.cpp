@@ -2,7 +2,7 @@
 
 #include "base/log.h"
 
-#ifdef LAGOON_HAVE_VOICE
+#ifdef LEVEE_HAVE_VOICE
 #include <puddle_sfu.hpp>
 #endif
 
@@ -15,9 +15,9 @@ using puddle::pool::json_get_raw;
 using puddle::pool::json_str;
 using puddle::pool::Peer;
 
-namespace lagoon {
+namespace levee::node {
 
-#ifndef LAGOON_HAVE_VOICE
+#ifndef LEVEE_HAVE_VOICE
 
 struct Voice::Impl {};
 Voice::Voice(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -169,4 +169,4 @@ void Voice::tick()
 
 #endif
 
-} // namespace lagoon
+} // namespace levee::node

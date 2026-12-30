@@ -7,6 +7,7 @@
 #include "core/config.h"
 #include "core/auth.h"
 #include "core/backup.h"
+#include "service/levee_backup.h"
 #include "core/identity.h"
 #include "core/keyring.h"
 #include "core/phrase.h"
@@ -92,7 +93,8 @@ static void usage(FILE *out)
             "           your identity\n"
             "  --restore --from FILE\n"
             "           bring your Puddle back here, asking for your recovery phrase. FILE is a backup (from\n"
-            "           --backup, or Puddle's Settings), which brings back everything; or a copy of your chain\n"
+            "           --backup, or Puddle's Settings), which brings back everything; the levee:// link of a\n"
+            "           Levee that keeps your backups (all you need besides your phrase); or a copy of your chain\n"
             "           (identity/chain.jsonl, not secret), which brings back only your identity, and needs your\n"
             "           LATEST phrase. (--chain FILE is the same as --from FILE.)\n"
             "  --levee  whether this Puddle is behind a Levee (docs/levee.md): its address, and whether it is\n"
@@ -928,7 +930,7 @@ static int write_backup(const puddle_config *cfg, const char *path)
 }
 
 /* Bring a whole Puddle back here from a backup, with the phrase that sealed it. */
-static int restore_backup(const puddle_config *cfg, const char *path)
+static int restore_backup(const puddle_config *cfg, const char *path, const char *known_phrase = NULL)
 {
     char err[512];
     puddle_backup_info info;
@@ -945,7 +947,9 @@ static int restore_backup(const puddle_config *cfg, const char *path)
         return 1;
     }
     char phrase[128];
-    if (read_secret("Your recovery phrase (the one you had when this backup was made): ", phrase, sizeof phrase) != 0) {
+    if (known_phrase)
+        snprintf(phrase, sizeof phrase, "%s", known_phrase);
+    else if (read_secret("Your recovery phrase (the one you had when this backup was made): ", phrase, sizeof phrase) != 0) {
         fprintf(stderr, "puddled: no phrase given.\n");
         return 1;
     }
@@ -964,6 +968,33 @@ static int restore_backup(const puddle_config *cfg, const char *path)
     return 0;
 }
 
+/* Fetch the newest backup a Levee keeps for us, and restore it: the phrase and the Levee's link are all it takes. */
+static int restore_from_levee(const puddle_config *cfg, const char *link)
+{
+    if (!puddle_console_interactive()) {
+        fprintf(stderr, "puddled: --restore needs a terminal: it asks for your recovery phrase.\n");
+        return 1;
+    }
+    if (puddle_identity_exists(cfg->data_dir)) {
+        fprintf(stderr, "puddled: there is already an identity in %s, and it is not overwritten.\n", cfg->data_dir);
+        return 1;
+    }
+    char phrase[128], err[512] = "", path[PUDDLE_PATH_MAX];
+    if (read_secret("Your LATEST recovery phrase: ", phrase, sizeof phrase) != 0) {
+        fprintf(stderr, "puddled: no phrase given.\n");
+        return 1;
+    }
+    snprintf(path, sizeof path, "%s.from-levee.puddle", cfg->data_dir);
+    int rc = 1;
+    if (puddle_levee_backup_fetch(link, phrase, path, err, sizeof err) != 0)
+        fprintf(stderr, "puddled: %s\n", err);
+    else
+        rc = restore_backup(cfg, path, phrase);
+    memset(phrase, 0, sizeof phrase);
+    remove(path);
+    return rc;
+}
+
 /* Rebuild the identity here from the latest recovery phrase and a copy of the chain, or everything from a backup. */
 static int restore_identity(const puddle_config *cfg, const char *chain_path)
 {
@@ -973,6 +1004,8 @@ static int restore_identity(const puddle_config *cfg, const char *chain_path)
                         "not secret; keep one somewhere safe). Without either, a friend's Puddle can give you your chain.\n");
         return 2;
     }
+    if (strncmp(chain_path, "levee://", 8) == 0 || strncmp(chain_path, "lagoon://", 9) == 0)
+        return restore_from_levee(cfg, chain_path);
     if (puddle_backup_is(chain_path))
         return restore_backup(cfg, chain_path);
     if (!puddle_console_interactive()) {

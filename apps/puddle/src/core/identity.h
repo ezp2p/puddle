@@ -140,6 +140,8 @@ typedef struct {
     unsigned char roll_pub[32];
 } puddle_phrase_keys;
 int puddle_identity_keys_from_phrase(const char *phrase, puddle_phrase_keys *out);
+/* The signing key's seed a phrase gives: for proving who we are when the phrase is all we have (service/levee_backup.h). */
+int puddle_identity_sign_seed(const char *phrase, unsigned char seed[32]);
 
 /* ---- other people's identities ---- */
 

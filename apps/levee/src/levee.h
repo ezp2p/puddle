@@ -61,6 +61,9 @@ public:
     void stop();
 
     void set_turn(Turn *t) { turn_ = t; }
+    /* a new join link, for the Puddle that owns this Levee to have it relay (replacing whoever is joined); "" if it can't.
+     * `node` is appended: the rest of what a Puddle binds with. */
+    std::string relay_link();
 
     static drogon::HttpResponsePtr not_found();
 

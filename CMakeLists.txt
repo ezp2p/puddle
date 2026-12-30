@@ -8,14 +8,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(EZP2P_APPS "puddle;pond;levee;lagoon" CACHE STRING "Programs to build")
+set(EZP2P_APPS "puddle;pond;levee" CACHE STRING "Programs to build")
 option(EZP2P_BUILD_TESTS "Build the tests" ON)
 option(EZP2P_VOICE "Calls and voice, with libdatachannel" ON)
 set(EZP2P_LIBS ${CMAKE_CURRENT_SOURCE_DIR}/libs)
 
-# Lagoon is built on Puddle's layers, and Pond's and Levee's end-to-end tests run a puddled.
+# Pond's and Levee's tests run a puddled and Puddle's layers.
 set(_apps ${EZP2P_APPS})
-if("lagoon" IN_LIST _apps OR EZP2P_BUILD_TESTS)
+if(EZP2P_BUILD_TESTS)
   list(APPEND _apps puddle)
   list(REMOVE_DUPLICATES _apps)
 endif()
@@ -41,7 +41,7 @@ if(EZP2P_BUILD_TESTS AND "puddle" IN_LIST EZP2P_APPS)
 endif()
 
 # puddle goes first: the others use its targets
-foreach(app puddle pond levee lagoon)
+foreach(app puddle pond levee)
   if(app IN_LIST _apps)
     add_subdirectory(apps/${app})
   endif()
