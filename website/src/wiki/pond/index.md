@@ -15,4 +15,4 @@ A [Pond]({{ '/pond/' | relative_url }}) is a community server that people join f
 - [Design]({{ '/wiki/pond/design/' | relative_url }}): how a Pond works, with direct messages, voice channels, and the
   protocol it speaks.
 
-The routes are in the [pond repository](https://github.com/ezp2p/pond/tree/dev) (`api/pond.yaml`).
+The routes are in the [repository](https://github.com/ezp2p/puddle/tree/dev/apps/pond) (`apps/pond/api/pond.yaml`).

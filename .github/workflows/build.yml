@@ -5,8 +5,8 @@ name: build
 #   a push to dev         the "dev-build" prerelease is replaced with this commit's downloads (one link to hand friends)
 #   a tag like 0.3.0      a release of that version (a tag with a "-", such as 0.3.0-rc.1, a prerelease)
 # Downloads: the desktop app for Linux (AppImage, and Debian, Fedora and Arch packages), macOS (arm64 and Intel) and
-# Windows; puddled alone for Linux servers. ezp2p/packages serves the distribution packages of the dev build and of the
-# newest release as apt, dnf and pacman repositories.
+# Windows; puddled alone for Linux servers. The Pages workflow serves the distribution packages of the dev build and of
+# the newest release as apt, dnf and pacman repositories.
 
 on:
   push:
@@ -29,6 +29,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/puddle   # Puddle is built by itself, with the libs/ beside it
     strategy:
       fail-fast: false
       matrix:
@@ -42,8 +45,6 @@ jobs:
           - { name: desktop-macos-intel, os: macos-15-intel,   kind: desktop }
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: true
 
       - name: Version
         run: |
@@ -172,7 +173,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: out/*
+          path: apps/puddle/out/*
           if-no-files-found: error
 
   # Linux distribution packages, each built in a container of that distribution (scripts/package-linux.sh)
@@ -193,15 +194,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          submodules: true
           fetch-depth: 0   # the dev version counts commits, and starts from the newest tag
 
       - name: Build the package
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then V="$(scripts/package-version.sh "${{ github.ref_name }}")"
-          else V="$(scripts/package-version.sh)"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then V="$(apps/puddle/scripts/package-version.sh "${{ github.ref_name }}")"
+          else V="$(apps/puddle/scripts/package-version.sh)"; fi
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" -e VERSION="$V" ${{ matrix.image }} \
-            /src/scripts/package-linux.sh /out
+            /src/apps/puddle/scripts/package-linux.sh /out
 
       - uses: actions/upload-artifact@v4
         with:
@@ -216,10 +216,9 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+        working-directory: apps/puddle
     steps:
       - uses: actions/checkout@v5
-        with:
-          submodules: true
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -240,7 +239,7 @@ jobs:
         uses: actions/cache@v4
         id: ldc
         with:
-          path: deps
+          path: apps/puddle/deps
           key: ldc-${{ env.LIBDATACHANNEL }}-windows-ucrt64-2
 
       - name: Build libdatachannel
@@ -277,17 +276,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
-          path: out/*
+          path: apps/puddle/out/*
           if-no-files-found: error
 
   # Android: the APK, signed with a throwaway debug key, so it is kept as a build artifact and left out of releases.
   android:
     name: android-arm64
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/puddle
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -321,7 +322,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android-arm64
-          path: out/*.apk
+          path: apps/puddle/out/*.apk
           if-no-files-found: error
 
   release:
@@ -385,9 +386,20 @@ jobs:
           - **Windows**: \`Puddle-…-windows-x64.zip\`. Unzip it anywhere and run \`Puddle.exe\`. Windows may say it "protected your PC": *More info* → *Run anyway* (the build isn't signed).
           - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (it isn't notarized).
           - **Linux**: \`Puddle-…-linux-x86_64.AppImage\`. \`chmod +x\` it and run it.
-          - **Debian 13, Fedora, Arch**: a \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\`, or add the [repository](https://github.com/ezp2p/packages#readme) to get updates.
+          - **Debian 13, Fedora, Arch**: a \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\`, or add the [repository](https://www.ezp2p.org/wiki/puddle/releases/#linux-package-repositories) to get updates.
           - **Linux servers**: \`puddled-…\` is the Puddle without a window (\`puddled.service\` inside runs it under systemd --user).
           EOF
           gh release delete "$BUILD" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create "$BUILD" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "$TITLE ($SHORT)" --notes-file ../notes.md *
+
+  # the package repositories are part of the website: publish it again with what was just released
+  pages:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

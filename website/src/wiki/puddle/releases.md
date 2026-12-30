@@ -53,11 +53,58 @@ How each is made:
 
 Every desktop build stops if CMake did not find libdatachannel, rather than publishing an app without calls.
 
-## Repositories
+## Linux package repositories
 
-[`ezp2p/packages`](https://github.com/ezp2p/packages#readme) serves the distribution packages as apt, dnf and pacman
-repositories, so that a system's own updates keep Puddle current. It has two channels: `main` (the newest release) and
-`dev` (the dev build).
+The website serves the distribution packages as apt, dnf and pacman repositories, so that a system's own updates keep
+Puddle current. There are two channels: `main` (the newest release; empty until there is one) and `dev` (the dev build).
+Add one of them. The `pages` workflow makes them from this repository's releases.
+
+**Debian 13** (amd64, arm64):
+
+```sh
+channel=dev   # or main
+sudo curl -fsSLo /etc/apt/keyrings/ezp2p.asc https://www.ezp2p.org/packages/ezp2p.asc
+echo "deb [signed-by=/etc/apt/keyrings/ezp2p.asc] https://www.ezp2p.org/packages/$channel/debian trixie main" |
+  sudo tee /etc/apt/sources.list.d/ezp2p.list
+sudo apt update && sudo apt install puddle
+```
+
+**Fedora 44 and 45** (x86_64, aarch64):
+
+```sh
+channel=dev   # or main
+sudo tee /etc/yum.repos.d/ezp2p.repo <<END
+[ezp2p-$channel]
+name=ezp2p $channel
+baseurl=https://www.ezp2p.org/packages/$channel/fedora/\$releasever/\$basearch
+gpgkey=https://www.ezp2p.org/packages/ezp2p.asc
+gpgcheck=1
+repo_gpgcheck=1
+END
+sudo dnf install puddle
+```
+
+**Arch Linux** (x86_64):
+
+```sh
+curl -fsSLo ezp2p.asc https://www.ezp2p.org/packages/ezp2p.asc
+sudo pacman-key --add ezp2p.asc
+sudo pacman-key --lsign-key "$(gpg --show-keys --with-colons ezp2p.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+```
+
+Then add one of these to the end of `/etc/pacman.conf`, and `sudo pacman -Sy puddle`:
+
+```ini
+# main
+[ezp2p]
+Server = https://www.ezp2p.org/packages/main/arch/$arch
+```
+
+```ini
+# dev
+[ezp2p-dev]
+Server = https://www.ezp2p.org/packages/dev/arch/$arch
+```
 
 ## Not yet
 

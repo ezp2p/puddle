@@ -21,12 +21,12 @@ It needs MariaDB beside it; `compose.yaml` runs the two.
 
 ## Quick start
 
-`compose.yaml` and `.env.example` in the repository are all it takes, without the rest of the checkout:
+`compose.yaml` and `.env.example` in `apps/pond` are all it takes, without the rest of the checkout:
 
 ```sh
 mkdir pond && cd pond
-curl -fsSLO https://raw.githubusercontent.com/ezp2p/pond/main/compose.yaml
-curl -fsSL https://raw.githubusercontent.com/ezp2p/pond/main/.env.example -o .env
+curl -fsSLO https://raw.githubusercontent.com/ezp2p/puddle/dev/apps/pond/compose.yaml
+curl -fsSL https://raw.githubusercontent.com/ezp2p/puddle/dev/apps/pond/.env.example -o .env
 $EDITOR .env                       # the address, the name, a database password; POND_IMAGE=…:dev for the newest build
 docker compose up -d
 docker exec pond pondctl invite create --uses 10 --expires 7d   # prints the pond://… link to give out

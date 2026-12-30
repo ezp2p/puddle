@@ -206,7 +206,7 @@ sections:
       - term: Puddle Protocol
         definition: >-
           The written rules every ezp2p program follows when talking to another, so each can be built and upgraded
-          on its own. [Read it on GitHub](https://github.com/ezp2p/protocol).
+          on its own. [Read it](/wiki/protocol/).
         spec: 00-overview
       - term: The 404 rule
         aka: [Strangers learn nothing]

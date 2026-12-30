@@ -10,7 +10,8 @@ dir=${POND_DEV_DIR:-/tmp/pond-dev}
 db_port=8901
 
 [ "${1:-}" = --reset ] && rm -rf "$dir"
-[ -x build/pondd ] || scripts/build.sh
+bin=../../build/pond/apps/pond
+[ -x "$bin/pondd" ] || ../../scripts/build.sh pond
 
 fresh=0
 if [ ! -d "$dir/db" ]; then
@@ -38,10 +39,10 @@ YAML
 
 if [ $fresh = 1 ]; then
   mariadb --no-defaults -h 127.0.0.1 -P $db_port -u root -e "CREATE DATABASE pond"
-  build/pondctl -c "$dir/pond.yaml" init "Dev Pond"
-  build/pondctl -c "$dir/pond.yaml" channel create random --topic "Anything goes"
-  build/pondctl -c "$dir/pond.yaml" invite create 2>/dev/null > "$dir/invite"
+  $bin/pondctl -c "$dir/pond.yaml" init "Dev Pond"
+  $bin/pondctl -c "$dir/pond.yaml" channel create random --topic "Anything goes"
+  $bin/pondctl -c "$dir/pond.yaml" invite create 2>/dev/null > "$dir/invite"
 fi
 echo "Invite: $(cat "$dir/invite")"
-echo "Admin:  build/pondctl -c $dir/pond.yaml <command>"
-build/pondd -c "$dir/pond.yaml"
+echo "Admin:  $bin/pondctl -c $dir/pond.yaml <command>"
+"$bin/pondd" -c "$dir/pond.yaml"

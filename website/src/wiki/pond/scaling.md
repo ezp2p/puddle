@@ -30,7 +30,7 @@ Several Ponds may use one Redis: each keeps its keys under its own id.
 
 ## On Kubernetes
 
-[`dist/kubernetes`](https://github.com/ezp2p/pond/tree/dev/dist/kubernetes) in the Pond's repository has `pond.yaml`
+[`apps/pond/dist/kubernetes`](https://github.com/ezp2p/puddle/tree/dev/apps/pond/dist/kubernetes) in the repository has `pond.yaml`
 (the Pond, Valkey, MariaDB and the autoscaler) and `voice-server.yaml`. Set the address, the name, the database password
 and a ReadWriteMany storage class, then:
 

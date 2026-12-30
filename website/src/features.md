@@ -155,7 +155,7 @@ groups:
     features:
       - name: Design
         status: idea
-        notes: "Early notes in [part 07 of the Puddle Protocol](https://github.com/ezp2p/protocol/blob/master/spec/07-drip.md)."
+        notes: "Early notes in [part 07 of the Puddle Protocol](/wiki/protocol/drip/)."
       - name: Hosting your own feed
         status: idea
         notes: Posting creates posts on your own device.

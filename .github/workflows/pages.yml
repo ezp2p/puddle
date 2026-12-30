@@ -1,0 +1,77 @@
+name: pages
+
+# www.ezp2p.org on GitHub Pages (Settings > Pages > Source: GitHub Actions): the website in website/src, rendered with
+# Lanyon (github.com/lanyonssg/lanyon), and the apt, dnf and pacman repositories under /packages, made from this
+# repository's releases. Built on pull requests; published from dev, and again after build.yml publishes something.
+
+on:
+  push:
+    branches: [dev]
+    paths: ['website/**', 'scripts/packages/**', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['website/**', 'scripts/packages/**', '.github/workflows/pages.yml']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LANYON: 0.0.6
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Website
+        run: |
+          set -o pipefail
+          pip install "git+https://github.com/lanyonssg/lanyon@$LANYON"
+          lanyon -i website/src -o site | tee lanyon.log
+          # Lanyon carries on past a page it can't render: don't publish that
+          if grep -q '^WARNING' lanyon.log; then exit 1; fi
+          website/scripts/check-links.py site
+          cp website/CNAME site/
+
+      - name: Linux package repositories
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+        run: |
+          if [ -z "$PACKAGE_SIGNING_KEY" ]; then
+            echo "::warning::No PACKAGE_SIGNING_KEY secret: no package repositories (run scripts/packages/signing-key.sh)"
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils createrepo-c rpm pacman-package-manager makepkg libarchive-tools
+          scripts/packages/fetch.sh in
+          scripts/packages/build-repos.sh in/main in/dev site/packages
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

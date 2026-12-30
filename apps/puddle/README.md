@@ -102,7 +102,7 @@ its video is H.264 with OpenH264.
 ## Getting Started
 
 Getting started is as simple as downloading the app from [our releases][releases-url] and running it: Windows, macOS
-and Linux (an AppImage, or packages for Debian, Fedora and Arch with a [repository](https://github.com/ezp2p/packages#readme) that keeps them up to date), or `puddled` alone for a server. The newest build of `dev`, untested beyond the automated tests,
+and Linux (an AppImage, or packages for Debian, Fedora and Arch with a [repository](https://www.ezp2p.org/wiki/puddle/releases/#linux-package-repositories) that keeps them up to date), or `puddled` alone for a server. The newest build of `dev`, untested beyond the automated tests,
 is always at [dev-build](https://github.com/ezp2p/puddle/releases/tag/dev-build). See [Builds and releases](https://www.ezp2p.org/wiki/puddle/releases/).
 
 You can preconfigure with the configuration file.
@@ -194,7 +194,7 @@ Just create Github issues.
 [issues-shield]: https://img.shields.io/github/issues/ezp2p/puddle.svg?style=for-the-badge
 [issues-url]: https://github.com/ezp2p/puddle/issues
 [license-shield]: https://img.shields.io/github/license/ezp2p/puddle.svg?style=for-the-badge
-[license-url]: https://github.com/ezp2p/puddle/blob/main/LICENSE.txt
+[license-url]: https://github.com/ezp2p/puddle/blob/dev/LICENSE.txt
 [product-screenshot]: images/logo.svg
 [C-lang]: https://img.shields.io/badge/C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
 [C-url]: https://en.cppreference.com/w/cpp/20

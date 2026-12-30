@@ -155,7 +155,7 @@ digits the app shows match the ones in the terminal before you accept.
   your chats.
 
 The full Docker guide, with `docker run` and what's in the volume, is
-[docs/docker.md](https://github.com/ezp2p/puddle/blob/dev/docs/docker.md).
+[Puddle in Docker](/wiki/puddle/docker/).
 
 ## Can't open a port? Use a Levee
 

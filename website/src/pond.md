@@ -114,4 +114,4 @@ Pond works and is ready to test: text and voice channels, roles and permissions,
 - [Install a Pond]({{ '/wiki/pond/installation/' | relative_url }})
 - [Pond ports]({{ '/wiki/pond/ports/' | relative_url }})
 - [Pond wiki]({{ '/wiki/pond/' | relative_url }})
-- [Source on GitHub](https://github.com/ezp2p/pond)
+- [Source on GitHub](https://github.com/ezp2p/puddle/tree/dev/apps/pond)

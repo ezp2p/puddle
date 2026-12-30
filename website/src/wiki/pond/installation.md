@@ -110,7 +110,7 @@ docker exec pond pondctl info
   out with `docker cp pond:/data/pond.yaml .`, edit it, copy it back, and `docker restart pond`.
 
 Running behind a reverse proxy, or against a MariaDB you already have, is in
-[docs/docker.md](https://github.com/ezp2p/pond/blob/dev/docs/docker.md).
+[Pond in Docker](/wiki/pond/docker/).
 
 ## Manual installation
 
@@ -127,8 +127,8 @@ apt install mariadb-server libmariadb-dev libssl-dev libhiredis-dev libjsoncpp-d
 # macOS
 brew install mariadb openssl hiredis jsoncpp yaml-cpp
 
-git clone -b dev --recurse-submodules https://github.com/ezp2p/pond.git && cd pond
-scripts/build.sh      # builds and runs the tests
+git clone -b dev https://github.com/ezp2p/puddle.git && cd puddle
+scripts/build.sh pond      # builds build/pond/apps/pond/pondd and pondctl, and runs the tests
 ```
 
 ### Set up
@@ -142,7 +142,7 @@ mariadb -e "CREATE DATABASE pond; CREATE USER pond@localhost IDENTIFIED BY 'secr
 Copy the example config and edit it:
 
 ```sh
-cp pond.yaml.example pond.yaml
+cp apps/pond/pond.yaml.example pond.yaml
 ```
 
 The settings that matter first:
@@ -164,14 +164,14 @@ database:
 Then initialise the Pond, which makes its key, its tables and `#general`:
 
 ```sh
-build/pondctl init "My Pond"
+build/pond/apps/pond/pondctl init "My Pond"
 ```
 
 ### Run and invite
 
 ```sh
-build/pondd
-build/pondctl invite create --uses 10 --expires 7d
+build/pond/apps/pond/pondd
+build/pond/apps/pond/pondctl invite create --uses 10 --expires 7d
 ```
 
 ### Trying it out

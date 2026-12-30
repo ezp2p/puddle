@@ -52,6 +52,6 @@ Drip reuses what Puddle already does well:
 
 ## Follow along
 
-- The early protocol notes are [part 07 of the Puddle Protocol](https://github.com/ezp2p/protocol/blob/master/spec/07-drip.md).
+- The early protocol notes are [part 07 of the Puddle Protocol](/wiki/protocol/drip/).
 - The code will live at [ezp2p/drip](https://github.com/ezp2p/drip).
 - The [roadmap]({{ '/features/' | relative_url }}#drip) will show progress once work starts.

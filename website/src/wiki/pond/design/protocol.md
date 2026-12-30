@@ -5,11 +5,11 @@ nav_order: 30
 
 *Moved here from `ezp2p/pond/docs/protocol.md` on 2026-11-25.*
 
-The wire every ezp2p program speaks is specified in **`ezp2p/protocol`**, a submodule here at `third_party/protocol`.
+The wire every ezp2p program speaks is specified by the [Puddle Protocol](/wiki/protocol/).
 This file says which parts a Pond implements, and what the protocol now asks of it. Since 2026-11-21 the bytes themselves
-(ids, chains, request signatures, receipts, sealing) come from its library, **libpuddle-proto** (`third_party/protocol/lib`),
+(ids, chains, request signatures, receipts, sealing) come from its library, **libpuddle-proto** (`libs/proto`),
 which Puddle and Levee use too; `src/encoding.cpp`, `identity.cpp`, `reqsig.cpp` and `seal.cpp` are the Pond's faces on
-it ([`third_party/protocol/decisions.md`](/wiki/decisions/protocol/)).
+it ([decisions](/wiki/decisions/protocol/)).
 
 | Protocol part | Pond | Where |
 |---|---|---|

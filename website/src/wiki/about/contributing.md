@@ -22,14 +22,15 @@ being asked. To change one, open an issue labelled `needs decision`.
 
 - ezp2p is meant to be the easiest self-hosted chat to run, for technical and non-technical people. Weigh every design
   against that.
-- Puddle and Levee come first. Nimbus is an optional blind backup and not a focus.
+- Puddle and Levee come first. A Levee can also seed Pools, carry voice and keep backups; there is no separate
+  program for those.
 - Every device is a whole Puddle, with full or partial history. There is no master, home server, or client/server split
   between your own devices. The thin phone client still exists and is to be removed
   ([puddle#193](https://github.com/ezp2p/puddle/issues/193)).
 - A Levee is required when NAT traversal isn't possible, as on most phones. Check for that, not for which platform it
   is. When a Levee is in use, it is always used: all of that Puddle's communication goes through it, even where a
   direct path would work.
-- A Levee and a Nimbus are blind: they can't read what they carry or keep.
+- A Levee is blind: it can't read what it carries or keeps.
 - Connections are HTTPS with self-signed certificates. Nothing relies on public certificate authorities or host names.
   A Puddle states its own public address. Don't design around IPv6.
 - Everything is encrypted on the wire and at rest.
@@ -45,22 +46,21 @@ being asked. To change one, open an issue labelled `needs decision`.
 ## Before you start
 
 - Read the [decisions](https://www.ezp2p.org/wiki/decisions/). Where two disagree, the newer one wins.
-- Use the project's words as the [terminology](https://www.ezp2p.org/terminology/) page and Puddle's `CLAUDE.md` define them. If a term is
+- Use the project's words as the [terminology](https://www.ezp2p.org/terminology/) page and `apps/puddle/CLAUDE.md` define them. If a term is
   ambiguous, ask.
 - Work is tracked as issues. Don't settle a `needs decision` issue yourself.
+- Everything is in one repository, [`ezp2p/puddle`](https://github.com/ezp2p/puddle), and so are the issues.
 - Read `dev`, not `master`: `master` is often far behind.
 
 ## Making a change
 
 - Branch from `dev` and open a pull request into `dev`. `master` takes only `dev` or `hotpatch/*`.
-- One pull request per repository for one piece of work. Don't stack them. If they depend on each other, say which
-  merges first; the protocol usually does.
-- A wire change changes the wiki's [protocol](https://www.ezp2p.org/wiki/protocol/) page, the library and a test vector in `ezp2p/protocol`,
-  and only then the programs.
+- One pull request for one piece of work, changing every program it touches. Don't stack them.
+- A wire change changes the wiki's [protocol](https://www.ezp2p.org/wiki/protocol/) page, `libs/proto` and a test
+  vector in `libs/vectors` along with the programs.
 - When you change how something is designed, installed or used, update the wiki in the same piece of work, and add any
   decision to [Decisions](https://www.ezp2p.org/wiki/decisions/).
-- A feature spanning repositories has its parent issue where the behaviour lives, with a sub-issue in each other one.
 - Stay within the task. File an issue for what else you find.
 - If a question comes up that doesn't block you, file it as an issue and carry on.
-- Run the tests (`scripts/build.sh` in Puddle and Pond; each README has the rest). Read the output: not every test runs
+- Run the tests (`scripts/build.sh`; each README has the rest). Read the output: not every test runs
   in CI.

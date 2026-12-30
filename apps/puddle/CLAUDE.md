@@ -17,12 +17,12 @@ Use these terms the way the owner does, in code, docs and conversation.
   owner has several (work, friends, family) and chooses which one each place sees: a DM, a group, later a
   Pond. Nothing is shown where none was chosen. One YAML file each in `profiles/` beside `puddle.yaml` (`docs/profiles.md`).
 - **Pond**: a Discord-style community server (channels, many members). Runs as its own daemon on
-  a different code base (`../pond`, MariaDB); it is not a Puddle. A Puddle joins one with a `pond://` invite and follows it
+  its own (`../pond`, MariaDB); it is not a Puddle. A Puddle joins one with a `pond://` invite and follows it
   (`docs/ponds.md`); the app talks only to its own Puddle. Text channels, with files, so far.
 - **Pool**: a Pond without a server (ezp2p/puddle#52): channels held and synced by its members' Puddles. An **Auth Puddle**
   administers it; a **seeder** is a member who opted in to keep its content and serve it (only seeders show an address); a
-  **pool node** is a daemon that only seeds (not written yet; it holds no Pool keys). Wiki: `protocol/pools`.
-- **Levee**: a relay a Puddle can sit behind (`ezp2p/levee`; the Puddle's side is the wiki's `puddle/design/levee`). It runs on a server with a public
+  **pool node** is a Levee that seeds it (it holds no Pool keys). Wiki: `protocol/pools`.
+- **Levee**: a relay a Puddle can sit behind (`../levee`; the Puddle's side is the wiki's `puddle/design/levee`). It runs on a server with a public
   address; the Puddle connects out to it, needs no open ports, and sends and receives everything through it. It holds
   what arrives while the Puddle is offline, and decrypts and signs nothing. Not a normal user service: a headless daemon
   with no GUI, for someone reasonably competent to run. Built (Levee 1).
@@ -55,8 +55,8 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
 
 - Changing a format (the data folder, a Pool's record or events, the Pool routes, the Pond database or protocol) means: a
   way up from every earlier version, and a line in the table on that wiki page.
-- The data folder: `storage/migrate.h`. Pools: the protocol repository's `common/tests/fixtures/` holds data earlier builds
-  wrote, which its `pool_test` must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its
+- The data folder: `storage/migrate.h`. Pools: `libs/common/tests/fixtures/` holds data earlier builds
+  wrote (under `libs/common/tests/fixtures/`), which `pool_test` must read the same; add one for a new format and never rewrite one. Pond: `migrate` in its
   `db.cpp`.
 - Events and Pool records are never rewritten (they are signed): new code reads old ones, and an event of a kind a build
   doesn't know is kept and passed on.
@@ -71,31 +71,27 @@ goes on working in the same Pools and Ponds as those still on it (the wiki's `pu
   finishing the layering is at the end of the wiki's `puddle/design/cpp-port`
 - `pool/` (events, one Pool's state and logs, gossip and sync), `base/`, most of `platform/` and `storage/`, and the server
   and request halves of `http/` are not in
-  `src/`: they are the protocol repository's `third_party/protocol/common`, shared with Lagoon. Includes read the same
-  (`"pool/peer.hpp"`). Change them there first, then move the submodule. `federation/pools.cpp` puts Pools on the wire,
-  `api/pools.cpp` is the owner's
+  `src/`: they are `libs/common`, shared with Levee. Includes read the same (`"pool/peer.hpp"`).
+  `federation/pools.cpp` puts Pools on the wire, `api/pools.cpp` is the owner's
 - `src/service/`: `puddled`, the headless Puddle
 - `src/gui/`: `Puddle`, the desktop app (Qt Quick): `app/` is the C++ behind the window, `qml/` the screens by topic, `qml/theme/Theme.qml` every colour and size; see `src/gui/README.md`
 - `api/openapi.yaml`: API for phone clients and the desktop app. `api/federation.yaml`: streams.
-- **Design docs, decisions and plans are not in this repository.** They live on the website wiki
-  (https://www.ezp2p.org/wiki/), whose source is `ezp2p/website` under `src/wiki/` (a checkout beside this one is
-  `../website/src/wiki/`):
+- **Design docs, decisions and plans are not in this folder.** They live on the website wiki
+  (https://www.ezp2p.org/wiki/), whose source is `website/src/wiki/` at the root of this repository:
   - `puddle/design/`: the design the code follows: `identity`, `streams`, `storage`, `profiles`, `objects`, `groups`,
     `files`, `calls`, `ponds`, `pond-dms`, `levee`, `hardening`, `backup`, `theming`, `protocol`, `cpp-port`, and
     `history` (the old roadmap, phase by phase). `puddle/releases.md` and `puddle/docker.md` sit beside installation.
   - `decisions/`: every question raised and the direction taken. Add to it when something is decided.
-  - `protocol/`: the Puddle Protocol's parts (the code and vectors stay in `ezp2p/protocol`, the submodule
-    `third_party/protocol`). The protocol is what Pond, Levee and phone clients rely on: change the wire there first,
+  - `protocol/`: the Puddle Protocol's parts (the code is `libs/proto`, the vectors `libs/vectors`). The protocol is what Pond, Levee and phone clients rely on: change the wire there first,
     then here.
   - A comment or spec that names `docs/<name>.md` means the wiki page `puddle/design/<name>` (`roadmap.md` is
     `history`, `discuss-later.md` is `decisions/open-questions`), or Pond's design for `design.md`, `dms.md` and `voice.md`.
-  - A change to Puddle that changes its design updates the matching wiki page in a website pull request alongside.
-- **Work still to do** is an issue on the project board (https://github.com/orgs/ezp2p/projects/1). Open questions
-  are issues labelled `needs decision`; don't decide them alone. A feature that also needs Pond or protocol work gets
-  its parent issue where the behaviour lives, with this repository's part as a sub-issue.
-- Build and test: `scripts/build.sh` (after `git submodule update --init`)
-- `third_party/protocol`: the protocol repository as a submodule. Its `common/` is built into Puddle (above); its `lib/` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
-- `.github/workflows/build.yml`: every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them (the Linux distribution packages from `dist/linux/`, served as repositories by `ezp2p/packages`). See the wiki's `puddle/releases`
+  - A change to Puddle that changes its design updates the matching wiki page in the same pull request.
+- **Work still to do** is an issue in `ezp2p/puddle`, on the project board (https://github.com/orgs/ezp2p/projects/1).
+  Open questions are issues labelled `needs decision`; don't decide them alone.
+- Build and test: `scripts/build.sh` in this folder (or the one at the root for every program)
+- `libs/proto` is libpuddle-proto (ids, chains, signatures, receipts, sealing), which `base/encoding.h`, `base/hash.h`, `base/seal.h` and `http/reqsig.h` put Puddle's names on
+- `.github/workflows/build.yml` (at the root): every platform built and tested; a push to `dev` replaces the `dev-build` prerelease, a tag makes a release; `scripts/package-*.sh` package them (the Linux distribution packages from `dist/linux/`, served as repositories under www.ezp2p.org/packages by `pages.yml`). See the wiki's `puddle/releases`
 - `Dockerfile`, `dist/docker-entrypoint.sh`: the `puddled` image, published to ghcr by `.github/workflows/docker.yml` (`:dev` on a push to dev, the version on a release tag); see the wiki's `puddle/docker`. `compose.yaml` (with `.env.example`) is the quick start for running one; `compose.test.yaml` is two Puddles for testing only
 
 ## Branches
