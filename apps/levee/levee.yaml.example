@@ -24,7 +24,7 @@ data_dir: /var/lib/levee
 
 # threads: 2
 
-# What this Levee may do; the owner chooses in Puddle what it does for them. LEVEE_ROLES overrides it.
+# What this Levee may do; the owner chooses in Puddle what it does for them. LEVEE_ROLE_RELAY, _SEED, _VOICE and _STORE (1 or 0) override it.
 #   relay   be the Puddle's public address
 #   seed    keep and serve Pools
 #   voice   carry Pools' voice channels (UDP voice_port)

@@ -166,7 +166,8 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                 return false;
             }
         }
-        /* LEVEE_ROLES and LEVEE_LOCATION win over the file, so a container is given a new role without editing it */
+        /* LEVEE_ROLE_<NAME> and LEVEE_LOCATION win over the file, so a container is given a new role without editing it.
+         * LEVEE_ROLES, the whole list, is what releases before these took: still read, under them */
         std::vector<std::string> names;
         const char *env = getenv("LEVEE_ROLES");
         if (env && *env) {
@@ -206,6 +207,25 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                     return false;
                 }
             }
+        }
+        static const struct {
+            const char *var;
+            bool Roles::*on;
+        } role_vars[] = { { "LEVEE_ROLE_RELAY", &Roles::relay }, { "LEVEE_ROLE_SEED", &Roles::seed },
+                          { "LEVEE_ROLE_VOICE", &Roles::voice }, { "LEVEE_ROLE_STORE", &Roles::store } };
+        for (const auto &r : role_vars) {
+            const char *v = getenv(r.var);
+            if (!v || !*v)
+                continue;
+            if (strcmp(v, "0") != 0 && strcmp(v, "1") != 0) {
+                err = std::string(r.var) + ": 1 (on) or 0 (off)";
+                return false;
+            }
+            c.roles.*r.on = *v == '1';
+        }
+        if (!c.roles.relay && !c.roles.node()) {
+            err = "roles: every one is off; a Levee needs at least one of relay, seed, voice and store";
+            return false;
         }
         if (root["voice_port"] && !unsigned_of(root["voice_port"], "voice_port", 65535, c.voice_port, err))
             return false;

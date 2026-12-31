@@ -15,7 +15,10 @@ On the server, set what the Levee may do (the default is `[relay]` alone), resta
 ```yaml
     environment:
       LEVEE_ADDRESS: 203.0.113.7
-      LEVEE_ROLES: relay,seed,voice,store
+      LEVEE_ROLE_RELAY: 1
+      LEVEE_ROLE_SEED: 1
+      LEVEE_ROLE_VOICE: 1
+      LEVEE_ROLE_STORE: 1
       LEVEE_LOCATION: AU-QLD        # where a voice server says it is
 ```
 

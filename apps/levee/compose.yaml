@@ -14,7 +14,11 @@ services:
       LEVEE_PUBLIC_IP: ${LEVEE_PUBLIC_IP:-}
       LEVEE_JOIN_TOKEN: ${LEVEE_JOIN_TOKEN:-}
       LEVEE_TRUSTED_PROXIES: ${LEVEE_TRUSTED_PROXIES:-}
-      LEVEE_ROLES: ${LEVEE_ROLES:-}          # relay (the default), seed, voice, store
+      LEVEE_ROLE_RELAY: ${LEVEE_ROLE_RELAY:-}    # 1 on, 0 off; unset: as levee.yaml says (on by default)
+      LEVEE_ROLE_SEED: ${LEVEE_ROLE_SEED:-}
+      LEVEE_ROLE_VOICE: ${LEVEE_ROLE_VOICE:-}
+      LEVEE_ROLE_STORE: ${LEVEE_ROLE_STORE:-}
+      LEVEE_ROLES: ${LEVEE_ROLES:-}              # the older list form, still read
       LEVEE_LOCATION: ${LEVEE_LOCATION:-}    # for a voice server, e.g. AU-QLD
       LEVEE_S3_ACCESS_KEY: ${LEVEE_S3_ACCESS_KEY:-}    # for `snapshots.s3` in levee.yaml
       LEVEE_S3_SECRET_KEY: ${LEVEE_S3_SECRET_KEY:-}

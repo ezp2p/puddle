@@ -50,7 +50,7 @@ backups. It uses the protocol's library, **libpuddle-proto** (`libs/proto`), as 
 | `spool.max_mb`, `spool.keep_days` | 1024, 30 | what waits for your Puddle while it is off; the oldest goes first, and what is given up on is said to the sender and your Puddle. `keep_days` may be a fraction (`0.5`: twelve hours) |
 | `files.max_mb`, `files.total_mb`, `files.keep_days` | 100, 4096, 30 | files left for friends |
 | `trusted_proxies` | none | reverse proxies in front (`[127.0.0.1, 172.16.0.0/12]`): a request from one is taken to come from the address its `X-Forwarded-For` names |
-| `roles` | `[relay]` | what it may do: `relay`, `seed`, `voice`, `store` (`LEVEE_ROLES=relay,seed` with Docker) |
+| `roles` | `[relay]` | what it may do: `relay`, `seed`, `voice`, `store` (each also set by `LEVEE_ROLE_RELAY`, `_SEED`, `_VOICE` or `_STORE`: `1` on, `0` off) |
 | `voice_port` | 3479 | voice channels (UDP), with `voice` |
 | `location` | none | where a voice server says it is: a country or state code (`AU-QLD`) |
 | `store.keep` | 3 | backups kept from each device, with `store` |

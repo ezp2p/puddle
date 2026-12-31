@@ -10,7 +10,8 @@
 #   LEVEE_TRUSTED_PROXIES  the reverse proxies in front, whose X-Forwarded-For is believed, space-separated (default: the
 #                      private ranges, where Docker puts a proxy on this host or in another container); "none" for none
 # leveed itself reads these on every start, over what the file says:
-#   LEVEE_ROLES        what it may do: relay (the default), seed, voice, store; comma-separated
+#   LEVEE_ROLE_RELAY, LEVEE_ROLE_SEED, LEVEE_ROLE_VOICE, LEVEE_ROLE_STORE
+#                      what it may do: 1 on, 0 off; unset leaves the file's say (by default only the relay is on)
 #   LEVEE_LOCATION     where a voice server says it is: a country or state code (AU-QLD)
 #   LEVEE_UNLOCK_SECRET, LEVEE_UNLOCK_SECRET_FILE   what unlocks a wrapped levee.key
 # Arguments go to leveed.
