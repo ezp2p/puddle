@@ -1,5 +1,8 @@
 #include "snapshot.h"
 
+#include "http/send.h"
+#include "platform/clock.h"
+
 #include <puddle_proto.h>
 
 #include <openssl/err.h>
@@ -10,7 +13,6 @@
 
 #include <trantor/utils/Logger.h>
 
-#include <netdb.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -181,26 +183,18 @@ struct Reply {
 /* One request on a connection of its own, the server's certificate checked against the system's (or `ca_file`). */
 bool http(const S3Config &s3, const std::string &request, const std::string &body, Reply &out, std::string &err)
 {
-    addrinfo hints{}, *list = nullptr;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(s3.host.c_str(), std::to_string(s3.port).c_str(), &hints, &list) != 0) {
-        err = "cannot find " + s3.host;
+    /* connecting is libpuddle's, as for every other call out: its timeouts, and the addresses it won't dial */
+    const std::string at = (s3.host.find(':') != std::string::npos ? "[" + s3.host + "]" : s3.host) + ":" + std::to_string(s3.port);
+    puddle_address addr;
+    puddle_net_reply why{};
+    if (puddle_address_parse(at.c_str(), &addr) != 0) {
+        err = "not an address: " + at;
         return false;
     }
-    int fd = -1;
-    for (addrinfo *a = list; a && fd < 0; a = a->ai_next) {
-        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        timeval wait{ 120, 0 };
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
-        if (fd >= 0 && connect(fd, a->ai_addr, a->ai_addrlen) != 0) {
-            close(fd);
-            fd = -1;
-        }
-    }
-    freeaddrinfo(list);
-    if (fd < 0) {
-        err = "cannot reach " + s3.host;
+    const puddle_sock fd = puddle_net_dial(&addr, 20, 120, puddle_mono_ms() + 20000, &why);
+    if (fd == PUDDLE_SOCK_NONE) {
+        err = why.reason;
+        puddle_net_reply_free(&why);
         return false;
     }
     SSL_CTX *ctx = nullptr;
@@ -215,7 +209,7 @@ bool http(const S3Config &s3, const std::string &request, const std::string &bod
             ssl = SSL_new(ctx);
             IpNet net;
             const bool numeric = parse_ipnet(s3.host, net);
-            ok = ssl && SSL_set_fd(ssl, fd) == 1 &&
+            ok = ssl && SSL_set_fd(ssl, (int)fd) == 1 &&
                  (numeric ? X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), s3.host.c_str()) == 1
                           : SSL_set1_host(ssl, s3.host.c_str()) == 1 && SSL_set_tlsext_host_name(ssl, s3.host.c_str()) == 1) &&
                  SSL_connect(ssl) == 1;
@@ -226,7 +220,7 @@ bool http(const S3Config &s3, const std::string &request, const std::string &bod
     auto send_all = [&](const std::string &data) {
         for (size_t at = 0; at < data.size();) {
             const size_t n = std::min<size_t>(data.size() - at, 1 << 20);
-            const long did = ssl ? SSL_write(ssl, data.data() + at, (int)n) : send(fd, data.data() + at, n, MSG_NOSIGNAL);
+            const long did = ssl ? SSL_write(ssl, data.data() + at, (int)n) : send((int)fd, data.data() + at, n, MSG_NOSIGNAL);
             if (did <= 0)
                 return false;
             at += (size_t)did;
@@ -238,7 +232,7 @@ bool http(const S3Config &s3, const std::string &request, const std::string &bod
         const bool sent = send_all(request) && send_all(body);
         char buf[16384];
         long n;
-        while ((n = ssl ? SSL_read(ssl, buf, sizeof buf) : recv(fd, buf, sizeof buf, 0)) > 0 && in.size() < (1 << 20))
+        while ((n = ssl ? SSL_read(ssl, buf, sizeof buf) : recv((int)fd, buf, sizeof buf, 0)) > 0 && in.size() < (1 << 20))
             in.append(buf, (size_t)n);
         const size_t end = in.find("\r\n\r\n");
         ok = end != std::string::npos && sscanf(in.c_str(), "HTTP/%*s %d", &out.status) == 1;
@@ -264,7 +258,7 @@ bool http(const S3Config &s3, const std::string &request, const std::string &bod
     }
     SSL_free(ssl);
     SSL_CTX_free(ctx);
-    close(fd);
+    puddle_sock_close(fd);
     ERR_clear_error();
     return ok;
 }

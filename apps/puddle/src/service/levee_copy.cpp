@@ -47,6 +47,40 @@ using pool::json_str;
  *   read whole on every catch-up:  a account day, c chat day, g group, p Pool day, l files list, q Pool files list
  *   fetched when asked for:        m picture slice, f file manifest, k file chunk, r Pool file manifest or chunk */
 
+std::string puddle_copy_seal(const unsigned char hk[PP_HISTORY_KEY_LEN], const std::string &plain)
+{
+    unsigned char salt[PP_BLOB_SALT_LEN], head[PP_BLOB_HEADER_LEN], key[32];
+    if (RAND_bytes(salt, sizeof salt) != 1 || pp_blob_header(salt, head) != 0 || pp_blob_key(hk, salt, key) != 0)
+        return "";
+    std::string out((const char *)head, sizeof head);
+    for (size_t at = 0; at < plain.size(); at += PP_FRAME_MAX) {
+        const size_t n = std::min<size_t>(PP_FRAME_MAX, plain.size() - at), was = out.size();
+        out.resize(was + n + PP_FRAME_OVERHEAD);
+        if (pp_blob_seal_frame(key, nullptr, plain.data() + at, n, (unsigned char *)&out[was]) != 0)
+            return "";
+    }
+    OPENSSL_cleanse(key, sizeof key);
+    return out;
+}
+
+bool puddle_copy_open(const unsigned char hk[PP_HISTORY_KEY_LEN], const std::string &sealed, std::string &plain)
+{
+    unsigned char salt[PP_BLOB_SALT_LEN], key[32];
+    if (sealed.size() < PP_BLOB_HEADER_LEN || pp_blob_header_parse((const unsigned char *)sealed.data(), sealed.size(), salt) != 0 ||
+        pp_blob_key(hk, salt, key) != 0)
+        return false;
+    std::vector<unsigned char> frame(PP_FRAME_MAX);
+    plain.clear();
+    for (size_t at = PP_BLOB_HEADER_LEN; at < sealed.size();) {
+        size_t used = 0, n = 0;
+        if (pp_blob_open_frame(key, (const unsigned char *)sealed.data() + at, sealed.size() - at, &used, frame.data(), &n) != 0)
+            return false;
+        plain.append((const char *)frame.data(), n);
+        at += used;
+    }
+    return true;
+}
+
 namespace {
 
 constexpr size_t PIECE = 384 * 1024; /* of an object, per request */
@@ -154,40 +188,6 @@ std::string lane_of(const Copy &c, const char *target, const std::string &body)
     return name_of(c, 'a', target, body, "").substr(2, 32);
 }
 
-std::string seal(const Copy &c, const std::string &plain)
-{
-    unsigned char salt[PP_BLOB_SALT_LEN], head[PP_BLOB_HEADER_LEN], key[32];
-    if (RAND_bytes(salt, sizeof salt) != 1 || pp_blob_header(salt, head) != 0 || pp_blob_key(c.key, salt, key) != 0)
-        return "";
-    std::string out((const char *)head, sizeof head);
-    for (size_t at = 0; at < plain.size(); at += PP_FRAME_MAX) {
-        const size_t n = std::min<size_t>(PP_FRAME_MAX, plain.size() - at), was = out.size();
-        out.resize(was + n + PP_FRAME_OVERHEAD);
-        if (pp_blob_seal_frame(key, nullptr, plain.data() + at, n, (unsigned char *)&out[was]) != 0)
-            return "";
-    }
-    OPENSSL_cleanse(key, sizeof key);
-    return out;
-}
-
-bool unseal(const Copy &c, const std::string &sealed, std::string &plain)
-{
-    unsigned char salt[PP_BLOB_SALT_LEN], key[32];
-    if (sealed.size() < PP_BLOB_HEADER_LEN || pp_blob_header_parse((const unsigned char *)sealed.data(), sealed.size(), salt) != 0 ||
-        pp_blob_key(c.key, salt, key) != 0)
-        return false;
-    std::vector<unsigned char> frame(PP_FRAME_MAX);
-    plain.clear();
-    for (size_t at = PP_BLOB_HEADER_LEN; at < sealed.size();) {
-        size_t used = 0, n = 0;
-        if (pp_blob_open_frame(key, (const unsigned char *)sealed.data() + at, sealed.size() - at, &used, frame.data(), &n) != 0)
-            return false;
-        plain.append((const char *)frame.data(), n);
-        at += used;
-    }
-    return true;
-}
-
 void forget(Copy &c, const std::vector<std::string> &names)
 {
     for (size_t at = 0; at < names.size(); at += 500) {
@@ -210,7 +210,7 @@ bool put(Copy &c, char kind, const char *target, const std::string &body, const 
     const std::string name = name_of(c, kind, target, body, plain);
     Entry &e = c.state.put[lane];
     if (e.name != name) {
-        const std::string sealed = seal(c, plain);
+        const std::string sealed = puddle_copy_seal(c.key, plain);
         bool sent = !sealed.empty();
         for (size_t at = 0; sent && at < sealed.size() && !c.stopping(); at += PIECE)
             sent = call(c, "POST",
@@ -534,7 +534,7 @@ bool fetch(Copy &c, const std::string &name, std::string &target, std::string &b
         if (r.body.size() < MEDIA_SLICE)
             break;
     }
-    if (!unseal(c, sealed, plain))
+    if (!puddle_copy_open(c.key, sealed, plain))
         return false;
     const size_t end = plain.find('\n');
     if (end == std::string::npos)

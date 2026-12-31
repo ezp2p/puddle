@@ -332,6 +332,9 @@ bool Store::open(const std::string &dir, std::string &err)
         join_.replace = j.get("replace", false).asBool();
         join_.ever = j.get("ever", !join_.puddle.empty()).asBool();
         join_.expires = j.get("expires", 0).asInt64();
+        join_.moved = j.get("moved", "").asString();
+        join_.moved_by = j.get("moved_by", "").asString();
+        join_.moved_n = j.get("moved_n", 0).asUInt64();
     }
     if (read_file(dir + "/peers.json", text)) {
         std::string why;
@@ -465,6 +468,11 @@ bool Store::save_join()
     j["replace"] = join_.replace;
     j["ever"] = join_.ever;
     j["expires"] = (Json::Int64)join_.expires;
+    if (!join_.moved.empty()) {
+        j["moved"] = join_.moved;
+        j["moved_by"] = join_.moved_by;
+        j["moved_n"] = (Json::UInt64)join_.moved_n;
+    }
     return write_file(dir_ + "/join.json", to_json(j) + "\n", true);
 }
 

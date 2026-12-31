@@ -71,6 +71,9 @@ struct Join {
     bool replace = false;    /* the token may replace the Puddle joined now */
     bool ever = false;       /* a Puddle has joined at some time: the first link is spent, later ones expire */
     int64_t expires = 0;     /* when the open token stops being good (ms); 0 = never (the first one) */
+    std::string moved;       /* "the Puddle relays elsewhere now", from one of its devices to the others; only they read it */
+    std::string moved_by;    /* the device that said so */
+    uint64_t moved_n = 0;    /* its number among the items, so a device can say it has seen it */
 };
 
 /* The token a join link carries now, made if need be. The first, before any Puddle ever joined, is the operator's

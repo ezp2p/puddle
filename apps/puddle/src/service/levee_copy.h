@@ -22,5 +22,12 @@ void puddle_levee_copy_stop(puddle_ctx *ctx);
 
 #ifdef __cplusplus
 }
+
+#include <puddle_proto.h>
+#include <string>
+
+/* The copy's sealing: a blob under `key` (puddle_identity_copy_key), "" if it can't be made; and its opening. */
+std::string puddle_copy_seal(const unsigned char key[PP_HISTORY_KEY_LEN], const std::string &plain);
+bool puddle_copy_open(const unsigned char key[PP_HISTORY_KEY_LEN], const std::string &sealed, std::string &plain);
 #endif
 #endif

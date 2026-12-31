@@ -30,6 +30,8 @@ docker compose exec levee leveectl link
 In Puddle, open **Settings → Levee**, paste the link under **Your Levees** and choose **Add**. The link works once.
 
 - **Relay through it**: a Puddle relays through one Levee at a time. Your others can still seed and keep backups.
+  Switching it on for another Levee moves all your computers to that one, including one that is off, when it next starts.
+  Switch the new one on directly: switching the old one off first leaves your other computers nothing to hear it from.
 - **Pools**: switch on the Pools it should hold. Founders decide whether other members may add their own Levee.
 - **Keep backups on it**: Puddle backs up there once a day, and keeps a copy of your chats there as they arrive.
 
