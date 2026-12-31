@@ -112,27 +112,6 @@ long term.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-### Built With
-
-* [![C++][C-lang]][C-url]
-* [![Qt][Qt-badge]][Qt-url]
-* [![OpenSSL][OpenSSL-badge]][OpenSSL-url]
-* [![libyaml][libyaml-badge]][libyaml-url]
-* [![CMake][CMake-badge]][CMake-url]
-
-The core (storage, identity, streams, the HTTPS server) is C++20 on 
-OpenSSL 3, shared by `puddled`, the headless Puddle, and by the desktop app, 
-which is Qt 6 (Quick/QML). Configuration and profiles are YAML, read with 
-libyaml. Calls (docs/calls.md) use libdatachannel for WebRTC; without it 
-everything else still builds, and the Puddle has no calls. The app plays 
-and records a call's sound with Qt Multimedia and libopus, and cancels echo 
-with webrtc-audio-processing (or speexdsp, where that isn't packaged); 
-its video is H.264 with OpenH264.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-
-
 <!-- GETTING STARTED -->
 ## Getting Started
 
@@ -163,48 +142,18 @@ docker exec -it puddle puddled --init     # once: shows your recovery phrase, th
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-
-
-<!-- USAGE EXAMPLES -->
-## Usage
-
-TBD
-
-
-<!-- ROADMAP -->
-## Roadmap
-
-- [x] Basic direct messages
-- [x] Basic group messages
-- [ ] Configurable profiles
-- [x] Files, photos and videos in chats
-- [ ] Emojis
-- [ ] Voice, video
-- [ ] Improved server-client experience
-- [ ] iPhone and Android apps
-- [ ] Community servers, with voice/video lobbies
-
-See [open issues](https://github.com/ezp2p/puddle/issues)
-for a full list of proposed features (and known issues).
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-
-
 <!-- CONTRIBUTING -->
 ## Contributing
 
-Per Sloporations corporate policies, we only accept AI slop as contributions.
-If you do hand write code, please pass it through an LLM for slopification.
+Contributions mean more to me than I could possible articulate.
 
-There are no hard rules on contributions however if you have stumbled upon this 
-project and wish to contribute code, please do be advised that token usage for 
-this project is signficantly higher than most typical projects.
+If you're not a coder, you can still contribute by opening issues or letting us 
+know on our Pond.
 
-This project alone has consumed some 60% of my weekly token usage in about three 
-days. I had to switch to Sonnet and start limiting my usage.
+If you are a coder, we've written up a guide in CONTRIBUTING.md to help you get 
+started. Don't worry, we're super chill here.
 
-
+AI contributions are totally welcome. There's no need to hide that here :)
 
 <!-- LICENSE -->
 ## License
@@ -213,12 +162,14 @@ Distributed under the Unlicense License. See `LICENSE.txt` for more information.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-
-
 <!-- CONTACT -->
 ## Contact
 
-Just create Github issues.
+You can create GitHub issues for anything you need, or you can reach us on our 
+Pond: 
+
+```
+pond://pond.ezp2p.org?invite=gjmp2glhotzyueldrtdxausldi&k=ii7ab5pvivns6xmmiboey6hu5fc7y3ih23ebghjysulnz6huruwq
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
