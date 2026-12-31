@@ -2,7 +2,7 @@
 
 ## Before you change anything
 
-Read the [contributor guide](website/src/wiki/about/contributing.md). It holds the project's standing decisions. The
+Read the [contributor guide](CONTRIBUTING.md). It holds the project's standing decisions. The
 ones most often missed:
 
 - Every release, dev builds included, upgrades from the one before. Never require recreating a Pool or a Pond.
@@ -19,8 +19,8 @@ ones most often missed:
 - `libs/proto`: libpuddle-proto, the protocol's bytes. `libs/common`: Pools, storage and HTTPS. `libs/voice`: voice
   forwarding. `libs/vectors`: the protocol's test vectors. There are no submodules: a wire change changes the library,
   its vectors and every program in one pull request.
-- `docs/protocol.md`: where the Puddle Protocol's parts are. `docs/doco`: the API documents.
-- `website`: www.ezp2p.org and the wiki (design, decisions, how to install), built with Lanyon.
+- `website`: www.ezp2p.org and the wiki (design, decisions, how to install, the Puddle Protocol), built with Lanyon. All
+  documentation lives in the wiki; its Contributing page is made from `CONTRIBUTING.md`.
 
 `cmake -B build` builds everything; `-DEZP2P_APPS=levee` builds one program. `scripts/affected.sh` is the dependency
 graph the workflows use.

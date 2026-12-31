@@ -14,13 +14,13 @@
   </p>
 
   <!-- PROJECT SHIELDS -->
-  <p>
-    [![Contributors][contributors-shield]][contributors-url]
-    [![Forks][forks-shield]][forks-url]
-    [![Stargazers][stars-shield]][stars-url]
-    [![Issues][issues-shield]][issues-url]
-    [![Unlicense License][license-shield]][license-url]
-  </p>
+
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![Unlicense License][license-shield]][license-url]
+
 </div>
 
 
@@ -32,22 +32,17 @@
     <li>
       <a href="#about-the-project">About The Project</a>
       <ul>
-        <li><a href="#built-with">Built With</a></li>
+        <li><a href="#puddle">Puddle</a></li>
+        <li><a href="#ponds--pools">Ponds &amp; Pools</a></li>
+        <li><a href="#levee">Levee</a></li>
       </ul>
     </li>
-    <li>
-      <a href="#getting-started">Getting Started</a>
-      <ul>
-        <li><a href="#prerequisites">Prerequisites</a></li>
-        <li><a href="#installation">Installation</a></li>
-      </ul>
-    </li>
-    <li><a href="#usage">Usage</a></li>
-    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#getting-started">Getting Started</a></li>
+    <li><a href="#onboarding-your-friends">Onboarding your Friends</a></li>
+    <li><a href="#safety">Safety</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#license">License</a></li>
     <li><a href="#contact">Contact</a></li>
-    <li><a href="#acknowledgments">Acknowledgments</a></li>
   </ol>
 </details>
 
@@ -61,11 +56,11 @@
 [![Puddle demo][product-screenshot]](images/demo.mov)
 
 Puddle allows you to run your own chats directly on your computer without any 
-servers inbetween.
+servers in between.
 
 - **No Accounts**: your profile lives entirely on your computer
 - **No Central Server**: you connect to one another directly
-- **Fully Encrypted**: all of your data is encrypted end-to-end and at rest
+- **Fully Encrypted**: all of your Puddle data is fully encrypted
 
 Puddle is the main app that you use to chat to your friends.
 
@@ -76,7 +71,7 @@ Puddle on your desktop, phone, space station, potato, whatever.
 
 Ponds are hosted communal servers that are very similar to Discord servers.
 
-Pools bring a lot of Ponds features forward, but are entirely peer-to-peer.
+Pools bring a lot of Pond features forward, but are entirely peer-to-peer.
 
 For Pools, Puddles all sync the state of the Pool with one another, so there's
 no need for a central server being online at all times.
@@ -92,7 +87,7 @@ no method of decrypting your data, making it safe to host on rented servers.
 - **Stores** your Puddle history.
 - **Voice**: Levee can act as a voice server to extend Pool chat rooms.
 
-You can configure what your Levee is capable off, so it can be as heavy or light
+You can configure what your Levee is capable of, so it can be as heavy or light
 as you wish to allow it to be.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -100,15 +95,15 @@ as you wish to allow it to be.
 <!-- GETTING STARTED -->
 ## Getting Started
 
-The fastest way to get started is to download Puddle from (our releases)[releases-url]
+The fastest way to get started is to download Puddle from [our releases][releases-url]
 and run the binary.
 
-I'm working on getting repositories setup so that you can easily install with 
+I'm working on getting repositories set up so that you can easily install with 
 your distros package manager.
 
 Running a Levee is as simple as: 
 
-```
+```yaml
 services:
   levee:
     image: ghcr.io/ezp2p/levee:dev
@@ -118,8 +113,13 @@ services:
       LEVEE_TRUSTED_PROXIES: trusted proxies, if you're running a reverse proxy
     ports:
       - "3478:3478/udp" # For Voice Chats
-      - "49160-49167:49160-49167/udp" # For Voice Chats
-      - "443:443/tcp" # For Puddle-to-Levee communications
+      - "49160-49199:49160-49199/udp" # For Voice Chats
+      - "443:8443" # For Puddle-to-Levee communications
+    volumes:
+      - levee:/data # Levee's key and everything it keeps
+
+volumes:
+  levee:
 ```
 
 Once you have Puddle on your desktop and Levee sitting somewhere reliable, 
@@ -134,7 +134,7 @@ From there, the Levee is configured by Puddle. No need for CLI access.
 
 Puddle and Levee are both built with onboarding your friends in mind.
 
-My friends aren't going to setup Levees or install Puddles and figure it all
+My friends aren't going to set up Levees or install Puddles and figure it all
 out. They're just going to sit on Discord and never move over. Your friends
 might be similar.
 
@@ -147,8 +147,8 @@ To make adoption easier, it's as simple as:
 Once that's done, the two of you will be able to chat via Puddle.
 
 I would recommend only enabling voice and relay on Levee. That way you're not 
-storing their message long-term, and you're only burning bandwidth on them. If 
-you host at home, you bandwidths likely free.
+storing their messages long-term, and you're only burning bandwidth on them. If 
+you host at home, your bandwidth's likely free.
 
 ## Safety
 
@@ -183,12 +183,12 @@ their data for them.
 <!-- CONTRIBUTING -->
 ## Contributing
 
-Contributions mean more to me than I could possible articulate.
+Contributions mean more to me than I could possibly articulate.
 
 If you're not a coder, you can still contribute by opening issues or letting us 
 know on our Pond.
 
-If you are a coder, we've written up a guide in CONTRIBUTING.md to help you get 
+If you are a coder, we've written up a guide in [CONTRIBUTING.md](CONTRIBUTING.md) to help you get 
 started. Don't worry, we're super chill here.
 
 AI contributions are totally welcome. There's no need to hide that here :)
@@ -198,7 +198,7 @@ AI contributions are totally welcome. There's no need to hide that here :)
 <!-- LICENSE -->
 ## License
 
-Distributed under the Unlicense License. See `LICENSE.txt` for more information.
+Distributed under the Unlicense. See `LICENSE.txt` for more information.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -223,10 +223,11 @@ pond://pond.ezp2p.org?invite=gjmp2glhotzyueldrtdxausldi&k=ii7ab5pvivns6xmmiboey6
 [forks-url]: https://github.com/ezp2p/puddle/network/members
 [stars-shield]: https://img.shields.io/github/stars/ezp2p/puddle.svg?style=for-the-badge
 [stars-url]: https://github.com/ezp2p/puddle/stargazers
+[releases-url]: https://github.com/ezp2p/puddle/releases
 [issues-shield]: https://img.shields.io/github/issues/ezp2p/puddle.svg?style=for-the-badge
 [issues-url]: https://github.com/ezp2p/puddle/issues
 [license-shield]: https://img.shields.io/github/license/ezp2p/puddle.svg?style=for-the-badge
-[license-url]: https://github.com/ezp2p/puddle/blob/main/LICENSE.txt
+[license-url]: https://github.com/ezp2p/puddle/blob/dev/LICENSE.txt
 [product-screenshot]: images/logo.svg
 [C-lang]: https://img.shields.io/badge/C%2B%2B20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white
 [C-url]: https://en.cppreference.com/w/cpp/20

@@ -33,7 +33,7 @@ backups](/wiki/levee/pools/). It is a headless daemon with a config file and a d
 
 ## The protocol
 
-A Levee speaks the [Puddle Protocol](/wiki/protocol/) (`docs/protocol.md` and `libs/` in `ezp2p/puddle`):
+A Levee speaks the [Puddle Protocol](/wiki/protocol/) (its code is `libs/` in `ezp2p/puddle`):
 [part 06](/wiki/protocol/levee/) is the Levee's own and [part 14](/wiki/protocol/lagoon/) covers seeding, voice and
 backups. It uses the protocol's library, **libpuddle-proto** (`libs/proto`), as Puddle and Pond do.
 

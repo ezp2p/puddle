@@ -43,6 +43,6 @@ layout: default
     {%- endif %}
     <h1>{{ page.title }}</h1>
     {{ content }}
-    <p class="edit"><a href="https://github.com/ezp2p/puddle/edit/dev/website/src/{{ page.path }}">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/ezp2p/puddle/edit/dev/{% if page.source %}{{ page.source }}{% else %}website/src/{{ page.path }}{% endif %}">Edit this page on GitHub</a></p>
   </article>
 </div>
