@@ -17,6 +17,8 @@ struct Node {
     std::string id, address;
     pool::Key sign{}, seal{};
     bool store = false; /* we keep backups there */
+    bool copy = true;   /* and, with them, a copy of the history as it arrives (service/levee_copy.h) */
+    int copy_days = 0;  /* of the last so many days; 0 = all of it */
 };
 
 struct Reply {

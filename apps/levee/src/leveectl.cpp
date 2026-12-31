@@ -2,6 +2,7 @@
  *
  *   leveectl [-c levee.yaml] init              make the key and certificate; says the Levee's id
  *   leveectl [-c levee.yaml] join [--replace]  a join link for the Puddle; --replace when another is joined now
+ *   leveectl [-c levee.yaml] snapshot          take a snapshot now (`snapshots` in levee.yaml)
  *   leveectl [-c levee.yaml] link              the link a Puddle binds this Levee with (for backups after a loss, too)
  *   leveectl [-c levee.yaml] release           forget which Puddle owns its seeding, voice and storage
  *   leveectl [-c levee.yaml] status            who is joined, what waits
@@ -15,6 +16,7 @@
 #include "store.h"
 #include "tls.h"
 #include "util.h"
+#include "snapshot.h"
 
 #include <cstdio>
 #include <cstring>
@@ -25,7 +27,7 @@
 
 using namespace levee;
 
-static const char USAGE[] = "usage: leveectl [-c levee.yaml] init | join [--replace] | link | release | status |\n"
+static const char USAGE[] = "usage: leveectl [-c levee.yaml] init | join [--replace] | link | release | status | snapshot |\n"
                             "       key [wrap [--secret-file F] [--passphrase] | unwrap]\n";
 
 /* what the terminal types, not shown */
@@ -123,7 +125,7 @@ int main(int argc, char **argv)
         else
             cmd = "?";
     }
-    if (cmd != "init" && cmd != "join" && cmd != "link" && cmd != "release" && cmd != "status" && cmd != "key") {
+    if (cmd != "init" && cmd != "join" && cmd != "link" && cmd != "release" && cmd != "status" && cmd != "key" && cmd != "snapshot") {
         fputs(USAGE, stderr);
         return 2;
     }
@@ -138,6 +140,17 @@ int main(int argc, char **argv)
     }
     if (cmd == "key")
         return key_command(cfg, unlock, rest);
+    if (cmd == "snapshot") { /* one now, to where `snapshots` says */
+        if (!cfg.snapshots.on()) {
+            fprintf(stderr, "leveectl: no `snapshots` in levee.yaml\n");
+            return 1;
+        }
+        if (!take_snapshot(cfg, wall_ms(), err)) {
+            fprintf(stderr, "leveectl: %s\n", err.c_str());
+            return 1;
+        }
+        return 0;
+    }
     if (!load_or_create_key(cfg.data_dir, key, err, unlock) || !ensure_certificate(cfg.data_dir, err) ||
         !store.open(cfg.data_dir, err)) {
         fprintf(stderr, "leveectl: %s\n", err.c_str());

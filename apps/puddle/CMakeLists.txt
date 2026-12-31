@@ -211,6 +211,7 @@ endif()
 add_library(puddle_service STATIC
   src/service/levee.cpp
   src/service/levee_backup.cpp
+  src/service/levee_copy.cpp
   src/service/main.cpp
   src/service/routes.cpp
   src/service/server.cpp

@@ -417,13 +417,13 @@ std::string index_request(puddle_ctx *ctx)
 
 /* every page of one day, handed to `take(event, sig)` */
 template <typename F>
-bool fetch_day(puddle_ctx *ctx, const puddle_address &addr, const std::string &chat, const std::string &day, F take)
+bool fetch_day(const puddle_own_ask &other, const std::string &chat, const std::string &day, F take)
 {
     int64_t offset = 0;
     do {
-        std::string reply, err;
+        std::string reply;
         std::string body = "{\"chat\":\"" + chat + "\",\"day\":\"" + day + "\",\"offset\":" + std::to_string(offset) + "}";
-        if (!ask(ctx, addr, "/stream/v1/own/events", body, reply, err))
+        if (!other("/stream/v1/own/events", body, reply, false))
             return false;
         puddle_span events, item, ev;
         size_t cur = 0;
@@ -441,7 +441,7 @@ bool fetch_day(puddle_ctx *ctx, const puddle_address &addr, const std::string &c
 }
 
 /* the groups we lack, or hold differently from them */
-void pull_groups(puddle_ctx *ctx, const puddle_address &addr, const std::string &index)
+void pull_groups(puddle_ctx *ctx, const puddle_own_ask &other, const std::string &index)
 {
     puddle_span list, item;
     size_t cur = 0;
@@ -450,9 +450,9 @@ void pull_groups(puddle_ctx *ctx, const puddle_address &addr, const std::string 
     if (!ctx->groups || puddle_json_member(index.data(), index.size(), "groups", &list) != 0)
         return;
     while (puddle_json_array_next(list, &cur, &item) == 1) {
-        std::string id = str_member(item.p, item.len, "id"), hash = str_member(item.p, item.len, "hash"), mine, record, err;
+        std::string id = str_member(item.p, item.len, "id"), hash = str_member(item.p, item.len, "hash"), mine, record;
         if (!puddle_id_valid(id.c_str()) || (!group_record(ctx, id, mine).empty() && mine == hash) ||
-            !ask(ctx, addr, "/stream/v1/own/group", "{\"id\":\"" + id + "\"}", record, err))
+            !other("/stream/v1/own/group", "{\"id\":\"" + id + "\"}", record, false))
             continue;
         struct Merge {
             puddle_group theirs;
@@ -480,15 +480,14 @@ void pull_groups(puddle_ctx *ctx, const puddle_address &addr, const std::string 
 }
 
 /* the files our messages carry that they have and we don't, a bounded number of chunks at a time */
-int pull_files(puddle_ctx *ctx, const puddle_address &addr)
+int pull_files(puddle_ctx *ctx, const puddle_own_ask &other, int budget)
 {
-    std::string reply, err;
+    std::string reply;
     puddle_span list, item;
     size_t cur = 0;
-    if (!ctx->files || !ask(ctx, addr, "/stream/v1/own/files", "{}", reply, err) ||
+    if (!ctx->files || !other("/stream/v1/own/files", "{}", reply, false) ||
         puddle_json_member(reply.data(), reply.size(), "files", &list) != 0)
-        return PULL_CHUNKS;
-    int budget = PULL_CHUNKS;
+        return budget;
     while (budget > 0 && puddle_json_array_next(list, &cur, &item) == 1) {
         char id[PUDDLE_FILE_ID_LEN + 1];
         int64_t size = 0;
@@ -496,7 +495,7 @@ int pull_files(puddle_ctx *ctx, const puddle_address &addr)
             puddle_files_state(ctx->files, id, &size, NULL) == PUDDLE_FILE_WHOLE)
             continue;
         std::string about, want = "{\"id\":\"" + std::string(id) + "\"";
-        if (!ask(ctx, addr, "/stream/v1/own/file", want + "}", about, err))
+        if (!other("/stream/v1/own/file", want + "}", about, false))
             continue;
         size = int_member(about.data(), about.size(), "size", -1);
         if (size < 0 || size > puddle_files_max_size(ctx->config))
@@ -511,7 +510,7 @@ int pull_files(puddle_ctx *ctx, const puddle_address &addr)
         while (budget > 0 && (n = puddle_files_fetch_next(ctx->files, id)) >= 0) {
             std::string chunk;
             budget--;
-            if (!ask(ctx, addr, "/stream/v1/own/chunk", want + ",\"chunk\":" + std::to_string(n) + "}", chunk, err, true) ||
+            if (!other("/stream/v1/own/chunk", want + ",\"chunk\":" + std::to_string(n) + "}", chunk, true) ||
                 puddle_files_fetch_put(ctx->files, id, (uint32_t)n, (const unsigned char *)chunk.data(), chunk.size()) != 0)
                 break;
         }
@@ -524,21 +523,8 @@ std::mutex pulling; /* one pull at a time */
 
 } // namespace
 
-int puddle_own_pull(puddle_ctx *ctx, const char *address)
+static int apply_index(puddle_ctx *ctx, const puddle_own_ask &other, const std::string &index, int chunks)
 {
-    std::lock_guard<std::mutex> hold(pulling);
-    puddle_link link;
-    char why[200];
-    if (!ctx->storage || !ctx->store || puddle_link_parse(address, &link, why, sizeof why) != 0)
-        return -1;
-    std::string index, err;
-    if (!ask(ctx, link.address, "/stream/v1/own/index", index_request(ctx), index, err)) {
-        puddle_log(PUDDLE_LOG_DEBUG, "own devices: nothing from %s: %s", address, err.c_str());
-        return -1;
-    }
-    int theirs = (int)int_member(index.data(), index.size(), "history");
-    remember(ctx, str_member(index.data(), index.size(), "device"), theirs);
-
     puddle_account *a = puddle_account_of(ctx->storage);
     puddle_own_publish(ctx); /* what changed here, before what changed there arrives */
     std::vector<Day> mine = account_days(a);
@@ -551,7 +537,7 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             std::string day = str_member(item.p, item.len, "day"), hash = str_member(item.p, item.len, "hash");
             if (!day_ok(day) || std::any_of(mine.begin(), mine.end(), [&](const Day &d) { return d.day == day && d.hash == hash; }))
                 continue;
-            fetch_day(ctx, link.address, "", day, [&](std::string e, std::string sig) { events.emplace_back(std::move(e), std::move(sig)); });
+            fetch_day(other, "", day, [&](std::string e, std::string sig) { events.emplace_back(std::move(e), std::move(sig)); });
         }
         std::vector<puddle_account_event> in;
         for (const auto &[e, sig] : events)
@@ -566,7 +552,7 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
                 puddle_devices_reload(ctx->devices);
         }
     }
-    pull_groups(ctx, link.address, index);
+    pull_groups(ctx, other, index);
     cur = 0;
     if (puddle_json_member(index.data(), index.size(), "chats", &list) == 0) {
         while (puddle_json_array_next(list, &cur, &item) == 1) {
@@ -582,7 +568,7 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             puddle_chunk_list_free(&chunks);
             if (same)
                 continue;
-            fetch_day(ctx, link.address, chat, day, [&](const std::string &e, const std::string &sig) {
+            fetch_day(other, chat, day, [&](const std::string &e, const std::string &sig) {
                 char id[65];
                 if (puddle_store_append(ctx->store, chat.c_str(), e.data(), e.size(), sig.empty() ? NULL : sig.c_str(), 0, id, err2,
                                         sizeof err2) == PUDDLE_APPEND_NEW) {
@@ -592,16 +578,68 @@ int puddle_own_pull(puddle_ctx *ctx, const char *address)
             });
         }
     }
-    const puddle_own_ask other = [&](const char *target, const std::string &body, std::string &out, bool binary) {
-        std::string why;
-        return ask(ctx, link.address, target, body, out, why, binary);
-    };
     puddle_own_apply(ctx, other);
-    int left = pull_files(ctx, link.address);
+    int left = pull_files(ctx, other, chunks);
     puddle_own_pull_pools(ctx, index, other, left);
     if (added)
         puddle_log(PUDDLE_LOG_INFO, "own devices: copied %d new event%s", added, added == 1 ? "" : "s");
     return added;
+}
+
+int puddle_own_pull(puddle_ctx *ctx, const char *address)
+{
+    std::lock_guard<std::mutex> hold(pulling);
+    puddle_link link;
+    char why[200];
+    if (!ctx->storage || !ctx->store || puddle_link_parse(address, &link, why, sizeof why) != 0)
+        return -1;
+    std::string index, err;
+    if (!ask(ctx, link.address, "/stream/v1/own/index", index_request(ctx), index, err)) {
+        puddle_log(PUDDLE_LOG_DEBUG, "own devices: nothing from %s: %s", address, err.c_str());
+        return -1;
+    }
+    const puddle_own_ask other = [&](const char *target, const std::string &body, std::string &out, bool binary) {
+        std::string why;
+        return ask(ctx, link.address, target, body, out, why, binary);
+    };
+    return apply_index(ctx, other, index, PULL_CHUNKS);
+}
+
+int puddle_own_pull_from(puddle_ctx *ctx, const puddle_own_ask &other, int chunks)
+{
+    std::lock_guard<std::mutex> hold(pulling);
+    std::string index;
+    if (!ctx->storage || !ctx->store || !other("/stream/v1/own/index", index_request(ctx), index, false))
+        return -1;
+    return apply_index(ctx, other, index, chunks);
+}
+
+int puddle_own_serve(puddle_ctx *ctx, const char *target, const std::string &body, std::string &out)
+{
+    const puddle_route *route = nullptr;
+    for (size_t i = 0; !route && i < puddle_own_routes_count; i++)
+        if (!strcmp(puddle_own_routes[i].path, target))
+            route = &puddle_own_routes[i];
+    for (size_t i = 0; !route && i < puddle_own_mirror_routes_count; i++)
+        if (!strcmp(puddle_own_mirror_routes[i].path, target))
+            route = &puddle_own_mirror_routes[i];
+    if (!route)
+        return 404;
+    puddle_blob blob = {};
+    puddle_call call = {};
+    call.ctx = ctx;
+    call.blob = &blob;
+    call.body = (const unsigned char *)body.c_str();
+    call.body_len = body.size();
+    call.auth = PUDDLE_AUTH_SELF;
+    char json[512];
+    puddle_jw w;
+    puddle_jw_init(&w, json, sizeof json);
+    int status = route->fn(&call, &w);
+    if (status == 200)
+        out.assign((const char *)blob.data, blob.len);
+    free(blob.data);
+    return status;
 }
 
 int puddle_own_link(puddle_ctx *ctx, const char *address, char *err, size_t errlen)

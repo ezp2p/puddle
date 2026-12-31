@@ -297,6 +297,16 @@ int pp_history_kid(const unsigned char hk[PP_HISTORY_KEY_LEN], char out[PP_HISTO
  * is a-z and '-' ("chat"). Used for what is kept by name (a chat's folder), so the name doesn't show. 0 or -1. */
 int pp_history_tag(const unsigned char hk[PP_HISTORY_KEY_LEN], const char *kind, const char *name, char out[PP_ID_LEN + 1]);
 
+/* The copy of the history kept at a Levee (the wiki's protocol/lagoon). Its key: HKDF-SHA256 of the identity's encryption
+ * private key, no salt, info "puddle-copy-v1"; objects are blobs (below) under it. 0 or -1. */
+int pp_copy_key(const unsigned char enc_sk[32], unsigned char key[PP_HISTORY_KEY_LEN]);
+/* What an object is named, "<kind>.<lane>.<content>": `kind` a-z; the lane the first 32 characters of the tag ("copy-lane")
+ * of `target` "\n" `body`, the request it answers; the content those of the tag ("copy-body") of the whole plaintext
+ * (given as its SHA-256 in lower case hex). 0 or -1. */
+#define PP_COPY_NAME_LEN 67
+int pp_copy_name(const unsigned char key[PP_HISTORY_KEY_LEN], char kind, const char *target, const char *body,
+                 const void *plain, size_t len, char out[PP_COPY_NAME_LEN + 1]);
+
 /* An encrypted blob: a header, then frames. The header is "PDLB", a version byte (1), three zero bytes, and a random salt;
  * the blob's key is HKDF(history key, salt, "puddle-blob-v1"). A frame is its length (4 bytes, big-endian: what follows),
  * a random 12-byte nonce, and up to PP_FRAME_MAX bytes sealed with ChaCha20-Poly1305 (aad "puddle-blob-v1"). A blob

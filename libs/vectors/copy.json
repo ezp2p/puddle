@@ -1,0 +1,10 @@
+{
+  "about": "The copy of the history at a Levee (protocol/lagoon): from the identity's encryption private key (hex), the copy's key; and the name of the object answering (`target`, `body`) with plaintext `plain`.",
+  "encryption_private_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "copy_key": "6b8eb6b9d88b338ff992ab41ac5594f26319a97a10a3c0fa145d44f18b34e332",
+  "kind": "g",
+  "target": "/stream/v1/own/group",
+  "body": "{\"id\":\"abc\"}",
+  "plain": "hello\nworld",
+  "name": "g.lnmggeymf34x3db3qop5i5dlq66qqg6m.4vdp2i2w4oigkktv5l2nglnlmi65xnvd"
+}

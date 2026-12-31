@@ -9,6 +9,7 @@
 #include "core/config.h"
 #include "core/context.h"
 #include "core/identity.h"
+#include "platform/clock.h"
 #include "core/link.h"
 #include "http/client.h"
 #include "service/server.h"
@@ -375,6 +376,17 @@ static void with_puddles()
 
 /* ---- backups: kept by the Levee, and brought back with the recovery phrase and the Levee's link alone ---- */
 
+/* how many objects of one kind the copy holds */
+static int copied(const Lagoon &l, char kind)
+{
+    int n = 0;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(l.cfg.data_dir + "/data/node/copy", ec), end; !ec && it != end;
+         it.increment(ec))
+        n += it->is_regular_file() && it->path().filename().string()[0] == kind;
+    return n;
+}
+
 static void backups()
 {
     Real a, stranger;
@@ -418,6 +430,68 @@ static void backups()
     mkdir(again.dir, 0700);
     puddle_backup_info info;
     CHECK(puddle_backup_restore(&again, fetched.c_str(), phrase, &info, err, sizeof err) == 0);
+
+    /* and the copy of the history: what is said after the backup is there all the same, as it arrives, with its file */
+    std::string group, upload, file, sent;
+    CHECK(a.api("POST", "/api/v1/groups/create", "{\"name\":\"notes\"}", &out) < 300);
+    CHECK(json_get_raw(out, "group", &group) ? json_get(group, "id", &group) : json_get(out, "id", &group));
+    const std::string chat = "/api/v1/conversations/" + group + "/messages";
+    CHECK(a.api("POST", "/api/v1/files/uploads/create", "{\"name\":\"n.txt\",\"mime\":\"text/plain\",\"size\":5}", &upload) < 300);
+    CHECK(json_get(upload, "upload", &upload) || json_get(upload, "id", &upload));
+    CHECK(a.api("POST", "/api/v1/files/uploads/" + upload + "/chunks/0", "bytes") < 300);
+    CHECK(a.api("POST", "/api/v1/files/uploads/" + upload + "/finish", "{}", &file) < 300);
+    CHECK(json_get(file, "id", &file));
+    CHECK(a.api("POST", chat + "/send", "{\"body\":\"kept at the Levee\",\"files\":[{\"id\":\"" + file +
+                                          "\",\"name\":\"n.txt\",\"mime\":\"text/plain\"}]}", &sent) < 300);
+    CHECK(eventually([&] { return copied(l, 'c') >= 1 && copied(l, 'g') >= 1 && copied(l, 'l') >= 1 && copied(l, 'f') == 1; }));
+    CHECK(copied(l, 'k') == 1);
+    /* nothing of it can be read there */
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(l.cfg.data_dir + "/data/node/copy", ec), end; !ec && it != end;
+         it.increment(ec))
+        if (it->is_regular_file()) {
+            std::ifstream in(it->path(), std::ios::binary);
+            const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+            CHECK(bytes.compare(0, 4, "PDLB") == 0 && bytes.find("kept at the Levee") == std::string::npos &&
+                  bytes.find(group) == std::string::npos);
+        }
+
+    /* the last days only: an old day goes, and comes back when all of it is wanted again */
+    const int days_now = copied(l, 'c');
+    const int64_t old = puddle_wall_ms() - 30 * 86400000LL;
+    const std::string event = "{\"chat\":\"" + group + "\",\"ts\":" + std::to_string(old) + ",\"type\":\"message\",\"body\":\"long ago\"}";
+    char event_id[65], why[200];
+    CHECK(puddle_store_append(puddle_server_context(a.srv)->store, group.c_str(), event.data(), event.size(), NULL, 0, event_id, why,
+                              sizeof why) == PUDDLE_APPEND_NEW);
+    CHECK(eventually([&] { return copied(l, 'c') == days_now + 1; }));
+    CHECK(a.api("POST", one + "/settings", "{\"copy_days\":7}") == 200);
+    CHECK(eventually([&] { return copied(l, 'c') == days_now; }));
+    CHECK(a.api("POST", one + "/settings", "{\"copy_days\":0}") == 200);
+    CHECK(eventually([&] { return copied(l, 'c') == days_now + 1; }));
+
+    /* restored from the backup made before any of that, a Puddle takes the rest from the copy */
+    a.down();
+    Real b;
+    b.cfg = again;
+    b.cfg.port = free_port();
+    snprintf(b.cfg.address, sizeof b.cfg.address, "127.0.0.1");
+    CHECK(b.up());
+    CHECK(eventually([&] { return b.api("GET", chat, "", &out) == 200 && out.find("kept at the Levee") != std::string::npos; }));
+    CHECK(eventually([&] { /* the old day too (stored as it was, so asked of the store) */
+        puddle_event e;
+        if (puddle_store_get(puddle_server_context(b.srv)->store, group.c_str(), event_id, &e, why, sizeof why) != 0)
+            return false;
+        puddle_event_free(&e);
+        return true;
+    }));
+    CHECK(eventually([&] { return b.api("GET", "/api/v1/files/" + file + "/content", "", &out) == 200 && out == "bytes"; }));
+
+    /* turned off, it is deleted there, and the backups stay */
+    CHECK(b.api("POST", one + "/settings", "{\"copy\":false}") == 200);
+    CHECK(eventually([&] { return copied(l, 'c') == 0 && copied(l, 'f') == 0; }));
+    CHECK(puddle_levee_backup_fetch(link.c_str(), phrase, fetched.c_str(), err, sizeof err) == 0);
+    b.down();
+    CHECK(a.up());
 
     /* a stranger can't claim it, and giving it up deletes what was kept */
     CHECK(stranger.api("POST", "/api/v1/levees/add", "{\"link\":\"" + link + "\"}") != 200);
@@ -596,6 +670,7 @@ int main()
         puddle_log_set_level(PUDDLE_LOG_DEBUG);
     char tmp[] = "/tmp/levee-node-test-XXXXXX";
     root = mkdtemp(tmp);
+    setenv("PUDDLE_COPY_MS", "500", 1);
     upgrades();
     with_puddles();
     backups();

@@ -26,6 +26,7 @@ add_library(levee_lib STATIC
   src/node.cpp
   src/voice.cpp
   src/qr.cpp
+  src/snapshot.cpp
   src/store.cpp
   src/tls.cpp
   src/turn.cpp
@@ -60,7 +61,7 @@ if(EZP2P_BUILD_TESTS)
 enable_testing()
 # e2e needs a built Puddle (puddled) to put behind the Levee: a separate program, found at PUDDLED; skipped without one
 set(PUDDLED "$<TARGET_FILE:puddled>" CACHE FILEPATH "a built puddled, for the end-to-end test")
-foreach(t config store turn levee e2e)
+foreach(t config store snapshot turn levee e2e)
   add_executable(levee_${t}_test tests/${t}_test.cpp)
   target_link_libraries(levee_${t}_test PRIVATE levee_lib OpenSSL::SSL)
   target_compile_options(levee_${t}_test PRIVATE -Wall -Wextra)

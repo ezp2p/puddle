@@ -139,6 +139,9 @@ struct puddle_ctx {
     /* back up to a Levee that keeps our backups (by node id), soon and on a thread of its own (service/levee_backup.h) */
     void *levee_backup_worker;
     void (*levee_backup)(struct puddle_ctx *ctx, const char *node);
+    /* the copy of the history kept at those Levees (service/levee_copy.h): look again soon, something changed here */
+    void *levee_copy_worker;
+    void (*levee_copy)(struct puddle_ctx *ctx);
     /* behind a Levee: leave a file there, sealed under `key`, for the people in `for_ids` to fetch (spec/06, "Files"); queued */
     void (*levee_offer_file)(struct puddle_ctx *ctx, const char *file, const unsigned char key[32], const char *const *for_ids, size_t n);
     /* a file sent from behind a Levee has been fetched whole from `sender`'s Levee: tell it (spec/06) */

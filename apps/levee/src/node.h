@@ -93,6 +93,8 @@ private:
     std::string status();
     /* the backups (store role); `readonly` for someone proving only that they hold the owner's newest key */
     Answer backups(const Request &req, const std::string &what, bool readonly);
+    /* the copy of the owner's history, objects we can't read (store role) */
+    Answer copy(const Request &req, const std::string &what);
     void drop_backups();
     void drop(const std::string &pool);
 
@@ -100,6 +102,7 @@ private:
     std::string dir_;
     std::function<std::string()> relay_link_;
     std::mutex backups_mu_;
+    std::atomic<uint64_t> copy_changes_{ 0 }; /* puts and deletes in the copy, so a Puddle only lists it when there are some */
     NodeKey key_;
     puddle_storage *st_;
     struct Net;

@@ -28,12 +28,26 @@ data_dir: /var/lib/levee
 #   relay   be the Puddle's public address
 #   seed    keep and serve Pools
 #   voice   carry Pools' voice channels (UDP voice_port)
-#   store   keep the Puddle's backups
+#   store   keep the Puddle's backups, and a copy of its history (it can read neither)
 # roles: [relay]
 # voice_port: 3479
 # location: AU-QLD        # where a voice server says it is
 # store:
 #   keep: 3               # backups kept from each device
+
+# A .tar of what is kept (backups, the copy, Pools), every so often, to a folder, an S3 bucket or both. Needs `store` or
+# `seed`. LEVEE_S3_ACCESS_KEY and LEVEE_S3_SECRET_KEY may be used instead of the keys here.
+# snapshots:
+#   dir: /mnt/snapshots
+#   every_hours: 24
+#   keep: 7                 # in each place; 0 = all
+#   s3:
+#     endpoint: https://s3.example.com
+#     region: us-east-1
+#     bucket: my-levee
+#     prefix: levee/
+#     access_key: AKIA...
+#     secret_key_file: /run/secrets/s3
 
 # Reverse proxies in front of leveed (addresses or ranges). A request from one of them is taken to come from the address
 # it names in X-Forwarded-For, so strangers are rate-limited each on their own rather than all as the proxy. Leave it out

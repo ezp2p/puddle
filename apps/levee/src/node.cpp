@@ -358,7 +358,8 @@ std::string Node::status()
     }
     return "{\"id\":\"" + key_.id + "\",\"version\":\"" LEVEE_VERSION "\",\"address\":" + json_str(address_with_port(cfg_.address)) +
            ",\"seed\":" + (cfg_.roles.seed ? "true" : "false") + ",\"voice\":" + (voice_ ? "true" : "false") +
-           ",\"store\":" + (cfg_.roles.store ? "true" : "false") + ",\"relay\":" + (cfg_.roles.relay ? "true" : "false") +
+           ",\"store\":" + (cfg_.roles.store ? "true" : "false") + ",\"copy\":" + (cfg_.roles.store ? "true" : "false") + ",\"copy_rev\":\"" + std::to_string(started_) + "." +
+           std::to_string(copy_changes_.load()) + "\"" + ",\"relay\":" + (cfg_.roles.relay ? "true" : "false") +
            ",\"location\":" + json_str(cfg_.location) + ",\"started\":" + std::to_string(started_) + ",\"disk_used\":" + std::to_string(used) +
            ",\"disk_free\":" + std::to_string(ec ? 0 : space.available) + ",\"received\":" + std::to_string(received_.load()) +
            ",\"sent\":" + std::to_string(sent_.load()) + ",\"pools\":[" + pools + "]}";
@@ -501,7 +502,9 @@ Answer Node::respond(const Request &req)
             std::string what = path.substr(strlen("/lagoon/v1/"));
             Request inner = req;
             inner.body = opened;
-            if (what.rfind("backups", 0) == 0)
+            if (what == "copy" || what.rfind("copy/", 0) == 0)
+                answer = copy(inner, what);
+            else if (what.rfind("backups", 0) == 0)
                 answer = backups(inner, what, false);
             else if (what.rfind("recover/", 0) == 0)
                 answer = backups(inner, what.substr(8), true);
@@ -605,6 +608,7 @@ void Node::drop_backups()
     std::lock_guard<std::mutex> hold(backups_mu_);
     std::error_code ec;
     std::filesystem::remove_all(dir_ + "/backups", ec);
+    std::filesystem::remove_all(dir_ + "/copy", ec);
 }
 
 Answer Node::backups(const Request &req, const std::string &what, bool readonly)
@@ -701,6 +705,154 @@ Answer Node::backups(const Request &req, const std::string &what, bool readonly)
         for (const auto &[n, size] : kept(dir))
             if (cfg_.store_keep && ++seen[n.substr(0, n.find('.'))] > cfg_.store_keep)
                 std::filesystem::remove(dir + "/" + n, ec);
+    }
+    a.status = 200;
+    a.body = "{}";
+    return a;
+}
+
+/* ---- the copy of the owner's history (store) ----
+ * Objects under names the Puddle makes, "<kind>.<lane>.<content>", each encrypted before it left: we can't read them, and
+ * only keep, list, hand back and delete. copy/<first two of the lane>/<name>. */
+
+namespace {
+
+constexpr size_t COPY_PAGE = 1000;
+
+/* "c.<32>.<32>": one letter, then two parts of a-z and 2-7, so nothing can leave the folder */
+bool copy_name(const std::string &n)
+{
+    if (n.size() != 67 || n[0] < 'a' || n[0] > 'z' || n[1] != '.' || n[34] != '.')
+        return false;
+    for (size_t i = 2; i < n.size(); i++)
+        if (i != 34 && !((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= '2' && n[i] <= '7')))
+            return false;
+    return true;
+}
+
+std::string copy_path(const std::string &root, const std::string &name) { return root + "/" + name.substr(2, 2) + "/" + name; }
+
+/* The names after `after`, a page of them, in the order of (shard, name). `more`: there are others. */
+std::vector<std::pair<std::string, uint64_t>> copy_list(const std::string &root, const std::string &after, bool *more)
+{
+    std::vector<std::pair<std::string, uint64_t>> out;
+    std::vector<std::string> shards;
+    std::error_code ec;
+    const std::string from = copy_name(after) ? after.substr(2, 2) : "";
+    for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().filename().string() >= from)
+            shards.push_back(it->path().filename().string());
+    std::sort(shards.begin(), shards.end());
+    *more = false;
+    for (const std::string &shard : shards) {
+        std::vector<std::pair<std::string, uint64_t>> here;
+        std::error_code e;
+        for (std::filesystem::directory_iterator it(root + "/" + shard, e), end; !e && it != end; it.increment(e)) {
+            const std::string n = it->path().filename().string();
+            std::error_code se;
+            if (copy_name(n) && (shard != from || n > after))
+                here.emplace_back(n, (uint64_t)it->file_size(se));
+        }
+        std::sort(here.begin(), here.end());
+        for (auto &one : here) {
+            if (out.size() == COPY_PAGE) {
+                *more = true;
+                return out;
+            }
+            out.push_back(std::move(one));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+Answer Node::copy(const Request &req, const std::string &what)
+{
+    Answer a;
+    if (!cfg_.roles.store)
+        return a;
+    std::lock_guard<std::mutex> hold(backups_mu_);
+    const std::string root = dir_ + "/copy";
+    std::error_code ec;
+    const bool get = req.method == "GET";
+    if (get && what == "copy") {
+        bool more = false;
+        a.body = "{\"objects\":[";
+        for (const auto &[n, size] : copy_list(root, query(req.target, "after"), &more))
+            a.body += (a.body.back() == '[' ? "" : ",") + ("{\"name\":\"" + n + "\",\"size\":" + std::to_string(size) + "}");
+        a.body += std::string("],\"more\":") + (more ? "true" : "false") + "}";
+        a.status = 200;
+        return a;
+    }
+    if (get && what == "copy/get") {
+        const std::string name = query(req.target, "name");
+        uint64_t at = 0;
+        if (!copy_name(name) || !number(query(req.target, "at"), &at))
+            return a;
+        FILE *f = fopen(copy_path(root, name).c_str(), "rb");
+        if (!f)
+            return a;
+        a.body.resize(BACKUP_CHUNK);
+        a.body.resize(fseeko(f, (off_t)at, SEEK_SET) == 0 ? fread(a.body.data(), 1, BACKUP_CHUNK, f) : 0);
+        fclose(f);
+        a.status = 200;
+        return a;
+    }
+    if (get)
+        return a;
+    if (what == "copy/delete") { /* {"names": [...]} or {"all": true} */
+        copy_changes_++;
+        std::string raw;
+        if (json_get_raw(req.body, "all", &raw) && raw == "true") {
+            std::filesystem::remove_all(root, ec);
+        } else if (json_get_raw(req.body, "names", &raw)) {
+            for (const std::string &quoted : json_items(raw)) {
+                const std::string name = quoted.size() > 2 ? quoted.substr(1, quoted.size() - 2) : "";
+                if (copy_name(name))
+                    std::filesystem::remove(copy_path(root, name), ec);
+            }
+        } else {
+            a.status = 400;
+            return a;
+        }
+        a.status = 200;
+        a.body = "{}";
+        return a;
+    }
+    if (what != "copy/put")
+        return a;
+    /* as a backup is sent: {name, at, total} in the query, a piece in the body, in order */
+    const std::string name = query(req.target, "name");
+    uint64_t at = 0, total = 0;
+    if (!copy_name(name) || !number(query(req.target, "at"), &at) || !number(query(req.target, "total"), &total) ||
+        req.body.size() > BACKUP_CHUNK || at + req.body.size() > total) {
+        a.status = 400;
+        return a;
+    }
+    for (const std::string &d : { root, root + "/" + name.substr(2, 2) })
+        if (std::filesystem::create_directory(d, ec))
+            std::filesystem::permissions(d, std::filesystem::perms::owner_all, ec);
+    const std::string path = copy_path(root, name), part = path + ".part";
+    if (at == 0)
+        std::filesystem::remove(part, ec);
+    const uint64_t have = std::filesystem::exists(part, ec) ? (uint64_t)std::filesystem::file_size(part, ec) : 0;
+    if (at != have) {
+        a.status = 409;
+        a.body = "{\"have\":" + std::to_string(have) + "}";
+        return a;
+    }
+    FILE *f = fopen(part.c_str(), "ab");
+    bool ok = f && fwrite(req.body.data(), 1, req.body.size(), f) == req.body.size();
+    ok = (!f || fclose(f) == 0) && ok;
+    if (ok && at + req.body.size() == total) {
+        std::filesystem::rename(part, path, ec);
+        ok = !ec;
+        copy_changes_++;
+    }
+    if (!ok) {
+        a.status = 507;
+        return a;
     }
     a.status = 200;
     a.body = "{}";

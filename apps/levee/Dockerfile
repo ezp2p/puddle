@@ -22,7 +22,7 @@ RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=levee -DEZP2P_BU
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3t64 libjsoncpp26 libyaml-cpp0.8 libyaml-0-2 libuuid1 zlib1g libqrencode4 \
+ && apt-get install -y --no-install-recommends ca-certificates libssl3t64 libjsoncpp26 libyaml-cpp0.8 libyaml-0-2 libuuid1 zlib1g libqrencode4 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin levee \
  && mkdir /data && chown levee:levee /data && chmod 700 /data

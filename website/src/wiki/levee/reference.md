@@ -54,6 +54,7 @@ backups. It uses the protocol's library, **libpuddle-proto** (`libs/proto`), as 
 | `voice_port` | 3479 | voice channels (UDP), with `voice` |
 | `location` | none | where a voice server says it is: a country or state code (`AU-QLD`) |
 | `store.keep` | 3 | backups kept from each device, with `store` |
+| `snapshots` | none | a `.tar` of what is kept, to a folder (`dir`), S3 (`s3`) or both, `every_hours` (24), the newest `keep` (7; 0: all); [Snapshots](/wiki/levee/pools/#snapshots) |
 | `turn.port`, `turn.relay_ports`, `turn.public_ip` | 3478, `49160-49199`, the address's host | the relay for calls (UDP); `turn: false` turns it off |
 
 ## leveectl
@@ -66,6 +67,7 @@ backups. It uses the protocol's library, **libpuddle-proto** (`libs/proto`), as 
 | `leveectl link` | a link for Settings → Levee, offering everything its roles allow (good once) |
 | `leveectl release` | forget the owner of its Pools and backups, deleting them |
 | `leveectl status` | what it offers, who is joined, how much waits |
+| `leveectl snapshot` | take a snapshot now, where `snapshots` says |
 
 ## The data folder
 

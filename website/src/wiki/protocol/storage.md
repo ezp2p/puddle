@@ -114,6 +114,9 @@ it changes ([ezp2p/puddle#154](https://github.com/ezp2p/puddle/issues/154)).
 
 ### Batches, for a Nimbus
 
+*Replaced 2026-12-31:* a Levee keeps [a copy of the history](/wiki/protocol/lagoon/#the-copy-of-the-history) instead,
+made of blobs as below.
+
 A device sends a Nimbus what it appended as a **batch**: an encrypted blob, kept by the Nimbus under (the chat's tag, the
 day). Its first frame starts with the line `puddle-batch-v1 <device id> <seq>\n`, where `seq` counts that device's batches
 from 1 with no gaps, so a device that sees another's batch 7 without 6 knows one is missing. The rest is log records, as

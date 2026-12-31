@@ -2,6 +2,7 @@
  * blobs. See puddle_proto.h, "keeping history". */
 #include "puddle_proto.h"
 
+#include <cstdio>
 #include <openssl/core_names.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -102,6 +103,25 @@ int pp_history_kid(const unsigned char hk[PP_HISTORY_KEY_LEN], char out[PP_HISTO
     if (!hkdf(hk, PP_HISTORY_KEY_LEN, NULL, 0, kKidInfo, id, sizeof id))
         return -1;
     pp_hex_encode(id, sizeof id, out);
+    return 0;
+}
+
+int pp_copy_key(const unsigned char enc_sk[32], unsigned char key[PP_HISTORY_KEY_LEN])
+{
+    return pp_hkdf_sha256(enc_sk, 32, "", "puddle-copy-v1", key, PP_HISTORY_KEY_LEN);
+}
+
+int pp_copy_name(const unsigned char key[PP_HISTORY_KEY_LEN], char kind, const char *target, const char *body,
+                 const void *plain, size_t len, char out[PP_COPY_NAME_LEN + 1])
+{
+    char lane[PP_ID_LEN + 1], content[PP_ID_LEN + 1], hash[65];
+    if (kind < 'a' || kind > 'z')
+        return -1;
+    pp_sha256_hex(plain, len, hash);
+    if (pp_history_tag(key, "copy-lane", (std::string(target) + "\n" + body).c_str(), lane) != 0 ||
+        pp_history_tag(key, "copy-body", hash, content) != 0)
+        return -1;
+    snprintf(out, PP_COPY_NAME_LEN + 1, "%c.%.32s.%.32s", kind, lane, content);
     return 0;
 }
 
