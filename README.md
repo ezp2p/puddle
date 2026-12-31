@@ -69,25 +69,45 @@ servers inbetween.
 
 Puddle is the main app that you use to chat to your friends.
 
+You can link multiple Puddles together via a Levee, this allows you to have 
+Puddle on your desktop, phone, space station, potato, whatever.
+
 ### Ponds & Pools
 
-Miss Discord servers but don't want the Discord? That's where Ponds and Pools 
-come to th rescue.
+Ponds are hosted communal servers that are very similar to Discord servers.
 
-Ponds are hosted community servers with chat and voice channels. We're accepting
-PRs if you need them to do more. They live on your server and work very similar
-to Discord servers, except you're in full control.
+Pools bring a lot of Ponds features forward, but are entirely peer-to-peer.
 
-Pools are very similar to Ponds, offering as much of the same functionality as 
-possible, however they are entirely peer-to-peer. No central server; just a 
-bunch of Puddles syncing together.
+For Pools, Puddles all sync the state of the Pool with one another, so there's
+no need for a central server being online at all times.
 
 ### Levee
 
-Levee is a blind server that allows you to connect mesh multiple Puddles 
-together, while also acting as a relay, storage and seeding node.
+Levee is a multitool for Puddle. It's completely 'blind', which means it has 
+no method of decrypting your data, making it safe to host on rented servers.
 
+- **Relays** for Puddle, acting as your main address.
+- **Meshes** multiple Puddle instances together.
+- **Seeds** Pools so that you don't have to keep your Puddles always online.
+- **Stores** your Puddle history.
+- **Voice**: Levee can act as a voice server to extend Pool chat rooms.
 
+## Onboarding Your Friends
+
+Puddle has been designed so that a self-hoster can easily run Levees for their 
+friends to aid in adoption.
+
+The easiest way to onboard your friends is to host the Levee for them, have them
+install Puddle, then get them to connect their Puddle to the Levee you host for 
+them.
+
+Their Puddle will 'just work' because you're providing the infrastructure for 
+them.
+
+Levee is fully configurable, so as the administrator you can configure it to 
+only provide the functions you allow. We recommend only allowing Relay and Voice
+as those two use the least amount of bandwidth and never store anything to disk 
+long term.
 
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
