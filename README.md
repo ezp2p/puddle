@@ -92,53 +92,48 @@ no method of decrypting your data, making it safe to host on rented servers.
 - **Stores** your Puddle history.
 - **Voice**: Levee can act as a voice server to extend Pool chat rooms.
 
-## Onboarding Your Friends
-
-Puddle has been designed so that a self-hoster can easily run Levees for their 
-friends to aid in adoption.
-
-The easiest way to onboard your friends is to host the Levee for them, have them
-install Puddle, then get them to connect their Puddle to the Levee you host for 
-them.
-
-Their Puddle will 'just work' because you're providing the infrastructure for 
-them.
-
-Levee is fully configurable, so as the administrator you can configure it to 
-only provide the functions you allow. We recommend only allowing Relay and Voice
-as those two use the least amount of bandwidth and never store anything to disk 
-long term.
-
+You can configure what your Levee is capable off, so it can be as heavy or light
+as you wish to allow it to be.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- GETTING STARTED -->
 ## Getting Started
 
-Getting started is as simple as downloading the app from [our releases][releases-url] and running it: Windows, macOS
-and Linux (an AppImage), or `puddled` alone for a server. The newest build of `dev`, untested beyond the automated tests,
-is always at [dev-build](https://github.com/ezp2p/puddle/releases/tag/dev-build). See `docs/releases.md`.
+The fastest way to get started is to download Puddle from (our releases)[releases-url]
+and run the binary.
 
-You can preconfigure with the configuration file.
+I'm working on getting repositories setup so that you can easily install with 
+your distros package manager.
 
-### Prerequisites
+Running a Levee is as simple as: 
 
-TBD
+```
+services:
+  levee:
+    image: ghcr.io/ezp2p/levee:dev
+    environment:
+      LEVEE_ADDRESS: your.host.name
+      LEVEE_PUBLIC_IP: your public IP
+      LEVEE_TRUSTED_PROXIES: trusted proxies, if you're running a reverse proxy
+    ports:
+      - "3478:3478/udp" # For Voice Chats
+      - "49160-49167:49160-49167/udp" # For Voice Chats
+      - "443:443/tcp" # For Puddle-to-Levee communications
+```
 
-You'll need Qt headers to run though.
+Once you have Puddle on your desktop and Levee sitting somewhere reliable, 
+run docker compose logs levee on the server and copy the line starting levee://.
+In Puddle, paste it into Settings → Levee and choose Join.
+
+From there, the Levee is configured by Puddle. No need for CLI access.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ### Installation
 
 There are no official installation steps just yet. We just ship compiled 
 binaries for you to run.
-
-To run the headless Puddle in Docker, take [compose.yaml](compose.yaml) and [.env.example](.env.example) (as `.env`),
-and see [docs/docker.md](docs/docker.md):
-
-```sh
-docker compose up -d                      # with PUDDLE_ADVERTISE set in .env
-docker exec -it puddle puddled --init     # once: shows your recovery phrase, then the Puddle starts
-```
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -154,6 +149,8 @@ If you are a coder, we've written up a guide in CONTRIBUTING.md to help you get
 started. Don't worry, we're super chill here.
 
 AI contributions are totally welcome. There's no need to hide that here :)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- LICENSE -->
 ## License
