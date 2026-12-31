@@ -1,0 +1,43 @@
+title: ezp2p
+description: Chat that runs on your own computer, with no servers in the middle. Puddle, Pond, Pools and Levee.
+url: "https://www.ezp2p.org"
+baseurl: ""
+github: https://github.com/ezp2p/puddle
+
+# Built with Lanyon (github.com/lanyonssg/lanyon); _plugins/site.py adds what the pages need beyond it.
+plugins:
+  - https://github.com/lanyonssg/markdown-mistune.git
+
+# The top navigation, in order.
+nav:
+  - title: Puddle
+    url: /puddle/
+  - title: Pond
+    url: /pond/
+  - title: Pools
+    url: /pools/
+  - title: Levee
+    url: /levee/
+  - title: Terminology
+    url: /terminology/
+  - title: Wiki
+    url: /wiki/
+
+# The wiki's sections, in order. Each one is a folder in wiki/.
+wikis:
+  - id: about
+    title: About ezp2p
+  - id: decisions
+    title: Decisions
+  - id: encryption
+    title: Encryption Explained
+  - id: puddle
+    title: Puddle
+  - id: pond
+    title: Pond
+  - id: pools
+    title: Pools
+  - id: levee
+    title: Levee
+  - id: protocol
+    title: Protocol

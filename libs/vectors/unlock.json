@@ -1,0 +1,18 @@
+{
+  "about": "Unlocking from a device (the wiki's protocol/unlock): the certificate of `unlock_public` by the identity `id`; the offer of `offer_public`; and `wrapping_key` sealed to it as `kind` with `ephemeral_secret`. All hex but the texts; `certificate` and `offer` are base64.",
+  "id": "mw3am46w5weex4a4fqrc3avnub2a6knmgnk5nkjfzaprp5d2e64a",
+  "identity_seed": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "identity_public": "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+  "unlock_seed": "02070c11161b20252a2f34393e43484d52575c61666b70757a7f84898e93989d",
+  "unlock_public": "8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d",
+  "certificate": "oKtEeRVSuR2nIfuEyW4lmwwQLeSdFOCK7fA+9XYelZol89jW+YBkZCiU2pWQ/WgNqeLeqluoZldvUPTe1/wIDg==",
+  "kid": "51e2131b04a18b734f25e541f5d9d934",
+  "offer_secret": "070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e6164",
+  "offer_public": "5dcf0d8a6a6141364cb5fd97e47c753e6f3fc72acc1550ed38a51cd9274a8d37",
+  "offer": "hOWWsSaUMlSgdnbSnNRM9aPl2WY5/LMbEjl5u8S8j+AkiNHvUSD/iu5R1mEm/XFIwthncD54WgUXboWttlmCBg==",
+  "kind": "device",
+  "wrapping_key": "04111e2b3845525f6c798693a0adbac7d4e1eefb0815222f3c495663707d8a97",
+  "ephemeral_secret": "091a2b3c4d5e6f8091a2b3c4d5e6f708192a3b4c5d6e7f90a1b2c3d4e5f60718",
+  "enc": "2bf1f4eeb990acd148c3e20f0b87ae49bc8762313759b6a734bf73a88fa44976",
+  "sealed": "231bf68728d98c07fcf3917cac78b08c3f31a9d881095b6f0f06fd8b219b467a5b8d27d224991c6383c95b14ffe9347e"
+}

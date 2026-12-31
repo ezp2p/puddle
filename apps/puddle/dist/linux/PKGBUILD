@@ -1,0 +1,23 @@
+# Built by dist/linux/arch.sh straight from the source tree ($PUDDLE_SRC), at version $PUDDLE_VERSION.
+pkgname=puddle
+pkgver=$PUDDLE_VERSION
+pkgrel=1
+pkgdesc='Chat that runs on your own computer'
+arch=(x86_64)
+url='https://www.ezp2p.org'
+license=('custom')
+depends=(gcc-libs glibc openssl libyaml opus openh264 libdatachannel webrtc-audio-processing-1 libsecret qrencode
+         qt6-base qt6-declarative qt6-multimedia qt6-svg hicolor-icon-theme)
+makedepends=(cmake ninja pkgconf)
+options=(!debug)
+
+build() {
+  cmake -S "$PUDDLE_SRC" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DPUDDLE_BUILD_TESTS=OFF | tee configure.log
+  grep -q 'calls: with libdatachannel' configure.log
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

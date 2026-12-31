@@ -1,5 +1,8 @@
+# every image is built from the root of the repository: apps/*/Dockerfile
+.git
 build/
-.git/
-.cache/
-images/
+**/.cache/
 **/.DS_Store
+docs/
+website/
+apps/puddle/images/

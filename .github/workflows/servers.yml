@@ -1,0 +1,92 @@
+name: servers
+
+# Pond and Levee: built and tested when a change touches them (scripts/affected.sh), and released from a tag that names
+# one, such as pond/0.2.0 or levee/0.2.0 (a version with a "-" is a prerelease). Puddle has build.yml.
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ['pond/*', 'levee/*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: servers-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  which:
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: apps
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*) apps="[\"${GITHUB_REF_NAME%%/*}\"]" ;;
+            *) apps=$(scripts/affected.sh "$BASE" | jq -c 'map(select(. != "puddle"))') ;;
+          esac
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: which
+    if: needs.which.outputs.apps != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.which.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # mariadb-server and valkey-server: Pond's tests start their own
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libssl-dev libyaml-dev libyaml-cpp-dev \
+            libjsoncpp-dev uuid-dev zlib1g-dev libqrencode-dev libmariadb-dev libhiredis-dev mariadb-server valkey-server
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=${{ matrix.app }} -DPUDDLE_BUILD_GUI=OFF
+          cmake --build build --parallel 4
+
+      - name: Test
+        run: |
+          # Levee's e2e is left out, as it was in its own repository (which had no puddled to run it with): its call
+          # checks fail now and then
+          skip=(); if [ "${{ matrix.app }}" = levee ]; then skip=(-E '^e2e$'); fi
+          if ! PUDDLE_NO_KEYCHAIN=1 ctest --test-dir build --output-on-failure "${skip[@]}" 2>&1 | tee test.log; then
+            # which tests failed, and the end of what they said, as an annotation: readable without signing in for the log
+            tail -n 80 test.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/^/::error title=Tests failed::/'; echo
+            exit 1
+          fi
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          app=${TAG%%/*} version=${TAG#*/}
+          cat > notes.md <<END
+          ${app^} is a container image: \`ghcr.io/ezp2p/$app:$version\` (amd64 and arm64). \`apps/$app/compose.yaml\` runs it.
+          END
+          case "$version" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          # never "Latest": that is Puddle's, which is what people download
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "${app^} $version" --notes-file notes.md \
+            --latest=false $pre

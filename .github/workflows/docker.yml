@@ -1,15 +1,16 @@
 name: docker
 
-# puddled's container image, ghcr.io/<owner>/<repo>, for amd64 and arm64, each built on a runner of its own (no emulation),
-# then joined under one name (docs/docker.md):
-#   a pull request      both built, nothing published
+# The container images, for amd64 and arm64, each built on a runner of its own (no emulation), then joined under one name:
+# ghcr.io/ezp2p/puddle (puddled), ghcr.io/ezp2p/pond and ghcr.io/ezp2p/levee.
+#   a pull request      what it touches is built, nothing published
 #   a push to dev       "dev" and "dev-<commit>": the newest build of dev, replaced by the next push
-#   a tag like 0.2.0    "0.2.0" and "0.2"; and "latest" unless it is a prerelease (a tag with a "-", such as 0.2.0-rc.1)
+#   a tag               "0.2.0" and "0.2", and "latest" unless it is a prerelease (a "-", such as 0.2.0-rc.1). A tag like
+#                       0.2.0 releases Puddle's image; pond/0.2.0 and levee/0.2.0 release theirs.
 
 on:
   push:
     branches: [dev]
-    tags: ['[0-9]*.[0-9]*.[0-9]*']
+    tags: ['[0-9]*.[0-9]*.[0-9]*', 'pond/*', 'levee/*']
   pull_request:
   workflow_dispatch:
 
@@ -22,22 +23,41 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
   PUBLISH: ${{ github.event_name != 'pull_request' }}
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: amd64, os: ubuntu-24.04 }
-          - { arch: arm64, os: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.os }}
+  which:
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
     steps:
       - uses: actions/checkout@v5
         with:
-          submodules: true
+          fetch-depth: 0
+      - id: apps
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/pond/*|refs/tags/levee/*) apps="[\"${GITHUB_REF_NAME%%/*}\"]" ;;
+            refs/tags/*) apps='["puddle"]' ;;
+            *) apps=$(scripts/affected.sh "$BASE") ;;
+          esac
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: which
+    if: needs.which.outputs.apps != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.which.outputs.apps) }}
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v5
 
       - uses: docker/setup-buildx-action@v3
 
@@ -53,10 +73,11 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: apps/${{ matrix.app }}/Dockerfile
           platforms: linux/${{ matrix.arch }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=cacheonly' }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+          cache-from: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }},mode=max
 
       - name: Keep the digest
         if: env.PUBLISH == 'true'
@@ -69,19 +90,29 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: env.PUBLISH == 'true'
         with:
-          name: digest-${{ matrix.arch }}
+          name: digest-${{ matrix.app }}-${{ matrix.arch }}
           path: digests/*
           if-no-files-found: error
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [which, build]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.which.outputs.apps) }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.app }}
     steps:
+      - name: Version
+        if: github.ref_type == 'tag'
+        run: echo "VERSION=${GITHUB_REF_NAME#*/}" >> "$GITHUB_ENV"
+
       - uses: actions/download-artifact@v4
         with:
           path: digests
-          pattern: digest-*
+          pattern: digest-${{ matrix.app }}-*
           merge-multiple: true
 
       - uses: docker/setup-buildx-action@v3
@@ -98,15 +129,14 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref_name, '0.') }}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+            type=semver,pattern={{version}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' }}
+            type=semver,pattern={{major}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' && !startsWith(env.VERSION, '0.') }}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(env.VERSION, '-') }}
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
             type=sha,prefix=dev-,format=short,enable=${{ github.ref == 'refs/heads/dev' }}
           labels: |
-            org.opencontainers.image.title=puddled
-            org.opencontainers.image.description=Puddle, headless: self-hosted chat on your own computer
+            org.opencontainers.image.title=${{ matrix.app }}
 
       - name: Name the image
         working-directory: digests

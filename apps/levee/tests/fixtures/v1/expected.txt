@@ -1,0 +1,3 @@
+node 5rwlvihwrectmhmsakrbglkytrbrvlg7wcfrwnljvvvru4qk3yba
+owner kdsnhc3v3evyi3djkphvpxiw4toclf67oic7eokvefjhp3oaniwa
+pool x3gobr33gcbv2iocumfxeelpp2lywcidsqev7kg3n7jf3apx5vjq members 1 nodes 1 events 6
