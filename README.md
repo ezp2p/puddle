@@ -32,7 +32,7 @@
     <li>
       <a href="#about-the-project">About The Project</a>
       <ul>
-        <li><a href="#puddle">Puddle</a></li>
+        <li><a href="#puddle-1">Puddle</a></li>
         <li><a href="#ponds--pools">Ponds &amp; Pools</a></li>
         <li><a href="#levee">Levee</a></li>
       </ul>
