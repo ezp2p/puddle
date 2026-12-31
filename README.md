@@ -130,10 +130,53 @@ From there, the Levee is configured by Puddle. No need for CLI access.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-### Installation
+## Onboarding your Friends
 
-There are no official installation steps just yet. We just ship compiled 
-binaries for you to run.
+Puddle and Levee are both built with onboarding your friends in mind.
+
+My friends aren't going to setup Levees or install Puddles and figure it all
+out. They're just going to sit on Discord and never move over. Your friends
+might be similar.
+
+To make adoption easier, it's as simple as:
+
+1. Run the Levee for your friend, configure it as generously as you want.
+2. Tell your friend to install Puddle however is easiest.
+3. Give them the Levee join link and tell them where to set it.
+
+Once that's done, the two of you will be able to chat via Puddle.
+
+I would recommend only enabling voice and relay on Levee. That way you're not 
+storing their message long-term, and you're only burning bandwidth on them. If 
+you host at home, you bandwidths likely free.
+
+## Safety
+
+Puddle is designed to be as safe as possible to run on the open internet.
+
+- API is only accessible to friends. You can lock down the friend request API endpoint by only permitting friend requests that carry a preshared passphrase.
+- All communications are carried out by SSL using self-signed certificates (because we're not doing hostnames, remember?)
+- All communications are encrypted with public/private key pairs anyway, so your encrypted message is sent via an encrypted web protocol.
+- All data is encrypted on disk by Puddle; this gives us encryption at rest.
+- When configured for storage or seeding, all Puddle and Pool data remains encrypted and Levee cannot decrypt it.
+- When configured for relay, Levee is unable to decrypt what it is relaying to the Puddle.
+
+**Puddle is not, however, a "high-assurance secure messaging application".**
+
+The example that I give my LLM is mobile phones; users talk via a phone number 
+(address), and the communication goes via their carrier. We keep the direct 
+address part, let you be the carrier, and encrypt to protect against bad actors
+on the internet.
+
+We expect all Levee and Puddle operators to comply with lawful requests for 
+information, however I will note that Levee is completely blind. Levee operators
+cannot decrypt or view the data that they store for customers.
+
+This is fine in Australian law however it might not be fine in your country.
+It's worth looking into.
+
+This is why I recommend that you only relay for friends, instead of storing 
+their data for them.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
