@@ -45,7 +45,7 @@ config file and a data folder. A Puddle relays through one Levee. Run it on a se
 VPS, then join your Puddle to it with a one-time link.
 
 What it says on the wire is
-[part 06 of the Puddle Protocol](https://github.com/ezp2p/puddle/blob/dev/docs/protocol.md).
+[part 06 of the Puddle Protocol](/wiki/protocol/levee/).
 
 ## Next
 

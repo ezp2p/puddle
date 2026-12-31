@@ -5,23 +5,18 @@ all of them.
 
 - `src/`: the Jekyll site. `index.html`, `puddle.md`, `pond.md` and `levee.md` are the top pages; `src/wiki/<program>/`
   is the wiki, one folder per program (see `src/wiki/index.md` for how to add a page).
-- `.github/workflows/pages.yml` builds `src/` on every pull request and publishes it on every push to `master`.
+- `.github/workflows/pages.yml` builds `src/` on every pull request and publishes it on every push to `dev`.
+- The wiki's Contributing page is made from [`CONTRIBUTING.md`](../CONTRIBUTING.md) at the root: edit that file.
 
 ## Preview locally
 
-With Ruby 3.3 and Bundler:
+With Python 3, from the root of the repository:
 
 ```sh
-cd src
-bundle install
-bundle exec jekyll serve --livereload
-```
-
-Or with Docker:
-
-```sh
-docker run --rm -it -p 4000:4000 -v "$PWD/src:/site" -w /site ruby:3.3 \
-  sh -c 'bundle install && bundle exec jekyll serve --host 0.0.0.0 --livereload'
+pip install "git+https://github.com/lanyonssg/lanyon@0.0.6"
+website/scripts/sync-contributing.py
+lanyon -i website/src -o site
+python3 -m http.server -d site 4000
 ```
 
 Then open http://localhost:4000.

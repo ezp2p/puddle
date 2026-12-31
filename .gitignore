@@ -11,3 +11,5 @@ src/.jekyll-cache/
 src/.bundle/
 src/vendor/
 /build/
+# made from CONTRIBUTING.md by website/scripts/sync-contributing.py
+/website/src/wiki/about/contributing.md
