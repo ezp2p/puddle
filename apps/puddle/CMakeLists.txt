@@ -492,6 +492,7 @@ if(PUDDLE_BUILD_GUI)
       elseif(APPLE_USES_NON_EXEMPT_ENCRYPTION STREQUAL "false")
         set(PUDDLE_IOS_ENCRYPTION "<key>ITSAppUsesNonExemptEncryption</key><false/>")
       endif()
+      qt_add_ios_ffmpeg_libraries(puddle) # what Qt's video and sound are built on, which iOS apps carry themselves
       configure_file(src/gui/Info.ios.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.ios.plist.in @ONLY)
       target_sources(puddle PRIVATE src/gui/assets/ios/Assets.xcassets)
       set_source_files_properties(src/gui/assets/ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
