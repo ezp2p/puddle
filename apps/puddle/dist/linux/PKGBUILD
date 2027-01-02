@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc='Chat that runs on your own computer'
 arch=(x86_64)
 url='https://www.ezp2p.org'
-license=('custom')
+license=('MPL-2.0' 'MIT')
 depends=(gcc-libs glibc openssl libyaml opus openh264 libdatachannel webrtc-audio-processing-1 libsecret qrencode
          qt6-base qt6-declarative qt6-multimedia qt6-svg hicolor-icon-theme)
 makedepends=(cmake ninja pkgconf)

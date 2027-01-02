@@ -19,7 +19,7 @@
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
-[![Unlicense License][license-shield]][license-url]
+[![MPL 2.0 License][license-shield]][license-url]
 
 </div>
 
@@ -198,7 +198,8 @@ AI contributions are totally welcome. There's no need to hide that here :)
 <!-- LICENSE -->
 ## License
 
-Distributed under the Unlicense. See `LICENSE.txt` for more information.
+Distributed under the Mozilla Public License 2.0. See [LICENSE.txt](LICENSE.txt). Third-party code keeps its own
+licence.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
