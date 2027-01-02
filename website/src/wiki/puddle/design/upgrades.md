@@ -34,6 +34,7 @@ wrote, and keeps working in the same Pools and Ponds as people who haven't updat
 | 2026-12-29 (Puddle and Pond, passphrases) | New account records `join`; `join` and `join_code:` rows in a Pond's `settings`; Pond protocol 18 | No schema change. Older builds ignore them. |
 | 2026-12-29 (Puddle and Lagoon, Pools) | Voice channels (`kind: voice`), `channel.voice`, `voice.add`, `voice.remove` | Older builds keep the events, and show a voice channel as a text channel. |
 | 2026-12-29 (Pond, database) | Table `voice_servers`, column `channels.voice_server` | Added when `pondd` starts. Every channel may use any server, and a Pond with none added carries its voice as before. |
+| 2026-12-31 (Puddle and Levee, the copy of the history) | `copy` and `copy_days` on a Levee's account record; `state/levee-copy-<node>` and `state/levee-copies.json`; `node/copy/` on a Levee; `/lagoon/v1/copy` routes | Nothing to convert. A Levee already keeping backups gets the copy once both are updated; an older Levee or Puddle ignores it. |
 
 This starts with the first build that has a Pool window. Pools made with the test builds before it, which had no window,
 are not covered.

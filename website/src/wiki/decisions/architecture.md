@@ -99,7 +99,8 @@ round trip to the Nimbus for every change, and doesn't fit "everything is a log"
 
 **Decided:** the [account log](/wiki/protocol/account/) holds friends and their streams, people's profiles, read
 markers, blocks, invites, the access policy, which profile each place sees, paired devices and the call history. What
-stays per device: the outbox and file transfers (delivery is each device's own business), the Levee and the address
+stays per device: the outbox and file transfers (delivery is each device's own business), the Levee's join (though a
+change of relay is passed on, [Levee](/wiki/protocol/levee/)) and the address
 record last sent, and the owner token. Groups and Pond DMs keep their own logs. Conversation summaries aren't kept at
 all: they are worked out from the chats. *(2026-12-02, ezp2p/puddle#138)*
 

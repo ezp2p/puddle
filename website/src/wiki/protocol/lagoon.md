@@ -7,7 +7,7 @@ nav_order: 18
 still change. No test vectors yet. The routes and the `lagoon://` link keep the name of the program this came from.
 
 A Levee with the `seed` or `voice` role is a [pool node](/wiki/protocol/pools/) that one Puddle, its **owner**, looks
-after; with `store` it keeps that owner's backups. Towards a Pool's members it is a pool node and nothing more: it answers
+after; with `store` it keeps that owner's backups and a copy of their history. Towards a Pool's members it is a pool node and nothing more: it answers
 `/pool/v1/`, holds no Pool key, and counts only in Pools where it has been listed. This part is what it says with its
 owner, under `/lagoon/v1/`.
 
@@ -54,6 +54,10 @@ accepted only if it starts with the chain the node holds.
 | `GET /lagoon/v1/backups/get?name=&at=` | the next piece of one, at most 512 KiB |
 | `POST /lagoon/v1/backups/delete` | `{name}` |
 | `GET /lagoon/v1/recover/backups`, `.../recover/backups/get` | the same two, for a computer that has only the recovery phrase |
+| `POST /lagoon/v1/copy/put?name=&at=&total=` | a piece of an object of the copy, in order, at most 512 KiB |
+| `GET /lagoon/v1/copy?after=` | `{objects: [{name, size}], more}`: up to 1000, those after `after` |
+| `GET /lagoon/v1/copy/get?name=&at=` | the next piece of one, at most 512 KiB |
+| `POST /lagoon/v1/copy/delete` | `{names: [...]}`, or `{all: true}` |
 
 `pools/add` is `{pool, seeder?, events?}`:
 
@@ -82,6 +86,47 @@ the Pool's `node.add`. A reader ignores fields it doesn't know.
 A backup's name is `<device>.<made, ms>.puddle`. The Puddle seals it with its recovery phrase before sending, and the
 node keeps the newest few from each device. Recovery requests are signed with the signing key the phrase gives, which must
 be the newest key of the owner's chain; the sender id is not checked, and attempts are rate-limited.
+
+## The copy of the history
+
+*Added 2026-12-31.* With `store`, a Levee also keeps a copy of its owner's history as it arrives, in objects it can't
+read. A Levee that does says `"copy": true` in `status`; a Puddle puts nothing on one that doesn't.
+
+**The key** is HKDF-SHA256 of the identity's encryption private key (no salt, info `puddle-copy-v1`), so every device of
+the owner's has it and the recovery phrase gives it. Rolling the keys makes a new one: a Puddle that finds its key
+changed deletes what it had put and puts it again.
+
+**An object** answers one request of [part 13](/wiki/protocol/own-devices/), as another device of the owner's would. It is
+a blob ([part 11](/wiki/protocol/storage/)) under the copy's key, holding one line of JSON,
+`{"target": <route>, "body": <request body>, "day": "<YYYY-MM-DD or empty>"}`, and then the answer's bytes, all pages of
+a day as one.
+
+**Its name** is `<kind>.<lane>.<content>`: `kind` a letter, `lane` the first 32 characters of the
+[tag](/wiki/protocol/storage/#tags) `copy-lane` of `target`, a newline and `body`, and `content` those of the tag
+`copy-body` of the plaintext's SHA-256 in hex (`libs/vectors/copy.json`). A reader MUST refuse an object whose plaintext
+doesn't give its name.
+
+| Kind | Answers | |
+|---|---|---|
+| `a`, `c`, `p` | a day of the account log, of a chat, of a Pool's log (`own/events`, `own/pool/events`) | read on every catch-up |
+| `g` | a group's record (`own/group`) | |
+| `l`, `q` | the files there (`own/files`, `own/pool/files`); the writer's device id follows the body in the lane, so two devices' lists don't replace each other | |
+| `m` | a slice of a profile picture (`own/media`) | fetched when needed |
+| `f`, `k` | a file's size and hashes, and one chunk (`own/file`, `own/chunk`) | |
+| `r` | a Pool file's manifest or chunk (`own/pool/file`) | |
+
+A Levee only keeps, lists, hands back and deletes them.
+
+**Putting.** A device puts an object when what it would answer has changed, then deletes the object it put in that lane
+before. Two devices with the same day make the same name; where they differ, both objects are there until each has caught
+up. A file's chunks are put before its manifest, and the files before the list.
+
+**The window.** The owner may keep only the last *n* days. A device then puts no older day of a chat or Pool, nor files
+that only older messages carry, and deletes those that fall out. The account log, group records and pictures are kept
+whole.
+
+**Taking.** A device lists the copy and, if there are objects of the first kinds it has not seen, reads them and pulls
+from them as it would from another device: events join by their hash, the account log replays, group records merge.
 
 ## Behind a Levee
 

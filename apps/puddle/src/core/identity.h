@@ -126,6 +126,9 @@ void puddle_identity_public(puddle_identity *id, unsigned char sign_pub[32], uns
  * 0 or -1. puddle_identity_seal_kid says which key that is: hex SHA-256 of its public half. */
 int puddle_identity_open_seal(puddle_identity *id, const unsigned char enc[32], const void *info, size_t info_len, puddle_hpke *ctx);
 void puddle_identity_seal_kid(puddle_identity *id, char out[65]);
+/* The key of the copy kept at Levees (pp_copy_key), from the current encryption key: the same on every device of the
+ * owner's, and a new one once the keys are rolled. 0 or -1. */
+int puddle_identity_copy_key(puddle_identity *id, unsigned char out[32]);
 
 /* Ed25519 signature (64 bytes) by the current signing key. 0 or -1. */
 int puddle_identity_sign(puddle_identity *id, const void *data, size_t len, unsigned char sig[64]);

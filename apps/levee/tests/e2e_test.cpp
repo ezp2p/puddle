@@ -314,6 +314,28 @@ int main()
     CHECK(until([&] { return has_text(bob, a_id, "yes, from the second"); }, 30000));
     CHECK(alice.up());
     CHECK(until([&] { return has_text(alice, b_id, "is the other one on?") && has_text(alice, b_id, "yes, from the second"); }, 60000));
+
+    /* one relay for all her computers: choosing another on one moves the other, and choosing the first again moves both back */
+    {
+        LeveeProc other;
+        CHECK(other.ctl("init").rfind("Levee ", 0) == 0);
+        std::string there = other.ctl("join");
+        there = there.substr(0, there.find('\n'));
+        CHECK(other.start());
+        auto behind = [&](Node &n, const LeveeProc &l) {
+            Json::Value now = n.json("GET", "/api/v1/levee");
+            return now["attached"].asBool() && now["address"].asString() == "127.0.0.1:" + std::to_string(l.port);
+        };
+        Json::Value to;
+        to["link"] = there;
+        CHECK(alice.call("POST", "/api/v1/levee/join", levee::to_json(to)).status == 200);
+        CHECK(until([&] { return behind(two, other); }, 90000));
+        CHECK(until([&] { return behind(alice, other); }, 20000));
+        to["link"] = link; /* the Levee she was behind: it knows her, so the spent link does */
+        CHECK(two.call("POST", "/api/v1/levee/join", levee::to_json(to)).status == 200);
+        CHECK(until([&] { return behind(alice, lv); }, 90000));
+        CHECK(until([&] { return behind(two, lv); }, 20000));
+    }
     two.down();
 
     /* ---- a third, with nothing on it: it asks with a pairing link, and she allows it on the first ---- */

@@ -3,6 +3,7 @@
 #include "harness.h"
 #include "config.h"
 
+#include <cstdlib>
 #include <filesystem>
 
 using namespace levee;
@@ -75,6 +76,27 @@ int main()
     CHECK(load("join_token: abcdefghijklmnopqrstuvwx23\njoin_expiry_hours: 1\n", c) && c.join_token.size() == 26 && c.join_expiry_hours == 1);
     CHECK(!load("join_token: short\n", c) && err.find("join_token") != std::string::npos);
     CHECK(!load("join_expiry_hours: 0\n", c));
+
+    /* roles: the file's, and LEVEE_ROLE_<NAME> over it, one role each */
+    for (const char *v : { "LEVEE_ROLES", "LEVEE_ROLE_RELAY", "LEVEE_ROLE_SEED", "LEVEE_ROLE_VOICE", "LEVEE_ROLE_STORE" })
+        unsetenv(v);
+    CHECK(load("", c) && c.roles.relay && !c.roles.node());
+    setenv("LEVEE_ROLE_STORE", "1", 1);
+    CHECK(load("", c) && c.roles.relay && c.roles.store && !c.roles.seed && !c.roles.voice);
+    setenv("LEVEE_ROLE_RELAY", "0", 1);
+    CHECK(load("roles: [relay, seed]\n", c) && !c.roles.relay && c.roles.seed && c.roles.store);
+    setenv("LEVEE_ROLE_STORE", "", 1); /* empty, as compose passes an unset one: the file's say */
+    CHECK(load("roles: [voice, store]\n", c) && c.roles.voice && c.roles.store && !c.roles.relay);
+    CHECK(!load("", c) && err.find("every one is off") != std::string::npos);
+    setenv("LEVEE_ROLE_STORE", "yes", 1);
+    CHECK(!load("", c) && err.find("LEVEE_ROLE_STORE") != std::string::npos);
+    unsetenv("LEVEE_ROLE_STORE");
+    unsetenv("LEVEE_ROLE_RELAY");
+    setenv("LEVEE_ROLES", "relay,seed", 1); /* what earlier releases took */
+    setenv("LEVEE_ROLE_SEED", "0", 1);
+    CHECK(load("", c) && c.roles.relay && !c.roles.seed);
+    unsetenv("LEVEE_ROLES");
+    unsetenv("LEVEE_ROLE_SEED");
 
     std::filesystem::remove_all(dir);
     return finish("config_test");

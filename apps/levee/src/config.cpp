@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <set>
 
 namespace levee {
@@ -42,6 +43,90 @@ static bool check_keys(const YAML::Node &n, const std::set<std::string> &allowed
     return true;
 }
 
+/* "https://host[:port]" (or http://, for one on this machine's own network) */
+static bool endpoint_of(std::string text, S3Config &out)
+{
+    if (text.rfind("https://", 0) == 0)
+        text.erase(0, 8);
+    else if (text.rfind("http://", 0) == 0)
+        text.erase(0, 7), out.tls = false;
+    while (!text.empty() && text.back() == '/')
+        text.pop_back();
+    if (text.empty() || text.find_first_of("/?# ") != std::string::npos)
+        return false;
+    out.port = out.tls ? 443 : 80;
+    const size_t colon = text.rfind(':');
+    if (colon != std::string::npos && text.find(']', colon) == std::string::npos) {
+        const long p = strtol(text.c_str() + colon + 1, nullptr, 10);
+        if (p < 1 || p > 65535)
+            return false;
+        out.port = (unsigned)p;
+        text.erase(colon);
+    }
+    if (text.size() > 2 && text.front() == '[' && text.back() == ']')
+        text = text.substr(1, text.size() - 2);
+    out.host = text;
+    return !out.host.empty();
+}
+
+static bool snapshots_of(const YAML::Node &n, SnapshotConfig &out, std::string &err)
+{
+    if (!n.IsMap() || !check_keys(n, {"dir", "every_hours", "keep", "s3"}, "snapshots.", err))
+        return err.empty() ? (err = "snapshots: a map", false) : false;
+    if (n["dir"])
+        out.dir = n["dir"].as<std::string>();
+    if (n["every_hours"]) {
+        out.every_hours = n["every_hours"].as<double>();
+        if (!(out.every_hours > 0 && out.every_hours <= 24 * 365)) {
+            err = "snapshots.every_hours: out of range";
+            return false;
+        }
+    }
+    if (n["keep"] && !unsigned_of(n["keep"], "snapshots.keep", 1000000, out.keep, err))
+        return false;
+    if (YAML::Node s = n["s3"]) {
+        S3Config &c = out.s3;
+        if (!s.IsMap() || !check_keys(s, {"endpoint", "region", "bucket", "prefix", "access_key", "secret_key", "secret_key_file",
+                                          "path_style", "ca_file"},
+                                      "snapshots.s3.", err))
+            return err.empty() ? (err = "snapshots.s3: a map", false) : false;
+        auto text = [&](const char *key, std::string &to) {
+            if (s[key])
+                to = s[key].as<std::string>();
+        };
+        std::string endpoint, secret_file;
+        text("endpoint", endpoint);
+        text("region", c.region);
+        text("bucket", c.bucket);
+        text("prefix", c.prefix);
+        text("access_key", c.access_key);
+        text("secret_key", c.secret_key);
+        text("secret_key_file", secret_file);
+        text("ca_file", c.ca_file);
+        if (s["path_style"])
+            c.path_style = s["path_style"].as<bool>();
+        /* the keys may come from the environment instead, so they needn't be in the file */
+        if (const char *e = getenv("LEVEE_S3_ACCESS_KEY"); e && *e)
+            c.access_key = e;
+        if (const char *e = getenv("LEVEE_S3_SECRET_KEY"); e && *e)
+            c.secret_key = e;
+        if (!secret_file.empty()) {
+            std::ifstream in(secret_file);
+            if (!std::getline(in, c.secret_key)) {
+                err = "snapshots.s3.secret_key_file: cannot read " + secret_file;
+                return false;
+            }
+            while (!c.secret_key.empty() && (unsigned char)c.secret_key.back() <= ' ')
+                c.secret_key.pop_back();
+        }
+        if (!endpoint_of(endpoint, c) || c.bucket.empty() || c.access_key.empty() || c.secret_key.empty()) {
+            err = "snapshots.s3: needs an endpoint (https://host), a bucket, an access_key and a secret_key";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool load_config(const std::string &path, Config &c, std::string &err)
 {
     YAML::Node root;
@@ -55,7 +140,7 @@ bool load_config(const std::string &path, Config &c, std::string &err)
         err = path + ": not a map of settings";
         return false;
     }
-    if (!check_keys(root, {"listen", "port", "address", "data_dir", "unlock_secret_file", "join_token", "join_expiry_hours", "threads", "spool", "files", "turn", "trusted_proxies", "roles", "voice_port", "location", "store"}, "", err))
+    if (!check_keys(root, {"listen", "port", "address", "data_dir", "unlock_secret_file", "join_token", "join_expiry_hours", "threads", "spool", "files", "turn", "trusted_proxies", "roles", "voice_port", "location", "store", "snapshots"}, "", err))
         return false;
     try {
         if (root["listen"])
@@ -81,7 +166,8 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                 return false;
             }
         }
-        /* LEVEE_ROLES and LEVEE_LOCATION win over the file, so a container is given a new role without editing it */
+        /* LEVEE_ROLE_<NAME> and LEVEE_LOCATION win over the file, so a container is given a new role without editing it.
+         * LEVEE_ROLES, the whole list, is what releases before these took: still read, under them */
         std::vector<std::string> names;
         const char *env = getenv("LEVEE_ROLES");
         if (env && *env) {
@@ -122,6 +208,25 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                 }
             }
         }
+        static const struct {
+            const char *var;
+            bool Roles::*on;
+        } role_vars[] = { { "LEVEE_ROLE_RELAY", &Roles::relay }, { "LEVEE_ROLE_SEED", &Roles::seed },
+                          { "LEVEE_ROLE_VOICE", &Roles::voice }, { "LEVEE_ROLE_STORE", &Roles::store } };
+        for (const auto &r : role_vars) {
+            const char *v = getenv(r.var);
+            if (!v || !*v)
+                continue;
+            if (strcmp(v, "0") != 0 && strcmp(v, "1") != 0) {
+                err = std::string(r.var) + ": 1 (on) or 0 (off)";
+                return false;
+            }
+            c.roles.*r.on = *v == '1';
+        }
+        if (!c.roles.relay && !c.roles.node()) {
+            err = "roles: every one is off; a Levee needs at least one of relay, seed, voice and store";
+            return false;
+        }
         if (root["voice_port"] && !unsigned_of(root["voice_port"], "voice_port", 65535, c.voice_port, err))
             return false;
         const char *where = getenv("LEVEE_LOCATION");
@@ -142,6 +247,10 @@ bool load_config(const std::string &path, Config &c, std::string &err)
                 else if (!unsigned_of(s["keep"], "store.keep", 1000, c.store_keep, err))
                     return false;
             }
+        }
+        if (YAML::Node s = root["snapshots"]) {
+            if (!snapshots_of(s, c.snapshots, err))
+                return false;
         }
         if (root["unlock_secret_file"])
             c.unlock_secret_file = root["unlock_secret_file"].as<std::string>();
@@ -230,6 +339,10 @@ bool load_config(const std::string &path, Config &c, std::string &err)
         }
     } catch (const std::exception &e) {
         err = path + ": " + e.what();
+        return false;
+    }
+    if (c.snapshots.on() && !c.roles.node()) {
+        err = "snapshots: there is nothing to take one of without the store or seed role (`roles`)";
         return false;
     }
     if (c.address.empty()) {

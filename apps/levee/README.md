@@ -6,7 +6,7 @@ is off, what needs no answer waits at the Levee and is handed over when it comes
 sealed end to end, and it signs nothing in your name.
 
 One Levee relays for one person: several of their devices can be attached at once, each a whole Puddle. If its admin
-allows it (`roles`), it can also seed their Pools, carry voice and keep their backups. It is a headless daemon with a
+allows it (`roles`), it can also seed their Pools, carry voice and keep their backups and a copy of their history, neither of which it can read. It is a headless daemon with a
 config file and a data folder: no database, no app.
 
 ## Docs

@@ -62,7 +62,7 @@ class Chats : public QObject {
     Q_PROPERTY(bool leveeCalls READ leveeCalls NOTIFY leveeChanged)                     // it has a relay for calls
     Q_PROPERTY(bool leveePondVoiceDirect READ leveePondVoiceDirect NOTIFY leveeChanged) // Pond voice skips the relay (the owner's choice)
     // the owner's Levees that seed, carry voice or keep backups (the wiki's protocol/lagoon), each with every Pool we are
-    // in: [{id, address, checked, reachable, used, free (bytes), seeds, voice, location, offersStore, store, lastBackup (ms),
+    // in: [{id, address, checked, reachable, used, free (bytes), seeds, voice, location, offersStore, store, lastBackup (ms), offersCopy, copy, copyDays, lastCopy (ms), copyFailed,
     // backupFailed, offersRelay, relaying, pools: [{id, name, assigned, may, events, files, filesHere}]}]
     Q_PROPERTY(QVariantList leveeNodes READ leveeNodes NOTIFY nodesChanged)
     Q_PROPERTY(QVariantList foundedPools READ foundedPools NOTIFY nodesChanged) // [{id, name, members}]: may members add Levees
@@ -138,6 +138,8 @@ public:
     Q_INVOKABLE void assignNode(const QString &id, const QString &pool);
     Q_INVOKABLE void unassignNode(const QString &id, const QString &pool);
     Q_INVOKABLE void storeOnNode(const QString &id, bool store);
+    Q_INVOKABLE void copyOnNode(const QString &id, bool copy);
+    Q_INVOKABLE void copyDaysOnNode(const QString &id, int days); // 0: all of it
     Q_INVOKABLE void relayThroughNode(const QString &id, bool on);
     Q_INVOKABLE void backupToNode(const QString &id);
     bool leveeCalls() const { return levee_.value("calls").toBool(); }

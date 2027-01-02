@@ -244,6 +244,26 @@ A device asking to become one of the owner's ([Own devices](/wiki/protocol/own-d
 `X-Puddle-To-Device: <16 hex>`, taken from its pairing link. The Levee hands that `/device/v1/` request to that device and
 no other; if it isn't attached, the request is not answered.
 
+## Changing the relay
+
+*(2026-12-31.)* There is one relay for all of a person's devices. A device that joins another Levee tells the rest through
+the one it leaves, which keeps the person's join as it was:
+
+    POST /levee/v1/moved    {"note": "<base64>"}
+
+signed as the Puddle, with `X-Puddle-Device`. The note names the new Levee
+(`{"moved":1,"address","id","seal"}`), sealed as the copy of the history is
+([part 14](/wiki/protocol/lagoon/)), so only the person's devices can read or write one. The Levee keeps the last one, and
+puts it in every `inbox` answer to a device other than its author:
+
+    "moved": {"n": <number>, "note": "<base64>"}
+
+A request that is waiting is answered at once; one that says `X-Puddle-Moved: <n>`, having heard that one, waits as usual.
+A device follows by attaching at the Levee named, with no token, since that Levee knows the Puddle already. The device
+that joins also sends `{"note": ""}` to the Levee it joined, so that going back to an earlier one sends nobody away. If
+the old Levee can't be reached, the device keeps trying. A Levee or a Puddle from before this leaves it out, and each
+device is then changed by hand.
+
 ## Going out
 
     POST /levee/v1/send

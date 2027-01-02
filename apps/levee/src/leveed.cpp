@@ -13,6 +13,7 @@
 #include <drogon/drogon.h>
 
 #include "base/log.h"
+#include "snapshot.h"
 
 #include <atomic>
 #include <chrono>
@@ -199,8 +200,20 @@ int main(int argc, char **argv)
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
             }
         });
+    /* snapshots take as long as they take: on a thread of their own */
+    std::thread snapshots;
+    if (cfg.snapshots.on())
+        snapshots = std::thread([&cfg, &stopping] {
+            for (int i = 0; !stopping; i++) {
+                if (i % 120 == 0) /* about once a minute */
+                    snapshot_tick(cfg, wall_ms());
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+        });
     app().run();
     stopping = true;
+    if (snapshots.joinable())
+        snapshots.join();
     if (tick.joinable())
         tick.join();
     return 0;

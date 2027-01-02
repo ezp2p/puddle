@@ -1109,6 +1109,12 @@ void puddle_identity_seal_kid(puddle_identity *id, char out[65])
     puddle_sha256_hex(id->enc.pub, 32, out);
 }
 
+int puddle_identity_copy_key(puddle_identity *id, unsigned char out[32])
+{
+    std::lock_guard<std::mutex> hold(id->mu);
+    return pp_copy_key(id->enc.priv, out);
+}
+
 int puddle_identity_sign(puddle_identity *id, const void *data, size_t len, unsigned char sig[64])
 {
     id->mu.lock();

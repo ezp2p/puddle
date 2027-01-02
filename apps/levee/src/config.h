@@ -24,6 +24,28 @@ struct IpNet {
     unsigned bits = 0;
 };
 
+/* An S3 bucket, or anything that speaks as one does (MinIO, Garage, R2, B2, ...) */
+struct S3Config {
+    std::string host;           /* from `endpoint` */
+    unsigned port = 443;
+    bool tls = true;
+    std::string region = "us-east-1";
+    std::string bucket, prefix; /* bucket "": no S3 */
+    std::string access_key, secret_key;
+    bool path_style = true;     /* endpoint/bucket/key, not bucket.endpoint/key */
+    std::string ca_file;        /* "" for the system's certificates */
+    uint64_t part_bytes = 64ull << 20; /* larger snapshots go up in parts this size */
+};
+
+/* "snapshots": a tar of what is kept, every so often */
+struct SnapshotConfig {
+    std::string dir;           /* "" for none */
+    S3Config s3;
+    double every_hours = 24;
+    unsigned keep = 7;         /* in each place; 0 = all */
+    bool on() const { return !dir.empty() || !s3.bucket.empty(); }
+};
+
 /* What the operator lets this Levee do ("roles" in levee.yaml); a Puddle can only use what is offered. */
 struct Roles {
     bool relay = true;  /* be a Puddle's public side */
@@ -38,6 +60,7 @@ struct Config {
     unsigned voice_port = 0;  /* UDP: what every voice connection shares; 0 = `port`'s number */
     std::string location;     /* where it is, for people choosing a voice server: ISO 3166, "AU" or "AU-WA"; "" not said */
     unsigned store_keep = 3;  /* backups kept from each of the owner's devices; 0 = all */
+    SnapshotConfig snapshots;
     std::string listen = "0.0.0.0";
     unsigned port = 8443;    /* TCP: HTTPS, everything but calls */
     std::string address;     /* host[:port] others reach the Puddle at, through a reverse proxy or not: required */

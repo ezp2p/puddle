@@ -32,6 +32,18 @@ those devices link through: see [Puddle, Nimbus and Levee](/wiki/decisions/archi
 **Decided 2026-12-30** (ezp2p/puddle#237). There is no separate seed node or backup node. A Levee's admin chooses what it
 may do (`relay`, `seed`, `voice`, `store`), and the owner chooses in Puddle what it does for them.
 
+### A blind copy of the history, and snapshots
+
+**Decided 2026-12-31.** A Levee that keeps backups also keeps a copy of the whole history as it arrives, or the last *n*
+days if the owner says so, encrypted so it can't read it. The operator can have it write snapshots of what it keeps to a
+folder or an S3 bucket ([Pools, voice and backups](/wiki/levee/pools/)). This is the blind storage that was to be
+Nimbus's.
+
+**Why the copy answers the same requests as another device:** a device catches up from it with the code it already uses
+with its other devices. **Considered:** batches of log records under chat tags
+([Storage](/wiki/protocol/storage/#batches-for-a-nimbus)), which covered chats only and needed every device to share
+one history key.
+
 ### When the Levee gives up
 
 **Decided 2026-11-25.** The Levee's side is built (ezp2p/levee#14). The Puddle's and the protocol's are in review (ezp2p/puddle#73, ezp2p/protocol#8). A request the Levee gives

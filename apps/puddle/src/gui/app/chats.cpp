@@ -364,6 +364,11 @@ QVariantList Chats::leveeNodes() const
                                 { "lastBackup", v.toObject().value("last_backup").toObject().value("at").toDouble() },
                                 { "backupFailed", v.toObject().value("last_backup").toObject().contains("ok")
                                                       && !v.toObject().value("last_backup").toObject().value("ok").toBool() },
+                                { "offersCopy", status.value("copy").toBool() }, { "copy", v.toObject().value("copy").toBool() },
+                                { "copyDays", v.toObject().value("copy_days").toInt() },
+                                { "lastCopy", v.toObject().value("last_copy").toObject().value("at").toDouble() },
+                                { "copyFailed", v.toObject().value("last_copy").toObject().contains("ok")
+                                                    && !v.toObject().value("last_copy").toObject().value("ok").toBool() },
                                 { "offersRelay", status.value("relay").toBool() }, { "relaying", v.toObject().value("relaying").toBool() },
                                 { "used", status.value("disk_used").toDouble() }, { "free", status.value("disk_free").toDouble() },
                                 { "pools", pools } });
@@ -449,6 +454,8 @@ void Chats::unassignNode(const QString &id, const QString &pool)
 }
 
 void Chats::storeOnNode(const QString &id, bool store) { nodeDo(path("levees", id, "settings"), QJsonObject{ { "store", store } }); }
+void Chats::copyOnNode(const QString &id, bool copy) { nodeDo(path("levees", id, "settings"), QJsonObject{ { "copy", copy } }); }
+void Chats::copyDaysOnNode(const QString &id, int days) { nodeDo(path("levees", id, "settings"), QJsonObject{ { "copy_days", days } }); }
 void Chats::relayThroughNode(const QString &id, bool on) { nodeDo(path("levees", id, "relay"), QJsonObject{ { "on", on } }); }
 void Chats::backupToNode(const QString &id) { nodeDo(path("levees", id, "backup"), QJsonObject{}); }
 

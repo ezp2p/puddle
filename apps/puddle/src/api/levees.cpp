@@ -15,7 +15,8 @@
  *   GET  /api/v1/levees                        them, with the Pools each is in
  *   POST /api/v1/levees/add {link}             bind one: claim what it offers, and relay through it if the link says so
  *   GET  /api/v1/levees/{id}                   asked how it is
- *   POST /api/v1/levees/{id}/settings {store}  keep our backups there, or don't
+ *   POST /api/v1/levees/{id}/settings {store?, copy?, copy_days?}  keep our backups there, or don't; with them, a copy
+ *                                              of the history (on unless turned off; copy_days 0 = all of it)
  *   POST /api/v1/levees/{id}/relay {on}        have it relay for us (there is one relay), or stop
  *   POST /api/v1/levees/{id}/backup            back up there now
  *   POST /api/v1/levees/{id}/pools/add|remove {pool}   seed it there (and carry its voice)
@@ -38,13 +39,17 @@ constexpr size_t EVENTS_A_REQUEST = 256 * 1024; /* of a Pool's admin log, when h
 std::string record(const Node &l)
 {
     return "{\"address\":" + pool::json_str(l.address) + ",\"sign\":\"" + pool::b64(l.sign.data(), 32) + "\",\"seal\":\"" +
-           pool::b64(l.seal.data(), 32) + "\",\"store\":" + (l.store ? "true" : "false") + "}";
+           pool::b64(l.seal.data(), 32) + "\",\"store\":" + (l.store ? "true" : "false") + ",\"copy\":" + (l.copy ? "true" : "false") +
+           ",\"copy_days\":" + std::to_string(l.copy_days) + "}";
 }
 
 bool parse(const std::string &id, const std::string &rec, Node *l)
 {
-    std::string sign, seal, store;
+    std::string sign, seal, store, copy;
+    int64_t days = 0;
     l->id = id;
+    l->copy = !(pool::json_get_raw(rec, "copy", &copy) && copy == "false");
+    l->copy_days = pool::json_get_int(rec, "copy_days", &days) && days > 0 && days < 1000000 ? (int)days : 0;
     l->store = pool::json_get_raw(rec, "store", &store) && store == "true";
     return pool::json_get(rec, "address", &l->address) && pool::json_get(rec, "sign", &sign) && pool::json_get(rec, "seal", &seal) &&
            pool::unb64_key(sign, &l->sign) && pool::unb64_key(seal, &l->seal);
@@ -252,12 +257,12 @@ bool unlist(const puddle_call *c, const std::string &pool, const std::string &id
 }
 
 /* when we last backed up there, from the device's own note (service/levee_backup.h) */
-std::string backup_note(const puddle_call *c, const std::string &id)
+std::string backup_note(const puddle_call *c, const std::string &id, const char *notes = "levee-backups.json")
 {
     char *data = nullptr;
     size_t len = 0;
     std::string note;
-    if (puddle_record_get(c->ctx->storage, "state", "levee-backups.json", &data, &len) == 0)
+    if (puddle_record_get(c->ctx->storage, "state", notes, &data, &len) == 0)
         pool::json_get_raw(std::string(data, len), id.c_str(), &note);
     free(data);
     return note;
@@ -268,9 +273,10 @@ std::string json(const puddle_call *c, const Node &l)
     std::string pools;
     for (const std::string &p : listed_in(c, l.id))
         pools += (pools.empty() ? "\"" : ",\"") + p + "\"";
-    const std::string note = backup_note(c, l.id);
+    const std::string note = backup_note(c, l.id), copied = backup_note(c, l.id, "levee-copies.json");
     return "{\"id\":\"" + l.id + "\",\"address\":" + pool::json_str(l.address) + ",\"store\":" + (l.store ? "true" : "false") +
-           ",\"relaying\":" + (relaying(l) ? "true" : "false") + (note.empty() ? "" : ",\"last_backup\":" + note) + ",\"pools\":[" +
+           ",\"relaying\":" + (relaying(l) ? "true" : "false") + (note.empty() ? "" : ",\"last_backup\":" + note) + ",\"copy\":" + (l.copy ? "true" : "false") +
+           ",\"copy_days\":" + std::to_string(l.copy_days) + (copied.empty() ? "" : ",\"last_copy\":" + copied) + ",\"pools\":[" +
            pools + "]}";
 }
 
@@ -314,8 +320,11 @@ int add(const puddle_call *c, puddle_jw *)
     Node l = parsed.at;
     if (parsed.node) {
         for (const Node &old : levees::all(c->ctx))
-            if (old.id == l.id)
+            if (old.id == l.id) {
                 l.store = old.store;
+                l.copy = old.copy;
+                l.copy_days = old.copy_days;
+            }
         Reply r = send(c->ctx, l, "POST", "claim", claim(c->ctx, parsed.code));
         if (r.status != 200)
             throw r.refused ? Error(409, "refused") : Error(502, "unreachable"); /* a code used up, or another's */
@@ -348,18 +357,31 @@ bool offers(const puddle_call *c, const Node &l, const char *what)
     return pool::json_get_raw(status.body, what, &raw) && raw == "true";
 }
 
-/* {"store": bool} */
+/* {"store"?: bool, "copy"?: bool, "copy_days"?: n} */
 int settings(const puddle_call *c, puddle_jw *)
 {
     Body b(c);
     Node l = one(c);
-    const bool store = flag(b, "store");
-    if (store && !offers(c, l, "store"))
+    if (!b.has("store") && !b.has("copy") && !b.has("copy_days"))
+        throw Error(400, "bad_request");
+    const bool store = b.has("store") ? flag(b, "store") : l.store;
+    if (b.has("copy"))
+        l.copy = flag(b, "copy");
+    if (b.has("copy_days")) {
+        int64_t days = 0;
+        if (puddle_json_int64(b.raw("copy_days"), &days) != 0 || days < 0 || days >= 1000000)
+            throw Error(400, "bad_request");
+        l.copy_days = (int)days;
+    }
+    if (store && !l.store && !offers(c, l, "store"))
         throw Error(409, "not_offered");
+    const bool turned_on = store && !l.store;
     l.store = store;
     keep(c->ctx, l);
-    if (store && c->ctx->levee_backup)
+    if (turned_on && c->ctx->levee_backup)
         c->ctx->levee_backup(c->ctx, l.id.c_str());
+    if (c->ctx->levee_copy)
+        c->ctx->levee_copy(c->ctx);
     return answer(c, json(c, l));
 }
 

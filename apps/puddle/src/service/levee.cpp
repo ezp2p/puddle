@@ -1,8 +1,10 @@
 #include "federation/own.h"
 #include "federation/pools.h"
 #include "service/levee.h"
+#include "service/levee_copy.h"
 
 #include "base/encoding.h"
+#include "base/hash.h"
 #include "base/json.h"
 #include "base/log.h"
 #include "base/seal.h"
@@ -49,6 +51,8 @@ struct Worker {
         std::vector<std::string> for_whom;
     };
     std::deque<FileJob> files; /* to leave at the Levee (spec/06, "Files") */
+    uint64_t moved_seen = 0;   /* the note of another device's move last heard from this Levee */
+    int64_t moved_tried = 0;   /* when we last tried to follow it */
 };
 
 constexpr size_t INBOX_MAX = 16u << 20;
@@ -185,6 +189,110 @@ int attach(puddle_ctx *ctx, Worker *w, const puddle_address &addr, const char *l
     }
     puddle_net_reply_free(&r);
     return rc;
+}
+
+/* ---- one relay for all the owner's devices (spec/06, "Changing the relay") ---- */
+
+/* What a device leaves at the Levee it moved from, for the others still there: where to go. Sealed as the copy of the history
+ * is, so only they can read or write it. */
+std::string moved_note(puddle_ctx *ctx, const puddle_levee_state &to)
+{
+    unsigned char key[PP_HISTORY_KEY_LEN];
+    if (puddle_identity_copy_key(ctx->identity, key) != 0)
+        return "";
+    char seal[65];
+    puddle_hex_encode(to.seal_key, 32, seal);
+    const std::string plain = std::string("{\"moved\":1,\"address\":\"") + to.address.address + "\",\"id\":\"" + to.id + "\",\"seal\":\"" +
+                              seal + "\"}";
+    const std::string sealed = puddle_copy_seal(key, plain);
+    std::string out(sealed.size() * 4 / 3 + 8, '\0');
+    out.resize(puddle_base64_encode((const unsigned char *)sealed.data(), sealed.size(), out.data(), out.size()));
+    return out;
+}
+
+/* Tell `at` where its other devices are to go ("" = here). Whether it is settled: told, or nothing there to tell. */
+bool tell_moved(puddle_ctx *ctx, Worker *w, const puddle_levee_state &at, const std::string &note)
+{
+    Worker none;
+    none.ctx = ctx;
+    puddle_net_reply r;
+    levee_call(w ? w : &none, at, "POST", "/levee/v1/moved", "{\"note\":\"" + note + "\"}", false, device_headers(ctx), nullptr, 15, 1024, &r);
+    const bool settled = r.result == PUDDLE_NET_OK; /* 404: it is a Levee from before this, or doesn't know us any more */
+    puddle_net_reply_free(&r);
+    return settled;
+}
+
+/* A Levee we couldn't tell, kept until we can: state/levee-moved.json. */
+void keep_unsent(puddle_ctx *ctx, const puddle_levee_state *old, const std::string &note)
+{
+    if (!old) {
+        puddle_record_remove(ctx->storage, "state", "levee-moved.json");
+        return;
+    }
+    char seal[65];
+    puddle_hex_encode(old->seal_key, 32, seal);
+    const std::string rec = std::string("{\"address\":\"") + old->address.address + "\",\"id\":\"" + old->id + "\",\"seal\":\"" + seal +
+                            "\",\"note\":\"" + note + "\"}";
+    puddle_record_put(ctx->storage, "state", "levee-moved.json", rec.data(), rec.size());
+}
+
+/* The Levee a note or a record names. */
+bool named_levee(const std::string &json, puddle_levee_state *lv)
+{
+    memset(lv, 0, sizeof *lv);
+    const std::string address = json_str(json.data(), json.size(), "address"), id = json_str(json.data(), json.size(), "id"),
+                      seal = json_str(json.data(), json.size(), "seal");
+    if (id.size() != 52 || !puddle_id_valid(id.c_str()) || seal.size() != 64 || puddle_hex_decode(seal.c_str(), lv->seal_key, 32) != 0 ||
+        puddle_address_parse(address.c_str(), &lv->address) != 0)
+        return false;
+    snprintf(lv->id, sizeof lv->id, "%s", id.c_str());
+    lv->joined = 1;
+    return true;
+}
+
+void send_unsent(Worker *w)
+{
+    char *data = nullptr;
+    size_t len = 0;
+    if (puddle_record_get(w->ctx->storage, "state", "levee-moved.json", &data, &len) != 0)
+        return;
+    const std::string rec(data, len);
+    free(data);
+    puddle_levee_state old;
+    if (!named_levee(rec, &old) || tell_moved(w->ctx, w, old, json_str(rec.data(), rec.size(), "note")))
+        keep_unsent(w->ctx, nullptr, "");
+}
+
+/* Another of the owner's devices relays through another Levee now: so do we. It knows us there already, so no token. */
+void follow(Worker *w, const puddle_levee_state &lv, const std::string &note)
+{
+    unsigned char key[PP_HISTORY_KEY_LEN];
+    std::string sealed(note.size(), '\0'), plain;
+    size_t n = 0;
+    puddle_levee_state to;
+    if (puddle_identity_copy_key(w->ctx->identity, key) != 0 ||
+        puddle_base64_decode(note.c_str(), (unsigned char *)sealed.data(), sealed.size(), &n) != 0)
+        return;
+    sealed.resize(n);
+    if (!puddle_copy_open(key, sealed, plain) || !named_levee(plain, &to) || !strcmp(to.id, lv.id))
+        return;
+    char err[300];
+    puddle_levee_state fresh;
+    if (attach(w->ctx, w, to.address, to.id, to.seal_key, "", &fresh, err, sizeof err) != 0) {
+        puddle_log(PUDDLE_LOG_WARN, "levee: another of your devices moved to %s, which we can't join: %s", to.address.address, err);
+        return;
+    }
+    fresh.after = 0;
+    fresh.joined_ms = puddle_ctx_now_ms(w->ctx);
+    puddle_levee_state now;
+    if (!puddle_levee_current(&now) || strcmp(now.id, lv.id) || puddle_levee_save(w->ctx->storage, &fresh) != 0)
+        return; /* the owner changed it here meanwhile */
+    puddle_log(PUDDLE_LOG_INFO, "levee: moved to %s, as another of your devices did", fresh.address.address);
+    w->attached = true;
+    w->peers_sent.clear();
+    w->moved_seen = 0;
+    w->moved_tried = 0;
+    puddle_sync_resume(w->ctx);
 }
 
 /* Who may reach us, as the Levee is told: everyone with a stream we'd take requests from, and our phones. */
@@ -532,6 +640,7 @@ void run(Worker *w)
             }
         }
         send_peers(w, lv);
+        send_unsent(w);
         for (;;) { /* files to leave there, before waiting on the inbox */
             Worker::FileJob job;
             {
@@ -545,7 +654,9 @@ void run(Worker *w)
                 puddle_log(PUDDLE_LOG_INFO, "levee: a file wasn't left there; friends fetch it from here instead");
         }
         puddle_net_reply r;
-        levee_call(w, lv, "GET", "/levee/v1/inbox?after=" + std::to_string(lv.after), "", false, device_headers(w->ctx), nullptr, 40, INBOX_MAX, &r);
+        const std::string heard = w->moved_seen ? "X-Puddle-Moved: " + std::to_string(w->moved_seen) + "\r\n" : "";
+        levee_call(w, lv, "GET", "/levee/v1/inbox?after=" + std::to_string(lv.after), "", false, device_headers(w->ctx) + heard, nullptr, 40,
+                   INBOX_MAX, &r);
         {
             std::lock_guard<std::mutex> g(w->mu);
             if (w->stop) {
@@ -564,7 +675,15 @@ void run(Worker *w)
         backoff = 1000;
         puddle_span items, it;
         size_t cur = 0;
-        uint64_t last = lv.after;
+        uint64_t last = lv.after, moved_n = 0;
+        std::string note;
+        if (puddle_json_valid_object(r.body, r.body_len) && puddle_json_member(r.body, r.body_len, "moved", &items) == 0) {
+            puddle_span v;
+            int64_t num = 0;
+            if (puddle_json_member(items.p, items.len, "n", &v) == 0 && puddle_json_int64(v, &num) == 0 && num > 0)
+                moved_n = (uint64_t)num;
+            note = json_str(items.p, items.len, "note");
+        }
         if (puddle_json_valid_object(r.body, r.body_len) && puddle_json_member(r.body, r.body_len, "items", &items) == 0) {
             while (puddle_json_array_next(items, &cur, &it) == 1) {
                 puddle_span v;
@@ -580,7 +699,14 @@ void run(Worker *w)
             if (puddle_levee_current(&now) && !strcmp(now.id, lv.id)) {
                 now.after = last;
                 puddle_levee_save(w->ctx->storage, &now);
+                lv.after = last;
             }
+        }
+        /* what was here for us is taken: now go where the others went, trying again now and then if that fails */
+        if (moved_n && (moved_n != w->moved_seen || puddle_ctx_now_ms(w->ctx) - w->moved_tried > 60000)) {
+            w->moved_seen = moved_n;
+            w->moved_tried = puddle_ctx_now_ms(w->ctx);
+            follow(w, lv, note);
         }
     }
 }
@@ -592,7 +718,8 @@ int join(puddle_ctx *ctx, const char *link, char *err, size_t errlen)
         snprintf(err, errlen, "that isn't a Levee's join link (levee://…)");
         return -1;
     }
-    puddle_levee_state st;
+    puddle_levee_state st, old;
+    const bool had = puddle_levee_current(&old);
     if (attach(ctx, nullptr, l.address, l.id, l.seal_key, l.token, &st, err, errlen) != 0)
         return -1;
     st.after = 0;
@@ -603,9 +730,20 @@ int join(puddle_ctx *ctx, const char *link, char *err, size_t errlen)
     }
     puddle_log(PUDDLE_LOG_INFO, "levee: joined %s; our address is its now", st.address.address);
     Worker *w = (Worker *)ctx->levee_worker;
+    /* there is one relay for all the owner's devices: this one is it now, and the old one tells those still on it */
+    tell_moved(ctx, nullptr, st, "");
+    keep_unsent(ctx, nullptr, "");
+    if (had && strcmp(old.id, st.id)) {
+        const std::string note = moved_note(ctx, st);
+        if (!note.empty() && !tell_moved(ctx, nullptr, old, note))
+            keep_unsent(ctx, &old, note);
+    }
     if (w) {
         std::lock_guard<std::mutex> g(w->mu);
         w->attached = false; /* attach again from the thread, which then holds the inbox */
+        w->moved_seen = 0;
+        if (w->sock != PUDDLE_SOCK_NONE)
+            puddle_sock_cut(w->sock); /* it may be waiting on the one left behind */
         w->kick = true;
         w->cv.notify_all();
     }

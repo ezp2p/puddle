@@ -5,6 +5,7 @@
 #include "core/levee.h"
 #include "service/levee.h"
 #include "service/levee_backup.h"
+#include "service/levee_copy.h"
 
 #include "core/account.h"
 #include "core/account_import.h"
@@ -392,7 +393,15 @@ puddle_server *puddle_server_create_unlocked(const puddle_config *cfg, const uns
     s->conversations = puddle_conversations_open_with(s->storage, err, errlen);
     if (!s->conversations)
         goto fail;
-    puddle_store_on_append(s->store, puddle_conversations_appended, s->conversations);
+    puddle_store_on_append(
+        s->store,
+        [](void *user, const char *chat) {
+            puddle_server *s = (puddle_server *)user;
+            puddle_conversations_appended(s->conversations, chat);
+            if (s->ctx.levee_copy)
+                s->ctx.levee_copy(&s->ctx); /* the copy at a Levee follows as things arrive */
+        },
+        s);
     {
         int moved = puddle_streams_take_profiles(s->streams, keep_old_profile, s->people);
         if (moved > 0)
@@ -576,6 +585,7 @@ void puddle_server_destroy(puddle_server *s)
     puddle_roll_slot_free(s->roll_slot);
     puddle_pond_followers_stop(s->ctx.pond_followers); /* if it ran and was not stopped */
     puddle_pdm_stop(&s->ctx);
+    puddle_levee_copy_stop(&s->ctx);
     puddle_levee_backup_stop(&s->ctx);
     puddle_levee_worker_stop(&s->ctx); /* before the Pools, which it asks who may call */
     puddle_pools_close(&s->ctx);       /* before the store and storage it keeps through */
@@ -739,6 +749,7 @@ int puddle_server_run(puddle_server *s)
     puddle_pools_start(&s->ctx);
     puddle_levee_worker_start(&s->ctx, &s->router); /* attached to our Levee, if we are behind one */
     puddle_levee_backup_start(&s->ctx);             /* backups to the Levees that keep them */
+    puddle_levee_copy_start(&s->ctx);               /* and the copy of the history there */
     /* copying from the owner's other devices (federation/own.h), once a minute, on a thread of its own */
     std::mutex own_mu;
     std::condition_variable own_cv;
@@ -850,6 +861,7 @@ int puddle_server_run(puddle_server *s)
     }
     own_cv.notify_all();
     own.join();
+    puddle_levee_copy_stop(&s->ctx);
     puddle_levee_backup_stop(&s->ctx);
     puddle_levee_worker_stop(&s->ctx);
     puddle_calls *calls = s->ctx.calls; /* a call going on ends, and the friend is told */

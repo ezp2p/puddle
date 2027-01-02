@@ -247,6 +247,8 @@ void Levee::handle(const HttpRequestPtr &req, Callback &&cb)
         return attach(req, std::move(cb));
     if (m == "POST" && seg.size() == 1 && seg[0] == "detach")
         return detach(req, std::move(cb));
+    if (m == "POST" && seg.size() == 1 && seg[0] == "moved")
+        return moved(req, std::move(cb));
     if (m == "POST" && seg.size() == 1 && seg[0] == "peers")
         return peers(req, std::move(cb));
     if (m == "GET" && seg.size() == 1 && seg[0] == "inbox")
@@ -510,9 +512,7 @@ void Levee::wake_polls(std::vector<std::pair<Callback, HttpResponsePtr>> &out)
             still.push_back(std::move(p));
             continue;
         }
-        Json::Value v;
-        v["items"] = items;
-        out.emplace_back(std::move(p.cb), json_answer(200, v));
+        out.emplace_back(std::move(p.cb), inbox_answer(items, p.device));
         last_poll_ = wall_ms();
     }
     polls_ = std::move(still);
@@ -612,6 +612,7 @@ void Levee::attach(const HttpRequestPtr &req, Callback &&cb)
             notices_.clear();
             devices_.clear();
             j.turn_user.clear();
+            j.moved.clear(), j.moved_by.clear(), j.moved_n = 0;
         }
         j.puddle = sig.id;
         j.chain = chain;
@@ -684,6 +685,54 @@ void Levee::detach(const HttpRequestPtr &req, Callback &&cb)
     cb(status_only(204));
 }
 
+/* One device of the Puddle's tells the others, through us, that it relays elsewhere now ({"note"}, sealed under a key only
+ * they have), or ("") that it relays here again. */
+void Levee::moved(const HttpRequestPtr &req, Callback &&cb)
+{
+    std::vector<std::pair<Callback, HttpResponsePtr>> later;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        pp_reqsig sig;
+        Json::Value body;
+        if (!from_puddle(req, sig) || !parse_object(std::string(req->body()), body) || !body["note"].isString())
+            return cb(not_found());
+        const std::string note = body["note"].asString(), device(req->getHeader("x-puddle-device"));
+        if (note.size() > 2048 || device.size() > 32)
+            return cb(not_found());
+        Join &j = store_.join();
+        j.moved = note;
+        j.moved_by = note.empty() ? "" : device;
+        j.moved_n = note.empty() ? 0 : store_.next_n();
+        if (!store_.save_join())
+            return cb(status_only(500));
+        if (!note.empty()) { /* whoever is waiting hears of it now */
+            std::vector<Poll> still;
+            for (Poll &p : polls_)
+                if (p.device == device)
+                    still.push_back(std::move(p));
+                else
+                    later.emplace_back(std::move(p.cb), inbox_answer(Json::Value(Json::arrayValue), p.device));
+            polls_ = std::move(still);
+        }
+    }
+    for (auto &[c, r] : later)
+        c(r);
+    cb(status_only(204));
+}
+
+/* What a device's inbox request is answered with: what there is for it, and where the others went, if one did. */
+HttpResponsePtr Levee::inbox_answer(const Json::Value &items, const std::string &device)
+{
+    Json::Value v;
+    v["items"] = items;
+    const Join &j = store_.join();
+    if (!j.moved.empty() && device != j.moved_by) {
+        v["moved"]["n"] = (Json::UInt64)j.moved_n;
+        v["moved"]["note"] = j.moved;
+    }
+    return json_answer(200, v);
+}
+
 void Levee::peers(const HttpRequestPtr &req, Callback &&cb)
 {
     std::lock_guard<std::mutex> g(mu_);
@@ -741,11 +790,11 @@ void Levee::inbox(const HttpRequestPtr &req, Callback &&cb)
     }
     bool any = false;
     Json::Value items = items_after(after, any, device);
-    if (any) {
-        Json::Value v;
-        v["items"] = items;
-        return cb(json_answer(200, v));
-    }
+    /* that another device moved is told at once to one that hasn't heard, and with every answer after */
+    const Join &j = store_.join();
+    const bool news = !j.moved.empty() && device != j.moved_by && std::to_string(j.moved_n) != std::string(req->getHeader("x-puddle-moved"));
+    if (any || news)
+        return cb(inbox_answer(items, device));
     Poll p;
     p.device = device;
     p.after = after;
@@ -1165,9 +1214,7 @@ void Levee::tick()
                 continue;
             }
             if (p.deadline <= now) {
-                Json::Value v;
-                v["items"] = Json::Value(Json::arrayValue);
-                later.emplace_back(std::move(p.cb), json_answer(200, v));
+                later.emplace_back(std::move(p.cb), inbox_answer(Json::Value(Json::arrayValue), p.device));
                 last_poll_ = now;
             } else {
                 still.push_back(std::move(p));

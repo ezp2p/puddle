@@ -95,6 +95,8 @@ private:
     void incoming(const drogon::HttpRequestPtr &req, Callback &&cb);
     void attach(const drogon::HttpRequestPtr &req, Callback &&cb);
     void detach(const drogon::HttpRequestPtr &req, Callback &&cb);
+    void moved(const drogon::HttpRequestPtr &req, Callback &&cb);
+    drogon::HttpResponsePtr inbox_answer(const Json::Value &items, const std::string &device);
     void peers(const drogon::HttpRequestPtr &req, Callback &&cb);
     void inbox(const drogon::HttpRequestPtr &req, Callback &&cb);
     void inbox_body(const drogon::HttpRequestPtr &req, uint64_t n, Callback &&cb);

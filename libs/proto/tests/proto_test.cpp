@@ -511,6 +511,20 @@ static void fill(unsigned char *b, size_t n, unsigned char start)
         b[i] = (unsigned char)(start + i);
 }
 
+/* the copy at a Levee: its key, and what an object is named (libs/vectors/copy.json) */
+static void test_copy(void)
+{
+    const std::string j = slurp(vectors_dir + "/copy.json");
+    CHECK(!j.empty());
+    unsigned char sk[32], key[32], want[32];
+    CHECK(pp_hex_decode(str(j.data(), j.size(), "encryption_private_key").c_str(), sk, 32) == 0 && pp_hex_decode(str(j.data(), j.size(), "copy_key").c_str(), want, 32) == 0);
+    CHECK(pp_copy_key(sk, key) == 0 && !memcmp(key, want, 32));
+    const std::string plain = str(j.data(), j.size(), "plain"), body = str(j.data(), j.size(), "body"), target = str(j.data(), j.size(), "target");
+    char name[PP_COPY_NAME_LEN + 1];
+    CHECK(pp_copy_name(key, str(j.data(), j.size(), "kind")[0], target.c_str(), body.c_str(), plain.data(), plain.size(), name) == 0 &&
+          str(j.data(), j.size(), "name") == name);
+}
+
 static void test_history(void)
 {
     /* fixed inputs, so another implementation can make the same bytes */
@@ -903,6 +917,7 @@ int main(int argc, char **argv)
     test_levee();
     test_sealed_request();
     test_pieces();
+    test_copy();
     test_history();
     test_unlock();
     test_pond_chain();

@@ -19,6 +19,10 @@
 #include "http/router.h"
 
 #ifdef __cplusplus
+#include "federation/own_mirror.h" /* puddle_own_ask */
+#endif
+
+#ifdef __cplusplus
 extern "C" {
 #endif
 
@@ -37,6 +41,20 @@ int puddle_own_link_waiting(const puddle_ctx *ctx);
 /* Pull what we lack from the device that answers at `address`. How many events were new, or -1 (nobody answered, or it
  * refused). */
 int puddle_own_pull(puddle_ctx *ctx, const char *address);
+
+#ifdef __cplusplus
+} /* extern "C" */
+
+/* What this Puddle would answer another of its owner's devices: `target` is one of the routes above (or own_mirror's). The
+ * status, with a 200's body in `out`. What a copy at a Levee is made of (service/levee_copy.h). */
+int puddle_own_serve(puddle_ctx *ctx, const char *target, const std::string &body, std::string &out);
+
+/* Pull what we lack from whatever answers `ask` as another device would. `chunks`: how many file chunks may be fetched. How
+ * many events were new, or -1 (it gave no index). */
+int puddle_own_pull_from(puddle_ctx *ctx, const puddle_own_ask &ask, int chunks);
+
+extern "C" {
+#endif
 
 /* Does the account log know of another device of ours? */
 int puddle_own_others(const puddle_ctx *ctx);
