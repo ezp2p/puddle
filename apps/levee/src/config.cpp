@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <yaml-cpp/yaml.h>
 
-#include <arpa/inet.h>
+#include "platform/compat.h"
 
 #include <cstdio>
 #include <cstring>

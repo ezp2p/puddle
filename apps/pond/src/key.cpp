@@ -13,14 +13,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
+#include "platform/compat.h"
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <sys/file.h>
 #include <sys/stat.h>
-#include <termios.h>
-#include <unistd.h>
 
 namespace pond {
 
@@ -294,7 +291,7 @@ bool read_seed(const std::string &data_dir, const Unlock &u, unsigned char seed[
     std::error_code ec;
     if (k.chain.empty() || !std::filesystem::exists(next, ec) || !current(next, why))
         return false;
-    if (rename(next.c_str(), path.c_str()) != 0) {
+    if (pp_rename(next.c_str(), path.c_str()) != 0) {
         OPENSSL_cleanse(seed, 32);
         err = "cannot write " + path;
         return false;
@@ -312,7 +309,7 @@ bool write_key_file(const std::string &data_dir, const std::string &name, const 
     bool ok = fd >= 0 && write(fd, text.data(), text.size()) == (ssize_t)text.size() && fsync(fd) == 0;
     if (fd >= 0)
         ok = close(fd) == 0 && ok;
-    ok = ok && rename(tmp.c_str(), path.c_str()) == 0;
+    ok = ok && pp_rename(tmp.c_str(), path.c_str()) == 0;
     if (!ok) {
         unlink(tmp.c_str());
         err = "cannot write " + path;
@@ -380,25 +377,25 @@ bool unlock_of(const Json::Value &j, const std::string &id, unsigned char key[32
 /* what a terminal types, not shown */
 std::string ask_hidden(const char *prompt)
 {
-    int fd = open("/dev/tty", O_RDWR);
-    if (fd < 0)
+    const int fd = pp_tty_in(), echo = pp_tty_out();
+    if (fd < 0 || echo < 0) {
+        if (fd >= 0)
+            close(fd);
+        if (echo >= 0)
+            close(echo);
         return "";
-    struct termios was, quiet;
-    bool tty = tcgetattr(fd, &was) == 0;
-    if (tty) {
-        quiet = was;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
-        tcsetattr(fd, TCSAFLUSH, &quiet);
     }
-    if (write(fd, prompt, strlen(prompt)) < 0) {}
+    const bool tty = pp_echo(fd, false);
+    if (write(echo, prompt, strlen(prompt)) < 0) {}
     std::string out;
     char ch;
     while (read(fd, &ch, 1) == 1 && ch != '\n')
         out += ch;
     if (tty)
-        tcsetattr(fd, TCSAFLUSH, &was);
-    if (write(fd, "\n", 1) < 0) {}
+        pp_echo(fd, true);
+    if (write(echo, "\n", 1) < 0) {}
     close(fd);
+    close(echo);
     if (!out.empty() && out.back() == '\r')
         out.pop_back();
     return out;
@@ -551,7 +548,7 @@ bool read_locked(const std::string &data_dir, LockedKey &out, std::string &err)
     };
     bool ok = current(path);
     if (!ok && !out.chain.empty() && current(next)) { /* replacing the key was stopped halfway: finished, as read_seed does */
-        ok = rename(next.c_str(), path.c_str()) == 0;
+        ok = pp_rename(next.c_str(), path.c_str()) == 0;
         sync_dir(data_dir);
     }
     if (!ok) {
@@ -759,7 +756,7 @@ bool replace_key(const std::string &data_dir, const Unlock &unlock, const std::s
             /* it opens again: the chain may name it. From then on it is the key, even if this stops here (read_seed). */
             OPENSSL_cleanse(again, sizeof again);
             ok = write_key_file(data_dir, "pond.keys", chain, err);
-            if (ok && rename((data_dir + "/pond.key.next").c_str(), (data_dir + "/pond.key").c_str()) == 0)
+            if (ok && pp_rename((data_dir + "/pond.key.next").c_str(), (data_dir + "/pond.key").c_str()) == 0)
                 sync_dir(data_dir);
         }
     }

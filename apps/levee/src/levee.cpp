@@ -2,11 +2,10 @@
 
 #include "util.h"
 
-#include <unistd.h>
+#include "platform/compat.h"
 #include <drogon/HttpClient.h>
 #include <trantor/utils/Logger.h>
 
-#include <arpa/inet.h>
 
 #include <algorithm>
 #include <cstring>

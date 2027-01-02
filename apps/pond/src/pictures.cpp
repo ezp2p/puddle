@@ -16,9 +16,9 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
-#include <fcntl.h>
+#include "platform/compat.h"
+#include <utime.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 namespace pond {
 
@@ -99,7 +99,7 @@ Outcome Service::store_picture(const std::string &bytes, std::string &hash)
     hash = sha256_hex(bytes);
     std::string path = picture_path(hash);
     if (access(path.c_str(), F_OK) == 0) {
-        utimes(path.c_str(), nullptr); /* sent again: it is wanted, so the sweep counts from now */
+        utime(path.c_str(), nullptr); /* sent again: it is wanted, so the sweep counts from now */
         return "";
     }
     mkdir(pictures_dir_.c_str(), 0755);
@@ -111,7 +111,7 @@ Outcome Service::store_picture(const std::string &bytes, std::string &hash)
     bool ok = f && fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     if (f)
         ok = (fclose(f) == 0) && ok;
-    if (!ok || rename(part.c_str(), path.c_str()) != 0) {
+    if (!ok || pp_rename(part.c_str(), path.c_str()) != 0) {
         LOG_ERROR << "cannot write " << path << ": " << strerror(errno);
         unlink(part.c_str());
         return "the Pond could not keep it";

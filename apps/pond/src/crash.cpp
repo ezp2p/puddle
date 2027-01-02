@@ -4,8 +4,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#ifndef _WIN32 /* the backtrace is glibc's and macOS's; on Windows a crash is left to the system */
 #include <execinfo.h>
 #include <unistd.h>
+#endif
 
 namespace pond {
 
@@ -20,6 +22,7 @@ struct Slot {
 };
 Slot slots[SLOTS];
 
+#ifndef _WIN32
 void say(const char *s)
 {
     size_t n = strlen(s);
@@ -71,11 +74,13 @@ void on_crash(int sig)
     /* still here: pondd is PID 1 in its container, and the kernel ignores a signal PID 1 raises at itself */
     _exit(128 + sig);
 }
+#endif
 
 } // namespace
 
 void crash_report_install()
 {
+#ifndef _WIN32
     void *warm[1];
     backtrace(warm, 1); /* loads libgcc now: the first call may allocate, which a crashed heap can't */
     for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE}) {
@@ -86,6 +91,7 @@ void crash_report_install()
         sa.sa_flags = SA_RESETHAND | SA_NODEFER;
         sigaction(sig, &sa, nullptr);
     }
+#endif
 }
 
 InFlight::InFlight(const std::string &method, const std::string &path, const std::string &peer) : slot_(-1)

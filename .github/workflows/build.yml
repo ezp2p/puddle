@@ -5,9 +5,10 @@ name: build
 #   a push to dev         the "dev-build" prerelease is replaced with this commit's downloads (one link to hand friends)
 #   a tag like 0.3.0      a release of that version (a tag with a "-", such as 0.3.0-rc.1, a prerelease)
 #   a push to master      a release of the version in VERSION, unless there is one already
-# The phone apps and their stores are mobile.yml's.
-# Downloads: the desktop app for Linux (AppImage, and Debian, Fedora and Arch packages), macOS (arm64 and Intel) and
-# Windows; puddled, leveed and pondd for Linux servers. The Pages workflow serves the distribution packages of the dev build and of
+# Puddle, Levee and Pond are built here from the same commit and released together, with their container images
+# (docker.yml) and the phone apps (mobile.yml, which also sends them to the stores).
+# Downloads: the desktop app for Linux (AppImage, and Debian, Fedora and Arch packages), macOS and Windows; the Android
+# APK and the iOS .ipa; puddled for Linux servers; leveed and pondd for Linux, macOS and Windows. amd64 and arm64. The Pages workflow serves the distribution packages of the dev build and of
 # the newest release as apt, dnf and pacman repositories.
 
 on:
@@ -44,9 +45,10 @@ jobs:
           - { name: server-linux-amd64,  os: ubuntu-22.04,     kind: server }
           - { name: server-linux-arm64,  os: ubuntu-22.04-arm, kind: server }
           # the desktop app (it embeds the Puddle, so nothing else is needed)
-          - { name: desktop-linux-x86_64, os: ubuntu-22.04,    kind: desktop }
+          - { name: desktop-linux-x86_64, os: ubuntu-22.04,    kind: desktop, qt_host: linux,       qt_arch: linux_gcc_64 }
+          - { name: desktop-linux-aarch64, os: ubuntu-22.04-arm, kind: desktop, qt_host: linux_arm64, qt_arch: linux_gcc_arm64 }
           - { name: desktop-macos-arm64, os: macos-15,         kind: desktop }
-          - { name: desktop-macos-intel, os: macos-15-intel,   kind: desktop }
+          - { name: desktop-macos-intel, os: macos-15-intel,   kind: desktop, qt_host: mac,         qt_arch: clang_64 }
     steps:
       - uses: actions/checkout@v5
 
@@ -81,6 +83,8 @@ jobs:
         if: (runner.os == 'Linux' && matrix.kind == 'desktop') || matrix.name == 'desktop-macos-intel'
         uses: jurplel/install-qt-action@v4
         with:
+          host: ${{ matrix.qt_host }}
+          arch: ${{ matrix.qt_arch }}
           # Intel macOS: 6.11, as Homebrew gives Apple silicon; its tests passed there on 6.11 and failed on 6.10
           version: ${{ runner.os == 'macOS' && '6.11.*' || '6.10.*' }}
           modules: 'qtmultimedia qtshadertools'
@@ -172,7 +176,7 @@ jobs:
               tar -C stage -czf "out/$NAME.tar.gz" "$NAME" ;;
             desktop-linux-*)
               LD_LIBRARY_PATH="$HOME/deps/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" \
-                scripts/package-appimage.sh build "$PWD/out/Puddle-$VERSION-linux-x86_64.AppImage" ;;
+                scripts/package-appimage.sh build "$PWD/out/Puddle-$VERSION-linux-$(uname -m).AppImage" ;;
             desktop-macos-*)
               NAME="Puddle-$VERSION-${{ matrix.name }}"; NAME="${NAME/-desktop-/-}"
               mkdir -p "stage/$NAME"
@@ -234,8 +238,14 @@ jobs:
 
   # Windows: the desktop app, built with MSYS2's UCRT64 (GCC, and every library as a package). No tests yet: they use POSIX headers.
   windows:
-    name: desktop-windows-x64
-    runs-on: windows-2022
+    name: desktop-windows-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64,   os: windows-2022,   msystem: UCRT64 }
+          - { arch: arm64, os: windows-11-arm, msystem: CLANGARM64 }
     defaults:
       run:
         shell: msys2 {0}
@@ -245,7 +255,7 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: ${{ matrix.msystem }}
           update: true
           install: zip git
           pacboy: >-
@@ -268,7 +278,7 @@ jobs:
         id: ldc
         with:
           path: apps/puddle/deps
-          key: ldc-${{ env.LIBDATACHANNEL }}-windows-ucrt64-2
+          key: ldc-${{ env.LIBDATACHANNEL }}-windows-${{ matrix.msystem }}-2
 
       - name: Build libdatachannel
         if: steps.ldc.outputs.cache-hit != 'true'
@@ -295,7 +305,7 @@ jobs:
 
       - name: Package
         run: |
-          NAME="Puddle-$VERSION-windows-x64"
+          NAME="Puddle-$VERSION-windows-${{ matrix.arch }}"
           scripts/package-windows.sh build "stage/$NAME"
           mkdir -p out
           (cd stage && zip -qr "../out/$NAME.zip" "$NAME")
@@ -303,7 +313,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-windows-x64
+          name: desktop-windows-${{ matrix.arch }}
           path: apps/puddle/out/*
           if-no-files-found: error
 
@@ -330,10 +340,87 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # Levee and Pond for macOS and Windows (scripts/package-server-native.sh)
+  server-macos:
+    name: server-${{ matrix.app }}-${{ matrix.platform }}
+    runs-on: ${{ matrix.platform == 'macos-intel' && 'macos-15-intel' || 'macos-15' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [levee, pond]
+        platform: [macos-arm64, macos-intel]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: brew install ninja openssl@3 libyaml yaml-cpp jsoncpp qrencode ${{ matrix.app == 'pond' && 'mariadb hiredis' || '' }}
+      - name: Build and package
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(cat VERSION)"
+          else V="dev-${GITHUB_SHA::7}"; fi
+          scripts/package-server-native.sh ${{ matrix.app }} "$V" ${{ matrix.platform }} out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.app }}-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: error
+
+  server-windows:
+    name: server-${{ matrix.app }}-windows-${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-2022' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [levee, pond]
+        arch: [x64, arm64]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.arch == 'arm64' && 'CLANGARM64' || 'UCRT64' }}
+          update: true
+          install: zip git
+          pacboy: >-
+            toolchain:p cmake:p ninja:p pkgconf:p ntldd:p
+            openssl:p libyaml:p yaml-cpp:p jsoncpp:p zlib:p qrencode:p libmariadbclient:p hiredis:p
+      - name: Build and package
+        run: |
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(cat VERSION)"
+          else V="dev-${GITHUB_SHA::7}"; fi
+          scripts/package-server-native.sh ${{ matrix.app }} "$V" windows-${{ matrix.arch }} out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.app }}-windows-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  # the phone apps (a pull request runs mobile.yml by itself)
+  mobile:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/mobile.yml
+    secrets: inherit
+
+  # the container images of all three (a pull request runs docker.yml by itself)
+  images:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/docker.yml
+    permissions:
+      contents: read
+      packages: write
+
+  # a tag has no branch run of servers.yml, so the Levee and Pond tests run here before it is released
+  servers:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/servers.yml
+
   release:
     # also when a job above didn't succeed: the first step below says whether that stops the release
     if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
-    needs: [build, packages, windows, server-programs]
+    needs: [build, packages, windows, server-programs, server-macos, server-windows, mobile, servers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -349,15 +436,19 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' || github.ref == 'refs/heads/master' }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
-          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop|package)-")) | select(.conclusion != "success")
+          jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server-|desktop-|package-|mobile / |servers / )")) | select(.conclusion != "success" and .conclusion != "skipped")
             | select($tag or ((.steps // []) | length) > 0) | .name' jobs.json > failed
           if [ -s failed ]; then echo "Not releasing. Failed: $(tr '\n' ' ' < failed)"; exit 1; fi
-          jq -r '.jobs[] | select(.name | test("^(server|desktop|package)-")) | select(.conclusion != "success")
+          jq -r '.jobs[] | select(.name | test("^(server-|desktop-|package-|mobile / |servers / )")) | select(.conclusion != "success" and .conclusion != "skipped")
             | "::warning::\(.name) never got a machine: released without it"' jobs.json
       - uses: actions/download-artifact@v4
         with:
           path: out
+          pattern: '{server,desktop,package,android,ios}-*'   # not the images' digests
           merge-multiple: true
+
+      - name: Leave out what isn't for downloading
+        run: rm -f out/*-debug.apk out/*.aab
 
       - name: Publish a release (tag)
         if: github.ref_type == 'tag'
@@ -408,10 +499,11 @@ jobs:
 
           - **Windows**: \`Puddle-…-windows-x64.zip\`. Unzip it anywhere and run \`Puddle.exe\`. Windows may say it "protected your PC": *More info* → *Run anyway* (the build isn't signed).
           - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (a dev build isn't notarized).
-          - **Linux**: \`Puddle-…-linux-x86_64.AppImage\`. \`chmod +x\` it and run it.
+          - **Linux**: \`Puddle-…-linux-x86_64.AppImage\` (or \`-aarch64\`). \`chmod +x\` it and run it.
+          - **Android**: \`…-android-arm64.apk\`. **iPhone and iPad**: \`…-ios-unsigned.ipa\`, to sign with your own Apple account.
           - **Debian 13, Fedora, Arch**: a \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\`, or add the [repository](https://www.ezp2p.org/wiki/puddle/releases/#linux-package-repositories) to get updates.
           - **Linux servers**: \`puddled-…\` is the Puddle without a window (\`puddled.service\` inside runs it under systemd --user).
-          - **Levee and Pond**: \`leveed-…\` and \`pondd-…\` (amd64 and arm64), built for Debian 13; \`INSTALL.txt\` inside says what they need.
+          - **Levee and Pond**: \`leveed-…\` and \`pondd-…\` for Linux (Debian 13), macOS and Windows; \`INSTALL.txt\` inside says what they need.
           EOF
           gh release delete "$BUILD" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create "$BUILD" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \

@@ -15,10 +15,7 @@
 #include <puddle_sfu.hpp>
 #endif
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <unistd.h>
+#include "platform/compat.h"
 
 #include <chrono>
 #include <map>

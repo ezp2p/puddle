@@ -5,7 +5,8 @@ nav_order: 20
 
 *Moved here from `ezp2p/puddle/docs/releases.md` on 2026-11-25.*
 
-`.github/workflows/build.yml` builds every platform, runs the tests, and publishes what can be downloaded. Nothing updates
+`.github/workflows/build.yml` builds Puddle, Levee and Pond for every platform from the same commit, runs the tests, and
+publishes what can be downloaded. Nothing updates
 itself yet: a newer build is downloaded again by hand.
 
 ## When
@@ -28,16 +29,20 @@ A release can still be tagged by hand (`git tag 0.3.0 && git push origin 0.3.0`)
 
 | File                                     | What it is                                                                            |
 |------------------------------------------|---------------------------------------------------------------------------------------|
-| `Puddle-<v>-windows-x64.zip`              | the desktop app: unzip, run `Puddle.exe` (`puddled.exe` beside it runs without a window) |
+| `Puddle-<v>-windows-x64.zip`, `-arm64`    | the desktop app: unzip, run `Puddle.exe` (`puddled.exe` beside it runs without a window) |
 | `Puddle-<v>-macos-arm64.zip`, `-intel`    | the desktop app, `Puddle.app`; a release is signed and notarized, a dev build ad hoc      |
-| `Puddle-<v>-linux-x86_64.AppImage`        | the desktop app as one file: `chmod +x`, run; `puddled` is inside too                   |
+| `Puddle-<v>-linux-x86_64.AppImage`, `-aarch64` | the desktop app as one file: `chmod +x`, run; `puddled` is inside too                   |
 | `puddle-<v>-debian13-….deb`, `-fedora44-`, `-fedora45-….rpm`, `-archlinux-x86_64.pkg.tar.zst` | the desktop app and `puddled` as distribution packages |
 | `puddled-<v>-linux-amd64.tar.gz`, `arm64` | the Puddle without a window, for a server: OpenSSL built in, a systemd `--user` unit     |
 | `leveed-<v>-linux-<arch>.tar.gz`, `pondd-…` | Levee and Pond for Debian 13 servers, amd64 and arm64: the programs of their images |
+| `leveed-<v>-macos-….tar.gz`, `pondd-…`    | Levee and Pond for macOS (arm64, Intel), using Homebrew's libraries (`INSTALL.txt`)       |
+| `leveed-<v>-windows-….zip`, `pondd-…`     | Levee and Pond for Windows (x64, arm64), their DLLs beside them; their tests don't run there |
+| `Puddle-<v>-android-arm64.apk`            | the Android app, to install directly; published only when signed with the [APK key](/wiki/puddle/app-stores/) |
+| `Puddle-<v>-ios-….ipa`                    | the iPhone and iPad app, to sign with your own Apple account                              |
 | `SHA256SUMS`                             | the checksums of all of the above                                                     |
 
-The container image of `puddled` (amd64 and arm64) is published by `docker.yml`: `:dev` on a push to `dev`, the version
-and `:latest` on a release tag ([`docs/docker.md`](/wiki/puddle/docker/)).
+The container images of `puddled`, Levee and Pond (amd64 and arm64) are published with them: `:dev` on a push to `dev`,
+the version and `:latest` on a release tag ([Docker](/wiki/puddle/docker/)).
 
 How each is made:
 
@@ -48,7 +53,7 @@ How each is made:
   `0.0.1~dev.<commits>.g<commit>` (Arch: without the `~`), so each upgrades the last and the release upgrades them all.
 - **macOS**: Homebrew's Qt and libraries, libdatachannel built from source (Homebrew has none), `macdeployqt`, then
   `scripts/sign-macos.sh` for a release (ad hoc otherwise).
-- **Windows**: MSYS2's UCRT64 (GCC, Qt and the libraries as packages; libdatachannel built from source, as MSYS2 has
+- **Windows**: MSYS2's UCRT64 (x64) and CLANGARM64 (arm64), with Qt and the libraries as packages; libdatachannel built from source, as MSYS2 has
   none), then `scripts/package-windows.sh` (`windeployqt`, and every other DLL the programs need). Not tested on CI yet:
   the tests use POSIX headers (`PUDDLE_BUILD_TESTS=OFF`).
 - **Linux server**: as before, `puddled` alone with OpenSSL linked in.

@@ -1,12 +1,12 @@
 name: servers
 
-# Pond and Levee: built and tested when a change touches them (scripts/affected.sh), and released from a tag that names
-# one, such as pond/0.2.0 or levee/0.2.0 (a version with a "-" is a prerelease). Puddle has build.yml.
+# Pond and Levee: built and tested when a change touches them (scripts/affected.sh). Their programs and images are
+# released by build.yml, with Puddle's, which also calls this to test them before it releases a tag.
 
 on:
+  workflow_call:
   push:
     branches: [dev, beta, master]
-    tags: ['pond/*', 'levee/*']
   pull_request:
   workflow_dispatch:
 
@@ -31,7 +31,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           case "$GITHUB_REF" in
-            refs/tags/*) apps="[\"${GITHUB_REF_NAME%%/*}\"]" ;;
+            refs/tags/*) apps='["pond","levee"]' ;;
             *) apps=$(scripts/affected.sh "$BASE" | jq -c 'map(select(. != "puddle"))') ;;
           esac
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
@@ -70,47 +70,3 @@ jobs:
             tail -n 80 test.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/^/::error title=Tests failed::/'; echo
             exit 1
           fi
-
-  # the programs of the container images, to run without one (scripts/package-server.sh)
-  programs:
-    if: github.ref_type == 'tag'
-    needs: test
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    strategy:
-      matrix:
-        arch: [amd64, arm64]
-    steps:
-      - uses: actions/checkout@v5
-      - run: scripts/package-server.sh "${GITHUB_REF_NAME%%/*}" "${GITHUB_REF_NAME#*/}" ${{ matrix.arch }} out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: program-${{ matrix.arch }}
-          path: out/*
-          if-no-files-found: error
-
-  release:
-    if: github.ref_type == 'tag'
-    needs: programs
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-
-      - name: Publish a release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          app=${TAG%%/*} version=${TAG#*/}
-          cat > notes.md <<END
-          ${app^} is a container image: \`ghcr.io/ezp2p/$app:$version\` (amd64 and arm64). \`apps/$app/compose.yaml\` runs it.
-          The \`.tar.gz\` files are the same programs to run without a container, on Debian 13.
-          END
-          case "$version" in *-*) pre=--prerelease ;; *) pre= ;; esac
-          # never "Latest": that is Puddle's, which is what people download
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "${app^} $version" --notes-file notes.md \
-            --latest=false $pre out/*

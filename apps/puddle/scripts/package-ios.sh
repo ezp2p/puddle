@@ -6,7 +6,7 @@
 # Needs: Qt for iOS (QT_IOS, e.g. ~/Qt/6.10.3/ios) with a desktop Qt of the same version beside it (QT_HOST). OpenSSL and
 # libyaml are fetched and built the first time, into build-ios/deps.
 #
-# Without a certificate the app is built unsigned, which only shows that it builds. With IOS_DIST_CERT_P12_BASE64 and
+# Without a certificate the app is built unsigned, into an .ipa to be signed by whoever installs it. With IOS_DIST_CERT_P12_BASE64 and
 # IOS_DIST_CERT_PASSWORD (an Apple Distribution certificate) and IOS_PROVISIONING_PROFILE_BASE64 (an App Store profile
 # for org.ezp2p.puddle made with it) the result is a signed .ipa, ready to upload.
 set -euo pipefail
@@ -86,7 +86,13 @@ export PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig
 xc=(-project "$work/app/puddle.xcodeproj" -scheme puddle -configuration Release -destination 'generic/platform=iOS')
 if [ -z "$signed" ]; then
     xcodebuild "${xc[@]}" -quiet build CODE_SIGNING_ALLOWED=NO
-    echo "built unsigned: no .ipa"
+    # an .ipa for whoever installs it to sign with their own Apple account
+    app=$(find "$work/app" -path '*Release-iphoneos*' -name '*.app' -type d | head -1)
+    [ -n "$app" ] || { echo "no app was built" >&2; exit 1; }
+    rm -rf "$work/unsigned" && mkdir -p "$work/unsigned/Payload"
+    cp -R "$app" "$work/unsigned/Payload/"
+    (cd "$work/unsigned" && zip -qry "$out/Puddle-$version-ios-unsigned.ipa" Payload)
+    echo "$out/Puddle-$version-ios-unsigned.ipa"
     exit 0
 fi
 rm -rf "$work/Puddle.xcarchive" "$work/export"

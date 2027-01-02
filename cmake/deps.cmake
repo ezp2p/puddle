@@ -47,6 +47,9 @@ if(EZP2P_VOICE)
     set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
     set(NO_TESTS ON CACHE BOOL "" FORCE)
     set(LIBSRTP_TEST_APPS OFF CACHE BOOL "" FORCE)
+    if(WIN32) # libSRTP's own -Werror trips on MinGW's printf format checks
+      set(ENABLE_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+    endif()
     FetchContent_Declare(libdatachannel
       GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
       GIT_TAG v0.24.5

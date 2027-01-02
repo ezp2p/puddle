@@ -3,7 +3,8 @@ title: "Phone apps and the stores"
 nav_order: 21
 ---
 
-`.github/workflows/mobile.yml` builds the iPhone, iPad and Android apps and uploads them. The Mac app is a download,
+`.github/workflows/mobile.yml` builds the iPhone, iPad and Android apps and uploads them; `build.yml` also calls it, so
+that the dev build and each release carry the APK and the `.ipa`. The Mac app is a download,
 signed and notarized by `build.yml`, not a Mac App Store app.
 
 ## Which branch goes where
@@ -37,6 +38,10 @@ The bundle id and package name can't be changed after the first upload.
 Settings → Environments → new environment `stores`. Under *Deployment branches and tags* allow `beta`, `master` and
 tags matching `*.*.*`. Put the secrets in that environment, not in the repository, so pull requests can't read them.
 The `github-pages` environment has to allow `master` too, for the package repositories.
+
+Make a second environment, `apk`, that only `dev` may use, holding just `ANDROID_UPLOAD_KEYSTORE_BASE64` and
+`ANDROID_UPLOAD_KEYSTORE_PASSWORD` with the same values. It signs the dev build's APK with the same key as a release, so
+that each one installs over the last. Without the key no APK is published.
 
 | Secret | What it is |
 |--------|------------|

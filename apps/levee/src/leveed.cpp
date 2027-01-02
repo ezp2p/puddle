@@ -19,12 +19,10 @@
 #include <chrono>
 #include <thread>
 
-#include <arpa/inet.h>
-#include <netdb.h>
+#include "platform/compat.h"
 
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
 #include <cstring>
 
 using namespace levee;

@@ -7,12 +7,7 @@
 #include <openssl/hmac.h>
 #include <trantor/utils/Logger.h>
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "platform/compat.h"
 
 #include <cstring>
 #include <map>
@@ -215,9 +210,9 @@ Turn::~Turn()
     stop();
     for (auto &[k, a] : impl_->allocs)
         if (a.relay >= 0)
-            close(a.relay);
+            pp_closesocket(a.relay);
     if (impl_->sock >= 0)
-        close(impl_->sock);
+        pp_closesocket(impl_->sock);
     delete impl_;
 }
 
@@ -231,15 +226,19 @@ void Turn::set_credentials(const std::string &user, const std::string &pass)
 
 static int udp_bind(const std::string &ip, unsigned port, unsigned *bound)
 {
-    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0)
         return -1;
+    if (pp_nonblocking(fd)) {
+        pp_closesocket(fd);
+        return -1;
+    }
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
     a.sin_addr.s_addr = ip.empty() ? htonl(INADDR_ANY) : inet_addr(ip.c_str());
     if (bind(fd, (sockaddr *)&a, sizeof a) != 0) {
-        close(fd);
+        pp_closesocket(fd);
         return -1;
     }
     if (bound) {
@@ -288,7 +287,7 @@ void Turn::run()
         if (it == I.allocs.end())
             return;
         if (it->second.relay >= 0)
-            close(it->second.relay);
+            pp_closesocket(it->second.relay);
         I.allocs.erase(it);
         allocs_ = I.allocs.size();
     };
@@ -336,7 +335,7 @@ void Turn::run()
             Allocation &a = it->second;
             if (a.expires <= now) {
                 if (a.relay >= 0)
-                    close(a.relay);
+                    pp_closesocket(a.relay);
                 it = I.allocs.erase(it);
                 continue;
             }
@@ -354,7 +353,7 @@ void Turn::run()
         }
         allocs_ = I.allocs.size();
 
-        std::vector<pollfd> fds;
+        std::vector<pp_pollfd> fds;
         std::vector<std::string> owner;
         fds.push_back({ I.sock, POLLIN, 0 });
         owner.push_back("");
@@ -362,7 +361,7 @@ void Turn::run()
             fds.push_back({ a.relay, POLLIN, 0 });
             owner.push_back(k);
         }
-        if (poll(fds.data(), fds.size(), 200) <= 0)
+        if (pp_poll(fds.data(), fds.size(), 200) <= 0)
             continue;
 
         for (size_t i = 0; i < fds.size(); i++) {
@@ -370,7 +369,7 @@ void Turn::run()
                 continue;
             sockaddr_in from{};
             socklen_t fl = sizeof from;
-            ssize_t n = recvfrom(fds[i].fd, buf.data(), buf.size(), 0, (sockaddr *)&from, &fl);
+            ssize_t n = recvfrom(fds[i].fd, (char *)buf.data(), (int)buf.size(), 0, (sockaddr *)&from, &fl);
             if (n <= 0 || from.sin_family != AF_INET)
                 continue;
 
@@ -408,7 +407,7 @@ void Turn::run()
                     continue;
                 auto c = it->second.channels.find(num);
                 if (c != it->second.channels.end() && it->second.permissions.count(ip_of(c->second.first)))
-                    sendto(it->second.relay, buf.data() + 4, len, 0, (const sockaddr *)&c->second.first, sizeof c->second.first);
+                    sendto(it->second.relay, (const char *)buf.data() + 4, len, 0, (const sockaddr *)&c->second.first, sizeof c->second.first);
                 continue;
             }
             Msg m;

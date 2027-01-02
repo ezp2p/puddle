@@ -25,7 +25,7 @@
 #include <cstdlib>
 #include <map>
 #include <set>
-#include <unistd.h>
+#include "platform/compat.h"
 
 namespace pond {
 

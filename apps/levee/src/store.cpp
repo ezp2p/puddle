@@ -10,9 +10,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <dirent.h>
-#include <fcntl.h>
-#include <termios.h>
-#include <unistd.h>
+#include "platform/compat.h"
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -163,25 +161,25 @@ bool read_seed(const std::string &dir, const Unlock &u, unsigned char seed[32], 
 
 std::string ask_hidden(const char *prompt)
 {
-    int fd = open("/dev/tty", O_RDWR);
-    if (fd < 0)
+    const int fd = pp_tty_in(), echo = pp_tty_out();
+    if (fd < 0 || echo < 0) {
+        if (fd >= 0)
+            close(fd);
+        if (echo >= 0)
+            close(echo);
         return "";
-    struct termios was, quiet;
-    bool tty = tcgetattr(fd, &was) == 0;
-    if (tty) {
-        quiet = was;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
-        tcsetattr(fd, TCSAFLUSH, &quiet);
     }
-    if (write(fd, prompt, strlen(prompt)) < 0) {}
+    const bool tty = pp_echo(fd, false);
+    if (write(echo, prompt, strlen(prompt)) < 0) {}
     std::string out;
     char ch;
     while (read(fd, &ch, 1) == 1 && ch != '\n')
         out += ch;
     if (tty)
-        tcsetattr(fd, TCSAFLUSH, &was);
-    if (write(fd, "\n", 1) < 0) {}
+        pp_echo(fd, true);
+    if (write(echo, "\n", 1) < 0) {}
     close(fd);
+    close(echo);
     if (!out.empty() && out.back() == '\r')
         out.pop_back();
     return out;

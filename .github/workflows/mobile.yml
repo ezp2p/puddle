@@ -1,14 +1,16 @@
 name: mobile
 
 # The phone and tablet apps (iOS and Android), and their stores (docs: website/src/wiki/puddle/app-stores.md):
-#   a pull request, or a push to dev     built, nothing sent anywhere (the APK is kept on the run)
+#   a pull request                       built, nothing sent anywhere
+#   a push to dev, or a version tag      built for the GitHub release (build.yml calls this)
 #   a push to beta                       TestFlight, and Google Play's internal testing
 #   a push to master that changes VERSION     the App Store and Google Play's production track
 # The signing keys and store accounts are secrets of the "stores" environment, which only beta and master may use.
 
 on:
+  workflow_call:   # build.yml: dev, master and version tags, so that a release carries the APK and the .ipa
   push:
-    branches: [dev, beta, master]
+    branches: [beta]
   pull_request:
     paths: ['apps/puddle/**', 'libs/**', 'cmake/**', 'VERSION', '.github/workflows/mobile.yml']
   workflow_dispatch:
@@ -47,14 +49,16 @@ jobs:
           esac
           echo "track=$track" >> "$GITHUB_OUTPUT"
           echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
-          # higher in every build, and the same for both stores: they refuse a number they have had
-          echo "number=$((GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_OUTPUT"
+          # higher in every build, and the same for both stores: they refuse a number they have had. Counted from the
+          # commits, as the run number differs between this workflow run by itself and called from build.yml
+          echo "number=$(($(git rev-list --count HEAD) * 10 + GITHUB_RUN_ATTEMPT))" >> "$GITHUB_OUTPUT"
 
   android:
     name: android-arm64
     needs: plan
     runs-on: ubuntu-24.04
-    environment: ${{ needs.plan.outputs.track && 'stores' || '' }}
+    # "apk" holds the APK's signing key alone, for dev builds, which may not see the stores' secrets
+    environment: ${{ (needs.plan.outputs.track || github.ref_type == 'tag') && 'stores' || github.ref == 'refs/heads/dev' && 'apk' || '' }}
     env:
       PUDDLE_VERSION: ${{ needs.plan.outputs.version }}
       PUDDLE_BUILD_NUMBER: ${{ needs.plan.outputs.number }}
@@ -95,10 +99,21 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: APK (to install directly)
-        if: needs.plan.outputs.track == ''
-        run: scripts/package-android.sh out
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            base64 --decode <<<"$KEYSTORE" > "$RUNNER_TEMP/upload.keystore"
+            export ANDROID_KEYSTORE="$RUNNER_TEMP/upload.keystore"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "::warning::No Android signing key: the APK is not published, as the next build couldn't replace it in place"
+          fi
+          scripts/package-android.sh out
+          rm -f "$RUNNER_TEMP/upload.keystore"
 
       - name: Bundle (for Google Play)
+        if: needs.plan.outputs.track != ''
         env:
           KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
@@ -184,7 +199,6 @@ jobs:
           scripts/publish-ios.sh "$TRACK" out/*.ipa
 
       - uses: actions/upload-artifact@v4
-        if: needs.plan.outputs.track != ''
         with:
           name: ios-arm64
           path: apps/puddle/out/*.ipa
