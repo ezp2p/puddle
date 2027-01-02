@@ -25,6 +25,7 @@ if("pond" IN_LIST _apps OR "levee" IN_LIST _apps)
     GIT_TAG v1.9.14
     GIT_SHALLOW TRUE
     GIT_SUBMODULES trantor
+    GIT_CONFIG core.autocrlf=false # or Windows checks the sources out with CRLF, and the patch doesn't apply
     PATCH_COMMAND sh -c "git apply --reverse --check ${DROGON_PATCH} 2>/dev/null || git apply ${DROGON_PATCH}")
   FetchContent_MakeAvailable(drogon)
   target_compile_options(trantor PRIVATE -Wno-error=deprecated-declarations)
@@ -56,6 +57,9 @@ if(EZP2P_VOICE)
       GIT_SHALLOW TRUE
       GIT_SUBMODULES deps/libjuice deps/libsrtp deps/usrsctp deps/plog deps/json)
     FetchContent_MakeAvailable(libdatachannel)
+    if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+      target_compile_options(datachannel-static PRIVATE -include algorithm) # 0.24.5 forgets it
+    endif()
     set(EZP2P_DATACHANNEL LibDataChannel::LibDataChannelStatic)
   endif()
 endif()

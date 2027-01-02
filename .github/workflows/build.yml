@@ -46,7 +46,7 @@ jobs:
           - { name: server-linux-arm64,  os: ubuntu-22.04-arm, kind: server }
           # the desktop app (it embeds the Puddle, so nothing else is needed)
           - { name: desktop-linux-x86_64, os: ubuntu-22.04,    kind: desktop, qt_host: linux,       qt_arch: linux_gcc_64 }
-          - { name: desktop-linux-aarch64, os: ubuntu-22.04-arm, kind: desktop, qt_host: linux_arm64, qt_arch: linux_gcc_arm64 }
+          - { name: desktop-linux-aarch64, os: ubuntu-24.04-arm, kind: desktop, qt_host: linux_arm64, qt_arch: linux_gcc_arm64 }
           - { name: desktop-macos-arm64, os: macos-15,         kind: desktop }
           - { name: desktop-macos-intel, os: macos-15-intel,   kind: desktop, qt_host: mac,         qt_arch: clang_64 }
     steps:
@@ -287,7 +287,8 @@ jobs:
             https://github.com/paullouisageneau/libdatachannel.git ldc
           # ENABLE_WARNINGS_AS_ERRORS: libSRTP's own -Werror trips on MinGW's printf format checks
           cmake -S ldc -B ldc/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNO_EXAMPLES=ON -DNO_TESTS=ON -DNO_WEBSOCKET=ON \
-            -DENABLE_WARNINGS_AS_ERRORS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/deps"
+            -DENABLE_WARNINGS_AS_ERRORS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/deps" \
+            -DCMAKE_CXX_FLAGS="-include algorithm"   # 0.24.5 forgets it, which Clang (arm64) does not forgive
           cmake --build ldc/build --parallel 4
           cmake --install ldc/build
 
