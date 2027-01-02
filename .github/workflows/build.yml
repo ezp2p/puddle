@@ -77,8 +77,6 @@ jobs:
             libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libpulse0 file
-          # Qt's GStreamer plugin needs this to be bundled, and the arm64 image doesn't come with it
-          if [ "$(uname -m)" = aarch64 ]; then sudo apt-get install -y --no-install-recommends libgstreamer-plugins-bad1.0-0; fi
 
       # Intel macOS too: Homebrew has no Intel packages of Qt any more, and building it and LLVM from source outlasts the job
       - name: Qt (Linux and Intel macOS desktop)
@@ -177,6 +175,9 @@ jobs:
               cp README.md build/puddled dist/puddled.service "stage/$NAME/"
               tar -C stage -czf "out/$NAME.tar.gz" "$NAME" ;;
             desktop-linux-*)
+              # The AppImage's video is Qt's FFmpeg back end, its default. The GStreamer one wants libraries the arm64
+              # runner doesn't have, and stops the packaging
+              if [ "$(uname -m)" = aarch64 ]; then rm -f "$QT_ROOT_DIR/plugins/multimedia/libgstreamermediaplugin.so"; fi
               LD_LIBRARY_PATH="$HOME/deps/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" \
                 scripts/package-appimage.sh build "$PWD/out/Puddle-$VERSION-linux-$(uname -m).AppImage" ;;
             desktop-macos-*)
