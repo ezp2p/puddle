@@ -49,9 +49,15 @@ How each is made:
 - **macOS**: Homebrew's Qt and libraries, libdatachannel built from source (Homebrew has none), `macdeployqt`, then
   `scripts/sign-macos.sh` for a release (ad hoc otherwise).
 - **Windows**: MSYS2's UCRT64 (GCC, Qt and the libraries as packages; libdatachannel built from source, as MSYS2 has
-  none), then `scripts/package-windows.sh` (`windeployqt`, and every other DLL the programs need). Not tested on CI yet:
+  none), then `scripts/package-windows.sh` (`windeployqt`, and every other DLL the programs need). MSYS2's FFmpeg is GPL
+  (x264, x265), so `scripts/build-ffmpeg-windows.sh` builds an LGPL one that takes its place; when MSYS2 moves Qt to a
+  newer FFmpeg, packaging stops until the version in that script follows. Not tested on CI yet:
   the tests use POSIX headers (`PUDDLE_BUILD_TESTS=OFF`).
 - **Linux server**: as before, `puddled` alone with OpenSSL linked in.
+
+Every download carries the licences of what it bundles, written by `scripts/notices.sh`: `licenses/` in the Windows zip
+and the server tarballs, `Puddle.app/Contents/Resources/licenses` on macOS, `usr/share/doc/puddle` in the AppImage. A
+bundled file whose origin it can't tell stops the build.
 
 Every desktop build stops if CMake did not find libdatachannel, rather than publishing an app without calls.
 

@@ -32,3 +32,4 @@ DESTDIR=%{buildroot} cmake --install build
 /usr/share/icons/hicolor/128x128/apps/puddle.png
 /usr/lib/systemd/user/puddled.service
 /usr/share/puddle/puddled.service
+/usr/share/licenses/puddle/

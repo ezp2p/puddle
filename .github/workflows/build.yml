@@ -169,6 +169,7 @@ jobs:
               mkdir -p "stage/$NAME"
               strip build/puddled
               cp README.md build/puddled dist/puddled.service "stage/$NAME/"
+              scripts/notices.sh server build/puddled "stage/$NAME/licenses"
               tar -C stage -czf "out/$NAME.tar.gz" "$NAME" ;;
             desktop-linux-*)
               LD_LIBRARY_PATH="$HOME/deps/lib" QMAKE="$QT_ROOT_DIR/bin/qmake" \
@@ -177,6 +178,7 @@ jobs:
               NAME="Puddle-$VERSION-${{ matrix.name }}"; NAME="${NAME/-desktop-/-}"
               mkdir -p "stage/$NAME"
               "${QT_ROOT_DIR:-$(brew --prefix qt)}/bin/macdeployqt" build/Puddle.app -qmldir=src/gui/qml || true  # noisy with Homebrew's split Qt
+              scripts/notices.sh macos build/Puddle.app build/Puddle.app/Contents/Resources/licenses   # before signing
               # macdeployqt's own signature is invalid afterwards (macOS kills the app); re-sign ad hoc
               if [ -n "$MACOS_DEVELOPER_ID_P12_BASE64" ]; then
                 scripts/sign-macos.sh build/Puddle.app
@@ -284,6 +286,19 @@ jobs:
       - name: Install libdatachannel   # into UCRT64 itself: CMake finds it there, and the packaging takes its DLL like any other
         run: cp -r deps/. "$MINGW_PREFIX/"
 
+      - name: FFmpeg
+        uses: actions/cache@v4
+        id: ffmpeg
+        with:
+          path: apps/puddle/ffmpeg
+          key: ffmpeg-windows-ucrt64-${{ hashFiles('apps/puddle/scripts/build-ffmpeg-windows.sh') }}
+
+      - name: Build FFmpeg   # the LGPL one the download carries, in place of MSYS2's GPL one
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          pacman -S --noconfirm --needed make diffutils "$MINGW_PACKAGE_PREFIX-nasm"
+          scripts/build-ffmpeg-windows.sh ffmpeg
+
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPUDDLE_BUILD_GUI=ON -DPUDDLE_STATIC_OPENSSL=OFF \
@@ -296,7 +311,7 @@ jobs:
       - name: Package
         run: |
           NAME="Puddle-$VERSION-windows-x64"
-          scripts/package-windows.sh build "stage/$NAME"
+          FFMPEG="$PWD/ffmpeg" scripts/package-windows.sh build "stage/$NAME"
           mkdir -p out
           (cd stage && zip -qr "../out/$NAME.zip" "$NAME")
           ls -la out
