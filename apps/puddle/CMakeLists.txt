@@ -228,9 +228,11 @@ add_library(puddle_service STATIC
 target_link_libraries(puddle_service PUBLIC puddle_api puddle_federation)
 
 # --- puddled: headless service (systemd --user, launchd, ...) -----------------
-add_executable(puddled src/service/main.cpp)
-target_link_libraries(puddled PRIVATE puddle_service)
-install(TARGETS puddled RUNTIME DESTINATION bin)
+if(NOT IOS) # iOS runs only apps: the Puddle is inside the one below
+  add_executable(puddled src/service/main.cpp)
+  target_link_libraries(puddled PRIVATE puddle_service)
+  install(TARGETS puddled RUNTIME DESTINATION bin)
+endif()
 
 # A project that builds on these layers (a Pond, from ../pond) turns them off.
 option(PUDDLE_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
