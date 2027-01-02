@@ -13,7 +13,7 @@ already set up, with its recovery phrase written down.
 
 ```sh
 docker compose exec levee leveectl join          # with Docker
-build/leveectl -c levee.yaml join                # without
+build/apps/levee/leveectl -c levee.yaml join    # without
 ```
 
 Before any Puddle has joined, `leveed` also prints this link when it starts, and keeps it in `join-link` in its data

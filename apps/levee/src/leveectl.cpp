@@ -202,7 +202,10 @@ int main(int argc, char **argv)
         printf("Puddle: %s\n", j.puddle.empty() ? "none joined" : j.puddle.c_str());
         printf("friends and phones it knows: %zu\n", store.peers().size());
         printf("waiting for the Puddle: %zu (%.0f KB)\n", store.spooled_after(0, SIZE_MAX, SIZE_MAX).size(), (double)store.spool_bytes() / 1024);
-        printf("files waiting for friends: %zu (%.1f MB)\n", store.files().size(), (double)store.files_bytes() / (1 << 20));
+        size_t ready = 0; /* a file still being left here isn't waiting for anyone yet */
+        for (const FileMeta &f : store.files())
+            ready += f.ready;
+        printf("files waiting for friends: %zu (%.1f MB)\n", ready, (double)store.files_bytes() / (1 << 20));
         printf("join link open: %s\n", j.token.empty() ? "no" : "yes");
         printf("offers:%s%s%s%s\n", cfg.roles.relay ? " relay" : "", cfg.roles.seed ? " seed" : "",
                cfg.roles.voice ? " voice" : "", cfg.roles.store ? " store" : "");
