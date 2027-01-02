@@ -357,7 +357,10 @@ jobs:
       - uses: actions/checkout@v5
       # MariaDB's client library alone: on Intel, Homebrew builds the whole server from source, which takes hours
       - name: Install dependencies
-        run: brew install ninja openssl@3 libyaml yaml-cpp jsoncpp qrencode ${{ matrix.app == 'pond' && 'mariadb-connector-c hiredis' || '' }}
+        # openssl@4 comes with MariaDB's library: unlinked, or its headers are found before openssl@3's, which is linked to
+        run: |
+          brew install ninja openssl@3 libyaml yaml-cpp jsoncpp qrencode ${{ matrix.app == 'pond' && 'mariadb-connector-c hiredis' || '' }}
+          brew unlink openssl@4 2> /dev/null || true
       - name: Build and package
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
