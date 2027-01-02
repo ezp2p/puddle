@@ -526,6 +526,9 @@ if(PUDDLE_BUILD_GUI)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
       install(FILES dist/puddle.desktop DESTINATION share/applications)
       install(FILES src/gui/assets/puddle.png DESTINATION share/icons/hicolor/128x128/apps)
+      # the licence, and that of the icons compiled into the app
+      install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSE.txt DESTINATION share/licenses/puddle)
+      install(FILES src/gui/assets/icons/tabler/LICENSE DESTINATION share/licenses/puddle RENAME tabler-icons.txt)
       # the unit in dist/ is for a puddled unpacked into ~/.local; an installed one is where this install put it
       file(READ dist/puddled.service unit)
       string(REPLACE "%h/.local/bin/puddled" "${CMAKE_INSTALL_PREFIX}/bin/puddled" unit "${unit}")

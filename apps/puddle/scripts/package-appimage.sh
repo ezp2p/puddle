@@ -21,4 +21,5 @@ cp src/gui/assets/puddle.png "$icon"
 "$tools/linuxdeploy-x86_64.AppImage" --appdir "$appdir" -e "$build/Puddle" -d dist/puddle.desktop -i "$icon" --plugin qt
 # puddled too, for running it without a window (systemd --user, as in the server download)
 install -m755 "$build/puddled" "$appdir/usr/bin/puddled"
+scripts/notices.sh appimage "$appdir" "$appdir/usr/share/doc/puddle"
 OUTPUT=$out "$tools/linuxdeploy-x86_64.AppImage" --appdir "$appdir" --output appimage

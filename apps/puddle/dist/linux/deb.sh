@@ -24,6 +24,7 @@ root=$work/root
 DESTDIR=$root cmake --install "$work/build" --strip
 mkdir -p "$root/usr/lib/puddle" "$root/DEBIAN" "$work/debian"
 cp -P "$work"/deps/lib/libdatachannel.so.* "$root/usr/lib/puddle/"
+"$src/scripts/notices.sh" deb "$root" "$root/usr/share/doc/puddle"
 strip --strip-unneeded "$root"/usr/lib/puddle/*
 
 # the libraries it links, as package names; QML modules are loaded at run time, so they are listed by hand
