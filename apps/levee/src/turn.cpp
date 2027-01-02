@@ -355,10 +355,10 @@ void Turn::run()
 
         std::vector<pp_pollfd> fds;
         std::vector<std::string> owner;
-        fds.push_back({ I.sock, POLLIN, 0 });
+        fds.push_back(pp_pollin(I.sock));
         owner.push_back("");
         for (auto &[k, a] : I.allocs) {
-            fds.push_back({ a.relay, POLLIN, 0 });
+            fds.push_back(pp_pollin(a.relay));
             owner.push_back(k);
         }
         if (pp_poll(fds.data(), fds.size(), 200) <= 0)

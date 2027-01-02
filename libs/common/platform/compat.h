@@ -94,6 +94,7 @@ inline int pp_nonblocking(int s)
 }
 inline int pp_poll(WSAPOLLFD *fds, size_t n, int ms) { return WSAPoll(fds, (ULONG)n, ms); }
 typedef WSAPOLLFD pp_pollfd;
+inline pp_pollfd pp_pollin(int s) { return { (SOCKET)s, POLLIN, 0 }; }
 
 /* the terminal, even when stdin and stdout are pipes: a descriptor for each way, or -1 */
 inline int pp_tty_in() { return _open("CONIN$", _O_RDWR); }
@@ -136,6 +137,7 @@ inline int pp_nonblocking(int s)
 }
 inline int pp_poll(struct pollfd *fds, size_t n, int ms) { return poll(fds, n, ms); }
 typedef struct pollfd pp_pollfd;
+inline pp_pollfd pp_pollin(int s) { return { s, POLLIN, 0 }; }
 
 inline int pp_tty_in() { return open("/dev/tty", O_RDWR); }
 inline int pp_tty_out() { return open("/dev/tty", O_WRONLY); }

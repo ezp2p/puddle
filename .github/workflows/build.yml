@@ -77,6 +77,8 @@ jobs:
             libgl1-mesa-dev libegl1 libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libpulse0 file
+          # Qt's GStreamer plugin needs this to be bundled, and the arm64 image doesn't come with it
+          if [ "$(uname -m)" = aarch64 ]; then sudo apt-get install -y --no-install-recommends libgstreamer-plugins-bad1.0-0; fi
 
       # Intel macOS too: Homebrew has no Intel packages of Qt any more, and building it and LLVM from source outlasts the job
       - name: Qt (Linux and Intel macOS desktop)
