@@ -8,7 +8,7 @@
 #
 # Without a certificate the app is built unsigned, which only shows that it builds. With IOS_DIST_CERT_P12_BASE64 and
 # IOS_DIST_CERT_PASSWORD (an Apple Distribution certificate) and IOS_PROVISIONING_PROFILE_BASE64 (an App Store profile
-# for io.github.ezp2p.puddle made with it) the result is a signed .ipa, ready to upload.
+# for org.ezp2p.puddle made with it) the result is a signed .ipa, ready to upload.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mkdir -p "${1:-out}" && cd "${1:-out}" && pwd)
@@ -97,7 +97,7 @@ cat > "$work/export.plist" <<END
   <key>method</key><string>app-store-connect</string>
   <key>teamID</key><string>$team</string>
   <key>signingStyle</key><string>manual</string>
-  <key>provisioningProfiles</key><dict><key>io.github.ezp2p.puddle</key><string>$profile</string></dict>
+  <key>provisioningProfiles</key><dict><key>org.ezp2p.puddle</key><string>$profile</string></dict>
 </dict></plist>
 END
 xcodebuild -exportArchive -archivePath "$work/Puddle.xcarchive" -exportPath "$work/export" -exportOptionsPlist "$work/export.plist"

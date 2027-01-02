@@ -477,7 +477,7 @@ if(PUDDLE_BUILD_GUI)
     set_target_properties(puddle PROPERTIES
       OUTPUT_NAME Puddle
       MACOSX_BUNDLE_BUNDLE_NAME Puddle
-      MACOSX_BUNDLE_GUI_IDENTIFIER io.github.ezp2p.puddle
+      MACOSX_BUNDLE_GUI_IDENTIFIER org.ezp2p.puddle
       MACOSX_BUNDLE_SHORT_VERSION_STRING ${PUDDLE_APP_VERSION}
       MACOSX_BUNDLE_BUNDLE_VERSION ${PUDDLE_BUILD_NUMBER}
       # CMake's own template, with why the app asks for the microphone and the camera (macOS refuses both without)
@@ -498,7 +498,7 @@ if(PUDDLE_BUILD_GUI)
       set_source_files_properties(src/gui/assets/ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
       set_target_properties(puddle PROPERTIES
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.ios.plist.in
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.ezp2p.puddle
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER org.ezp2p.puddle
         XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
         XCODE_ATTRIBUTE_SKIP_INSTALL NO
@@ -512,7 +512,7 @@ if(PUDDLE_BUILD_GUI)
       endif()
     endif()
     if(ANDROID)
-      set_target_properties(puddle PROPERTIES QT_ANDROID_PACKAGE_NAME io.github.ezp2p.puddle QT_ANDROID_APP_NAME Puddle
+      set_target_properties(puddle PROPERTIES QT_ANDROID_PACKAGE_NAME org.ezp2p.puddle QT_ANDROID_APP_NAME Puddle
         QT_ANDROID_VERSION_NAME ${PUDDLE_APP_VERSION} QT_ANDROID_VERSION_CODE ${PUDDLE_BUILD_NUMBER}
         QT_ANDROID_TARGET_SDK_VERSION 36)
       # Google Play takes only libraries that load on devices with 16 KB memory pages

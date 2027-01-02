@@ -18,6 +18,6 @@ cp store/release_notes.txt "$tmp/metadata/en-US/changelogs/default.txt"
 status=draft
 if [ "${STORE_SUBMIT:-}" = true ]; then status=completed; fi
 export FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1
-fastlane supply --json_key "$tmp/account.json" --package_name io.github.ezp2p.puddle --aab "$aab" --track "$track" \
+fastlane supply --json_key "$tmp/account.json" --package_name org.ezp2p.puddle --aab "$aab" --track "$track" \
     --release_status "$status" --metadata_path "$tmp/metadata" \
     --skip_upload_apk true --skip_upload_metadata true --skip_upload_images true --skip_upload_screenshots true

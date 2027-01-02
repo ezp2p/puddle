@@ -23,9 +23,9 @@ builds of a version that is out. Build numbers are counted by the workflow.
 Neither store lets a pipeline create an app.
 
 1. **Apple** (an Apple Developer Program membership). At developer.apple.com register the bundle id
-   `io.github.ezp2p.puddle`, and in App Store Connect create the app with it. Before the first App Store release fill in
+   `org.ezp2p.puddle`, and in App Store Connect create the app with it. Before the first App Store release fill in
    its description, screenshots, privacy answers and age rating there.
-2. **Google** (a Play Console account). Create the app with the package name `io.github.ezp2p.puddle`, fill in the store
+2. **Google** (a Play Console account). Create the app with the package name `org.ezp2p.puddle`, fill in the store
    listing (the 512 pixel icon is `apps/puddle/store/play-icon-512.png`) and its declarations, and upload the first
    `.aab` yourself: run the pipeline on `beta` and take it from the run's artifacts. A new personal account also has to
    run a closed test with enough testers before Google opens production.
