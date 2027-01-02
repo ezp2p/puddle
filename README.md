@@ -10,7 +10,7 @@
   <h3 align="center">Puddle</h3>
 
   <p align="center">
-    A simple self hosted chat with no servers in the middle.
+    A simple self hosted chat with <s>no</s> optional servers in the middle.
   </p>
 
   <!-- PROJECT SHIELDS -->
@@ -89,6 +89,30 @@ no method of decrypting your data, making it safe to host on rented servers.
 
 You can configure what your Levee is capable of, so it can be as heavy or light
 as you wish to allow it to be.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- Server Note -->
+## Server Note
+
+Quick note about servers because this project was originally intended to be 
+purely P2P but has since evolved.
+
+Servers were unavoidable for certain features like phone sync. Even if I do a 
+Puddle "master" on the desktop and have the phone be a "client", that still 
+makes the desktop a server.
+
+I made decisions that push the project down a path more suited towards ease of 
+use, but also ease of understanding.
+
+Levee is the optional server you can run to unlock certain features, like 
+syncing Puddles together. Puddle is the chat client. Pond is just the community 
+server.
+
+You can still use Puddle without servers. You'll just find that you have a more 
+modern experience if you also use Levee.
+
+At the least, it's still P2P in my eyes, because you have to run your own server.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
