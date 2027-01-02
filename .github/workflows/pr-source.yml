@@ -1,0 +1,24 @@
+name: PR source
+
+# master is what people have installed: it takes only what has been on dev or beta, or a hotpatch. "pr-source" is a
+# required check of master's ruleset.
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  pr-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only dev, beta or hotpatch/* may merge into master
+        env:
+          HEAD: ${{ github.head_ref }}
+          REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          case "$REPO $HEAD" in
+            "$GITHUB_REPOSITORY dev"|"$GITHUB_REPOSITORY beta"|"$GITHUB_REPOSITORY "hotpatch/*) echo "OK: $HEAD -> master" ;;
+            *) echo "::error::Pull requests into master must come from dev, beta or hotpatch/*, not '$HEAD'."; exit 1 ;;
+          esac

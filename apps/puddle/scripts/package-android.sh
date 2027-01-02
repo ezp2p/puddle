@@ -9,6 +9,10 @@
 #
 # The APK is signed with this machine's debug key: it installs directly, but one built elsewhere can't replace it without
 # uninstalling first, which deletes its data.
+#
+# With PUDDLE_AAB=1 it builds the release bundle Google Play takes instead (.aab), signed when ANDROID_KEYSTORE (the upload
+# key's keystore, alias "upload") and ANDROID_KEYSTORE_PASSWORD are set, and unsigned otherwise, which only shows that it
+# builds. PUDDLE_VERSION and PUDDLE_BUILD_NUMBER say what either is called.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mkdir -p "${1:-out}" && cd "${1:-out}" && pwd)
@@ -31,7 +35,7 @@ if [ ! -f "$deps/lib/libssl_3.so" ]; then
     ( cd "$deps/src"
       fetch https://github.com/openssl/openssl/releases/download/openssl-3.0.15/openssl-3.0.15.tar.gz 23c666d0edf20f14249b3d8f0368acaee9ab585b09e1de82107c66e1f3ec9533 openssl.tar.gz
       rm -rf openssl-3.0.15 && tar xzf openssl.tar.gz && cd openssl-3.0.15
-      ./Configure android-arm64 -D__ANDROID_API__=$api shared no-tests --prefix="$deps" --openssldir="$deps/ssl"
+      ./Configure android-arm64 -D__ANDROID_API__=$api -Wl,-z,max-page-size=16384 shared no-tests --prefix="$deps" --openssldir="$deps/ssl"
       sed -i 's/libcrypto\.so/libcrypto_3.so/g; s/libssl\.so/libssl_3.so/g; s/-lcrypto\b/-lcrypto_3/g; s/-lssl\b/-lssl_3/g' Makefile
       make -j"$(nproc)" build_libs
       mkdir -p "$deps/lib" "$deps/include"
@@ -51,12 +55,34 @@ export PATH=$PATH_WAS
 
 # this computer's own libraries must not be found
 export PKG_CONFIG_LIBDIR=$deps/lib/pkgconfig
-"$QT_ANDROID/bin/qt-cmake" -S . -B "$work/app" -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
+version_arg=()
+if [[ ${PUDDLE_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then version_arg=(-DPUDDLE_APP_VERSION="$PUDDLE_VERSION"); fi
+build=$work/app
+kind=()
+if [ -n "${PUDDLE_AAB:-}" ]; then
+    build=$work/bundle
+    kind=(-DQT_ANDROID_DEPLOYMENT_TYPE=Release)
+fi
+"$QT_ANDROID/bin/qt-cmake" -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$QT_HOST" \
     -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DANDROID_PLATFORM=android-$api \
     -DOPENSSL_ROOT_DIR="$deps" -DOPENSSL_INCLUDE_DIR="$deps/include" -DOPENSSL_CRYPTO_LIBRARY="$deps/lib/libcrypto_3.so" -DOPENSSL_SSL_LIBRARY="$deps/lib/libssl_3.so" \
     -DYAML_INCLUDE_DIR="$deps/include" -DYAML_LIBRARY="$deps/lib/libyaml.a" \
-    -DPUDDLE_BUILD_TESTS=OFF -DPUDDLE_CALLS=OFF
-cmake --build "$work/app" --parallel "$(nproc)"
-apk=$(find "$work/app/android-build" -name '*.apk' | head -1)
-cp "$apk" "$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64.apk"
-echo "$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64.apk"
+    -DPUDDLE_BUILD_TESTS=OFF -DPUDDLE_CALLS=OFF \
+    -DPUDDLE_BUILD_NUMBER="${PUDDLE_BUILD_NUMBER:-1}" ${version_arg[@]+"${version_arg[@]}"} ${kind[@]+"${kind[@]}"}
+
+if [ -n "${PUDDLE_AAB:-}" ]; then
+    cmake --build "$build" --target aab --parallel "$(nproc)"
+    aab=$(find "$build/android-build" -path '*bundle/release*' -name '*.aab' | head -1)
+    [ -n "$aab" ] || { echo "no release bundle was built" >&2; exit 1; }
+    result=$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64.aab
+    cp "$aab" "$result"
+    if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+        jarsigner -keystore "$ANDROID_KEYSTORE" -storepass:env ANDROID_KEYSTORE_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 "$result" upload
+    fi
+else
+    cmake --build "$build" --parallel "$(nproc)"
+    apk=$(find "$build/android-build" -name '*.apk' | head -1)
+    result=$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64.apk
+    cp "$apk" "$result"
+fi
+echo "$result"
