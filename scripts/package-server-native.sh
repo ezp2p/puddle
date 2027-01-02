@@ -17,7 +17,7 @@ build=build/$app
 args=(-DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS="$app" -DEZP2P_BUILD_TESTS=OFF)
 case "$platform" in
     macos-*)
-        export MYSQL_DIR; MYSQL_DIR=$(brew --prefix mariadb 2>/dev/null || true)
+        export MYSQL_DIR; MYSQL_DIR=$(brew --prefix mariadb-connector-c 2>/dev/null || true)
         args+=("-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" "-DCMAKE_PREFIX_PATH=$(brew --prefix);$MYSQL_DIR") ;;
 esac
 cmake -S . -B "$build" -G Ninja "${args[@]}"
@@ -31,7 +31,7 @@ case "$platform" in
     macos-*)
         for p in $programs; do cp "$build/apps/$app/$p" "$stage/$name/"; strip "$stage/$name/$p"; codesign --force -s - "$stage/$name/$p"; done
         libs="openssl@3 libyaml yaml-cpp jsoncpp qrencode"
-        [ "$app" = pond ] && libs="$libs mariadb hiredis"
+        [ "$app" = pond ] && libs="$libs mariadb-connector-c hiredis"
         printf 'Built for macOS (%s). Install what they use first, with Homebrew:\n\n  brew install %s\n' "${platform#macos-}" "$libs" > "$stage/$name/INSTALL.txt"
         tar -C "$stage" -czf "$out/$name.tar.gz" "$name" ;;
     windows-*)

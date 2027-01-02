@@ -355,8 +355,9 @@ jobs:
         platform: [macos-arm64, macos-intel]
     steps:
       - uses: actions/checkout@v5
+      # MariaDB's client library alone: on Intel, Homebrew builds the whole server from source, which takes hours
       - name: Install dependencies
-        run: brew install ninja openssl@3 libyaml yaml-cpp jsoncpp qrencode ${{ matrix.app == 'pond' && 'mariadb hiredis' || '' }}
+        run: brew install ninja openssl@3 libyaml yaml-cpp jsoncpp qrencode ${{ matrix.app == 'pond' && 'mariadb-connector-c hiredis' || '' }}
       - name: Build and package
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
