@@ -21,8 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <termios.h>
-#include <unistd.h>
+#include "platform/compat.h"
 #include <vector>
 
 using namespace levee;
@@ -34,19 +33,13 @@ static const char USAGE[] = "usage: leveectl [-c levee.yaml] init | join [--repl
 static std::string read_hidden(const char *prompt)
 {
     fputs(prompt, stderr);
-    struct termios was, quiet;
-    bool tty = tcgetattr(0, &was) == 0;
-    if (tty) {
-        quiet = was;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
-        tcsetattr(0, TCSAFLUSH, &quiet);
-    }
+    const bool tty = pp_echo(0, false);
     std::string out;
     int ch;
     while ((ch = getchar()) != EOF && ch != '\n')
         out += (char)ch;
     if (tty)
-        tcsetattr(0, TCSAFLUSH, &was);
+        pp_echo(0, true);
     fputs("\n", stderr);
     return out;
 }

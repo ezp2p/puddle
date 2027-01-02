@@ -9,9 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
+#include "platform/compat.h"
 #include <sys/stat.h>
 
 namespace pond {

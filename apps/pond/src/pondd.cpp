@@ -20,7 +20,7 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
-#include <unistd.h>
+#include "platform/compat.h"
 #include <cstring>
 
 using namespace pond;

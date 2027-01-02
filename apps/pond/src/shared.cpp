@@ -5,8 +5,7 @@
 #include <trantor/net/InetAddress.h>
 #include <trantor/utils/Logger.h>
 
-#include <netdb.h>
-#include <arpa/inet.h>
+#include "platform/compat.h"
 
 #include <chrono>
 #include <cstring>

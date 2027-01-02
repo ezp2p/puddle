@@ -19,9 +19,8 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <fcntl.h>
+#include "platform/compat.h"
 #include <sys/stat.h>
-#include <unistd.h>
 
 namespace pond {
 
@@ -161,7 +160,7 @@ Task<Answer> Service::file_put(std::string member, std::string id, int64_t n, st
                 close(fd);
             }
             std::string whole = file_path(id, false);
-            if (rename(partial.c_str(), whole.c_str()) != 0 && access(whole.c_str(), F_OK) != 0) {
+            if (pp_rename(partial.c_str(), whole.c_str()) != 0 && access(whole.c_str(), F_OK) != 0) {
                 LOG_ERROR << "cannot move " << partial << ": " << strerror(errno);
                 co_return fail(500, "disk");
             }

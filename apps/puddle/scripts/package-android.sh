@@ -7,8 +7,9 @@
 # ~/Qt/6.10.3/android_arm64_v8a) with a desktop Qt of the same version beside it (QT_HOST), and Java 17 or newer. OpenSSL
 # and libyaml are fetched and built the first time, into build-android/deps.
 #
-# The APK is signed with this machine's debug key: it installs directly, but one built elsewhere can't replace it without
-# uninstalling first, which deletes its data.
+# With ANDROID_KEYSTORE (a keystore, alias "upload") and ANDROID_KEYSTORE_PASSWORD set, the APK is signed with that key and
+# one build replaces the last in place. Without them it is signed with this machine's debug key (and named -debug): it
+# installs, but one built elsewhere can't replace it without uninstalling first, which deletes its data.
 #
 # With PUDDLE_AAB=1 it builds the release bundle Google Play takes instead (.aab), signed when ANDROID_KEYSTORE (the upload
 # key's keystore, alias "upload") and ANDROID_KEYSTORE_PASSWORD are set, and unsigned otherwise, which only shows that it
@@ -82,7 +83,15 @@ if [ -n "${PUDDLE_AAB:-}" ]; then
 else
     cmake --build "$build" --parallel "$(nproc)"
     apk=$(find "$build/android-build" -name '*.apk' | head -1)
-    result=$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64.apk
+    # "-debug" in the name: signed with a key nothing else has, so it is never published
+    result=$out/Puddle-${PUDDLE_VERSION:-dev}-android-arm64-debug.apk
     cp "$apk" "$result"
+    if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+        signer=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)
+        "$signer" sign --ks "$ANDROID_KEYSTORE" --ks-key-alias upload --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --out "${result%-debug.apk}.apk" "$result"
+        rm -f "$result" "${result%-debug.apk}.apk.idsig"
+        result=${result%-debug.apk}.apk
+    fi
 fi
 echo "$result"

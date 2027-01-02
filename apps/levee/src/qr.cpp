@@ -2,7 +2,7 @@
 
 #ifdef HAVE_QRENCODE
 #include <qrencode.h>
-#include <unistd.h>
+#include "platform/compat.h"
 #endif
 
 void print_qr(FILE *out, const std::string &text) {

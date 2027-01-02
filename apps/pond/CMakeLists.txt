@@ -69,7 +69,7 @@ add_library(pond_lib STATIC
   src/tls.cpp
   src/voice.cpp
   src/voiceserver.cpp)
-target_include_directories(pond_lib PUBLIC src)
+target_include_directories(pond_lib PUBLIC src ${EZP2P_LIBS}/common) # platform/compat.h (headers only)
 target_include_directories(pond_lib PRIVATE ${MARIADB_INCLUDE})
 if(POND_DATACHANNEL)
   # the forwarder itself, shared with Lagoon (libs/voice)
@@ -84,7 +84,9 @@ target_compile_options(pond_lib PRIVATE -Wall -Wextra)
 add_executable(pondd src/pondd.cpp)
 target_link_libraries(pondd PRIVATE pond_lib)
 # names in the crash backtrace (src/crash.h), also in the stripped image: strip keeps the dynamic symbols
-target_link_options(pondd PRIVATE -rdynamic)
+if(NOT WIN32)
+  target_link_options(pondd PRIVATE -rdynamic)
+endif()
 add_executable(pondctl src/pondctl.cpp src/qr.cpp)
 target_link_libraries(pondctl PRIVATE pond_lib)
 

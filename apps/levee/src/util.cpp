@@ -7,10 +7,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
+#include "platform/compat.h"
 #include <memory>
 #include <sys/stat.h>
-#include <unistd.h>
 
 namespace levee {
 
@@ -125,7 +124,7 @@ bool write_file(const std::string &path, std::string_view data, bool secret)
     }
     bool ok = fsync(fd) == 0;
     ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+    if (!ok || pp_rename(tmp.c_str(), path.c_str()) != 0) {
         unlink(tmp.c_str());
         return false;
     }

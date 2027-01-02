@@ -187,4 +187,5 @@ The container runs as user 10001. To use a folder on the host instead of a volum
 docker build -t puddle .
 ```
 
-The image is published by `.github/workflows/docker.yml` when a release tag (`0.1.0`) is pushed.
+The image is published by `.github/workflows/docker.yml`, which `build.yml` runs on a push to `dev` and on a release tag
+(`0.1.0`).

@@ -13,8 +13,7 @@
 
 #include <trantor/utils/Logger.h>
 
-#include <sys/socket.h>
-#include <unistd.h>
+#include "platform/compat.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -74,7 +73,7 @@ bool pad(FILE *out, uint64_t size)
 
 bool add(FILE *out, const std::string &name, const fs::path &from)
 {
-    FILE *in = fopen(from.c_str(), "rb");
+    FILE *in = fopen(from.string().c_str(), "rb");
     if (!in)
         return true; /* deleted since it was listed: not part of this snapshot */
     fseeko(in, 0, SEEK_END);
@@ -281,7 +280,7 @@ bool s3_call(const S3Config &s3, const std::string &method, const std::string &k
     char when[20];
     const time_t now = time(nullptr);
     tm t{};
-    gmtime_r(&now, &t);
+    pp_gmtime(&now, &t);
     strftime(when, sizeof when, "%Y%m%dT%H%M%SZ", &t);
     const std::string hash = sha(body);
     const std::map<std::string, std::string> headers = { { "host", host_header }, { "x-amz-content-sha256", hash }, { "x-amz-date", when } };
@@ -429,7 +428,7 @@ bool take_snapshot(const Config &cfg, int64_t now_ms, std::string &err, bool ret
     char when[20];
     const time_t t = (time_t)(now_ms / 1000);
     tm parts{};
-    gmtime_r(&t, &parts);
+    pp_gmtime(&t, &parts);
     strftime(when, sizeof when, "%Y%m%d-%H%M%S", &parts);
     const std::string name = std::string("levee-") + when + ".tar";
 

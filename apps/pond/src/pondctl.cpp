@@ -23,8 +23,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
-#include <termios.h>
-#include <unistd.h>
+#include "platform/compat.h"
 #include <string>
 #include <vector>
 
@@ -111,8 +110,11 @@ static int64_t parse_expiry(const std::string &s)
         return now_ms() + n * per;
     }
     struct tm tm = {};
-    if (s.size() != 10 || !strptime(s.c_str(), "%Y-%m-%d", &tm))
+    char more = 0;
+    if (s.size() != 10 || sscanf(s.c_str(), "%4d-%2d-%2d%c", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &more) != 3 || tm.tm_mon < 1 ||
+        tm.tm_mon > 12 || tm.tm_mday < 1 || tm.tm_mday > 31)
         return 0;
+    tm.tm_year -= 1900, tm.tm_mon -= 1;
     tm.tm_hour = 23, tm.tm_min = 59, tm.tm_sec = 59;
     time_t t = timegm(&tm);
     return t > 0 ? (int64_t)t * 1000 : 0;
@@ -218,19 +220,13 @@ static bool confirm(const std::string &question)
 static std::string read_hidden(const char *prompt)
 {
     fputs(prompt, stderr);
-    struct termios was, quiet;
-    bool tty = tcgetattr(0, &was) == 0;
-    if (tty) {
-        quiet = was;
-        quiet.c_lflag &= ~(tcflag_t)ECHO;
-        tcsetattr(0, TCSAFLUSH, &quiet);
-    }
+    const bool tty = pp_echo(0, false);
     std::string out;
     int ch;
     while ((ch = getchar()) != EOF && ch != '\n')
         out += (char)ch;
     if (tty)
-        tcsetattr(0, TCSAFLUSH, &was);
+        pp_echo(0, true);
     fputs("\n", stderr);
     return out;
 }
