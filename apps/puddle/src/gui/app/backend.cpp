@@ -750,6 +750,7 @@ QString Backend::retireHere(const QString &address, const QByteArray &seed)
 
 bool Backend::restartApp()
 {
+#if QT_CONFIG(process)
     // An AppImage runs from a mount that goes when it quits: start the image itself, not what is inside it.
     QString program = qEnvironmentVariable("APPIMAGE");
     if (program.isEmpty())
@@ -758,6 +759,9 @@ bool Backend::restartApp()
         return false;
     QCoreApplication::quit();
     return true;
+#else
+    return false; // iOS: an app can't start itself again
+#endif
 }
 
 void Backend::setError(const QString &message)

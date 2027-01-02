@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 char puddle_path_sep(void)
 {
@@ -33,7 +36,11 @@ int puddle_config_default_path(char *out, size_t n)
     const char *home = home_dir();
     if (!home)
         return -1;
+#if defined(__APPLE__) && TARGET_OS_IPHONE /* an app may not make folders at the top of its container */
+    w = snprintf(out, n, "%s/Library/Application Support/Puddle/puddle.yaml", home);
+#else
     w = snprintf(out, n, "%s/.config/puddle/puddle.yaml", home);
+#endif
     return (w < 0 || (size_t)w >= n) ? -1 : 0;
 }
 

@@ -15,23 +15,25 @@ itself yet: a newer build is downloaded again by hand.
 | a pull request                    | nothing: built and tested only (the downloads are kept on the run for a few days)     |
 | a push to `dev` (a PR merged)      | the **dev build**: the `dev-build` prerelease, replaced with this commit's downloads |
 | a tag like `0.3.0`                | the release `0.3.0` (a tag with a `-`, such as `0.3.0-rc.1`, is a prerelease)         |
-| a push to `main`                  | nothing: built and tested only                                                       |
+| a push to `beta`                  | TestFlight and Google Play's internal testing ([phone apps](/wiki/puddle/app-stores/)) |
+| a push to `master`                | the release named in `VERSION` if there is none yet, and the stores when it changed  |
 
 The dev build is always at the same link, `https://github.com/ezp2p/puddle/releases/tag/dev-build`, which is the one to
 give friends trying the newest. Its title and file names carry the commit (`Puddle-dev-51950ed-windows-x64.zip`). Its tag
 is `dev-build`, not `dev`, so it never shares a name with the branch.
 
-Releases are tagged by hand (`git tag 0.3.0 && git push origin 0.3.0`), from whichever commit is to be released.
+A release can still be tagged by hand (`git tag 0.3.0 && git push origin 0.3.0`) from another commit.
 
 ## What
 
 | File                                     | What it is                                                                            |
 |------------------------------------------|---------------------------------------------------------------------------------------|
 | `Puddle-<v>-windows-x64.zip`              | the desktop app: unzip, run `Puddle.exe` (`puddled.exe` beside it runs without a window) |
-| `Puddle-<v>-macos-arm64.zip`, `-intel`    | the desktop app, `Puddle.app`; signed ad hoc only, so right-click → Open the first time   |
+| `Puddle-<v>-macos-arm64.zip`, `-intel`    | the desktop app, `Puddle.app`; a release is signed and notarized, a dev build ad hoc      |
 | `Puddle-<v>-linux-x86_64.AppImage`        | the desktop app as one file: `chmod +x`, run; `puddled` is inside too                   |
 | `puddle-<v>-debian13-….deb`, `-fedora44-`, `-fedora45-….rpm`, `-archlinux-x86_64.pkg.tar.zst` | the desktop app and `puddled` as distribution packages |
 | `puddled-<v>-linux-amd64.tar.gz`, `arm64` | the Puddle without a window, for a server: OpenSSL built in, a systemd `--user` unit     |
+| `leveed-<v>-linux-<arch>.tar.gz`, `pondd-…` | Levee and Pond for Debian 13 servers, amd64 and arm64: the programs of their images |
 | `SHA256SUMS`                             | the checksums of all of the above                                                     |
 
 The container image of `puddled` (amd64 and arm64) is published by `docker.yml`: `:dev` on a push to `dev`, the version
@@ -44,8 +46,8 @@ How each is made:
 - **Linux packages**: each in a container of its distribution (`scripts/package-linux.sh`), with that distribution's
   libraries. Debian has no libdatachannel, so the `.deb` carries its own in `/usr/lib/puddle`. A dev build is versioned
   `0.0.1~dev.<commits>.g<commit>` (Arch: without the `~`), so each upgrades the last and the release upgrades them all.
-- **macOS**: Homebrew's Qt and libraries, libdatachannel built from source (Homebrew has none), `macdeployqt`, re-signed ad
-  hoc.
+- **macOS**: Homebrew's Qt and libraries, libdatachannel built from source (Homebrew has none), `macdeployqt`, then
+  `scripts/sign-macos.sh` for a release (ad hoc otherwise).
 - **Windows**: MSYS2's UCRT64 (GCC, Qt and the libraries as packages; libdatachannel built from source, as MSYS2 has
   none), then `scripts/package-windows.sh` (`windeployqt`, and every other DLL the programs need). Not tested on CI yet:
   the tests use POSIX headers (`PUDDLE_BUILD_TESTS=OFF`).
@@ -108,6 +110,6 @@ Server = https://www.ezp2p.org/packages/dev/arch/$arch
 
 ## Not yet
 
-- Android (an APK to install directly: roadmap 7.4) and iOS (an unsigned IPA, signed by whoever installs it).
-- Signing and notarizing for Windows and macOS, so neither warns on first run.
+- Calls on Android and iOS.
+- Signing for Windows, so that it doesn't warn on first run.
 - Updating itself.

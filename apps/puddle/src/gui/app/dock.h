@@ -7,6 +7,9 @@
 // puddle_notify returns false where there is no native way (another OS, or not running from an app bundle): the caller falls back
 // to the tray's message.
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_OSX // not iOS, which has no Dock
 void puddle_set_dock_visible(bool visible);
 void puddle_set_dock_badge(int count);
 void puddle_notify_init(void (*clicked)(const char *who, void *ctx), void *ctx);

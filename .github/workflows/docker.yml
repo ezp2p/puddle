@@ -4,12 +4,13 @@ name: docker
 # ghcr.io/ezp2p/puddle (puddled), ghcr.io/ezp2p/pond and ghcr.io/ezp2p/levee.
 #   a pull request      what it touches is built, nothing published
 #   a push to dev       "dev" and "dev-<commit>": the newest build of dev, replaced by the next push
+#   a push to master    when VERSION changed: that version, as a tag of all three would
 #   a tag               "0.2.0" and "0.2", and "latest" unless it is a prerelease (a "-", such as 0.2.0-rc.1). A tag like
 #                       0.2.0 releases Puddle's image; pond/0.2.0 and levee/0.2.0 release theirs.
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, master]
     tags: ['[0-9]*.[0-9]*.[0-9]*', 'pond/*', 'levee/*']
   pull_request:
   workflow_dispatch:
@@ -41,6 +42,7 @@ jobs:
           case "$GITHUB_REF" in
             refs/tags/pond/*|refs/tags/levee/*) apps="[\"${GITHUB_REF_NAME%%/*}\"]" ;;
             refs/tags/*) apps='["puddle"]' ;;
+            refs/heads/master) apps='["puddle","pond","levee"]' ;;
             *) apps=$(scripts/affected.sh "$BASE") ;;
           esac
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
@@ -105,9 +107,20 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.app }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
       - name: Version
-        if: github.ref_type == 'tag'
-        run: echo "VERSION=${GITHUB_REF_NAME#*/}" >> "$GITHUB_ENV"
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then echo "VERSION=${GITHUB_REF_NAME#*/}" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF" = refs/heads/master ]; then
+            if git cat-file -e "$BEFORE^{commit}" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- VERSION; then
+              echo "::warning::VERSION did not change: no versioned image"
+            else echo "VERSION=$(cat VERSION)" >> "$GITHUB_ENV"; fi
+          fi
 
       - uses: actions/download-artifact@v4
         with:
@@ -129,10 +142,11 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: latest=false
           tags: |
-            type=semver,pattern={{version}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' }}
-            type=semver,pattern={{major}},value=${{ env.VERSION }},enable=${{ github.ref_type == 'tag' && !startsWith(env.VERSION, '0.') }}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(env.VERSION, '-') }}
+            type=semver,pattern={{version}},value=${{ env.VERSION }},enable=${{ env.VERSION != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }},enable=${{ env.VERSION != '' }}
+            type=semver,pattern={{major}},value=${{ env.VERSION }},enable=${{ env.VERSION != '' && !startsWith(env.VERSION, '0.') }}
+            type=raw,value=latest,enable=${{ env.VERSION != '' && !contains(env.VERSION, '-') }}
+            type=raw,value=master,enable=${{ github.ref == 'refs/heads/master' }}
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
             type=sha,prefix=dev-,format=short,enable=${{ github.ref == 'refs/heads/dev' }}
           labels: |

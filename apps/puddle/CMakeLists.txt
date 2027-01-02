@@ -8,7 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Homebrew's OpenSSL is keg-only on macOS; the system one is LibreSSL.
-if(APPLE AND NOT OPENSSL_ROOT_DIR AND EXISTS /opt/homebrew/opt/openssl@3)
+if(APPLE AND NOT IOS AND NOT OPENSSL_ROOT_DIR AND EXISTS /opt/homebrew/opt/openssl@3)
   set(OPENSSL_ROOT_DIR /opt/homebrew/opt/openssl@3)
 endif()
 
@@ -17,6 +17,15 @@ endif()
 option(PUDDLE_STATIC_OPENSSL "Link OpenSSL statically" OFF)
 if(PUDDLE_STATIC_OPENSSL)
   set(OPENSSL_USE_STATIC_LIBS TRUE)
+endif()
+
+# What a build is called. Release and store builds give these; a store refuses a build number it has seen before.
+set(PUDDLE_APP_VERSION "${PROJECT_VERSION}" CACHE STRING "The app's version, X.Y.Z")
+set(PUDDLE_BUILD_NUMBER "1" CACHE STRING "The app's build number, higher in every build sent to a store")
+
+# An Xcode archive holds what is installed: the app, not the static libraries under it.
+if(IOS)
+  set(CMAKE_XCODE_ATTRIBUTE_SKIP_INSTALL YES)
 endif()
 
 # libyaml, for the config and profile files (pkg-config isn't assumed to exist).
@@ -219,9 +228,11 @@ add_library(puddle_service STATIC
 target_link_libraries(puddle_service PUBLIC puddle_api puddle_federation)
 
 # --- puddled: headless service (systemd --user, launchd, ...) -----------------
-add_executable(puddled src/service/main.cpp)
-target_link_libraries(puddled PRIVATE puddle_service)
-install(TARGETS puddled RUNTIME DESTINATION bin)
+if(NOT IOS) # iOS runs only apps: the Puddle is inside the one below
+  add_executable(puddled src/service/main.cpp)
+  target_link_libraries(puddled PRIVATE puddle_service)
+  install(TARGETS puddled RUNTIME DESTINATION bin)
+endif()
 
 # A project that builds on these layers (a Pond, from ../pond) turns them off.
 option(PUDDLE_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
@@ -452,7 +463,7 @@ if(PUDDLE_BUILD_GUI)
       target_link_libraries(puddle PRIVATE Qt6::Widgets)
       target_compile_definitions(puddle PRIVATE PUDDLE_HAVE_WIDGETS)
     endif()
-    if(APPLE)
+    if(APPLE AND NOT IOS)
       enable_language(OBJCXX)
       target_sources(puddle PRIVATE src/gui/app/dock_mac.mm)
       target_link_libraries(puddle PRIVATE "-framework AppKit" "-framework UserNotifications")
@@ -466,12 +477,46 @@ if(PUDDLE_BUILD_GUI)
     set_target_properties(puddle PROPERTIES
       OUTPUT_NAME Puddle
       MACOSX_BUNDLE_BUNDLE_NAME Puddle
-      MACOSX_BUNDLE_GUI_IDENTIFIER io.github.ezp2p.puddle
-      MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+      MACOSX_BUNDLE_GUI_IDENTIFIER org.ezp2p.puddle
+      MACOSX_BUNDLE_SHORT_VERSION_STRING ${PUDDLE_APP_VERSION}
+      MACOSX_BUNDLE_BUNDLE_VERSION ${PUDDLE_BUILD_NUMBER}
       # CMake's own template, with why the app asks for the microphone and the camera (macOS refuses both without)
       MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/gui/Info.plist.in)
+    if(IOS)
+      # iPhone and iPad: its own Info.plist, the icon a store requires, and the signing a store build is given
+      # (scripts/package-ios.sh). Whether the app's encryption is exempt is a legal declaration for whoever publishes it,
+      # so the key is written only when they say (APPLE_USES_NON_EXEMPT_ENCRYPTION=true or false).
+      set(PUDDLE_IOS_ENCRYPTION "")
+      if(APPLE_USES_NON_EXEMPT_ENCRYPTION STREQUAL "true")
+        set(PUDDLE_IOS_ENCRYPTION "<key>ITSAppUsesNonExemptEncryption</key><true/>")
+      elseif(APPLE_USES_NON_EXEMPT_ENCRYPTION STREQUAL "false")
+        set(PUDDLE_IOS_ENCRYPTION "<key>ITSAppUsesNonExemptEncryption</key><false/>")
+      endif()
+      qt_add_ios_ffmpeg_libraries(puddle) # what Qt's video and sound are built on, which iOS apps carry themselves
+      configure_file(src/gui/Info.ios.plist.in ${CMAKE_CURRENT_BINARY_DIR}/Info.ios.plist.in @ONLY)
+      target_sources(puddle PRIVATE src/gui/assets/ios/Assets.xcassets)
+      set_source_files_properties(src/gui/assets/ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+      set_target_properties(puddle PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.ios.plist.in
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER org.ezp2p.puddle
+        XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+        XCODE_ATTRIBUTE_SKIP_INSTALL NO
+        XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)")
+      if(PUDDLE_IOS_PROFILE)
+        set_target_properties(puddle PROPERTIES
+          XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
+          XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Distribution"
+          XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${PUDDLE_IOS_TEAM}"
+          XCODE_ATTRIBUTE_PROVISIONING_PROFILE_SPECIFIER "${PUDDLE_IOS_PROFILE}")
+      endif()
+    endif()
     if(ANDROID)
-      set_target_properties(puddle PROPERTIES QT_ANDROID_PACKAGE_NAME io.github.ezp2p.puddle QT_ANDROID_APP_NAME Puddle)
+      set_target_properties(puddle PROPERTIES QT_ANDROID_PACKAGE_NAME org.ezp2p.puddle QT_ANDROID_APP_NAME Puddle
+        QT_ANDROID_VERSION_NAME ${PUDDLE_APP_VERSION} QT_ANDROID_VERSION_CODE ${PUDDLE_BUILD_NUMBER}
+        QT_ANDROID_TARGET_SDK_VERSION 36)
+      # Google Play takes only libraries that load on devices with 16 KB memory pages
+      target_link_options(puddle PRIVATE -Wl,-z,max-page-size=16384)
       # Qt loads OpenSSL for its own HTTPS at run time, so the two libraries go in the APK (scripts/package-android.sh)
       set_property(TARGET puddle APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${OPENSSL_SSL_LIBRARY} ${OPENSSL_CRYPTO_LIBRARY})
     endif()

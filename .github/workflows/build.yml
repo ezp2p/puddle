@@ -4,13 +4,15 @@ name: build
 #   a pull request        built and tested, nothing published
 #   a push to dev         the "dev-build" prerelease is replaced with this commit's downloads (one link to hand friends)
 #   a tag like 0.3.0      a release of that version (a tag with a "-", such as 0.3.0-rc.1, a prerelease)
+#   a push to master      a release of the version in VERSION, unless there is one already
+# The phone apps and their stores are mobile.yml's.
 # Downloads: the desktop app for Linux (AppImage, and Debian, Fedora and Arch packages), macOS (arm64 and Intel) and
-# Windows; puddled alone for Linux servers. The Pages workflow serves the distribution packages of the dev build and of
+# Windows; puddled, leveed and pondd for Linux servers. The Pages workflow serves the distribution packages of the dev build and of
 # the newest release as apt, dnf and pacman repositories.
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, beta, master]
     tags: ['[0-9]*.[0-9]*.[0-9]*']   # releases are tags like 0.0.0 (no "v")
   pull_request:
   workflow_dispatch:
@@ -29,6 +31,8 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # a released Mac app is signed and notarized, with the secrets of the "stores" environment
+    environment: ${{ startsWith(matrix.name, 'desktop-macos') && (github.ref == 'refs/heads/master' || github.ref_type == 'tag') && 'stores' || '' }}
     defaults:
       run:
         working-directory: apps/puddle   # Puddle is built by itself, with the libs/ beside it
@@ -48,8 +52,13 @@ jobs:
 
       - name: Version
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; else V="dev-${GITHUB_SHA::7}"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(cat ../../VERSION)"
+          else V="dev-${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
+          # the version inside the app: a dev build is a build of the next one
+          A="${V%%-*}"; if [[ ! $A =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then A="$(cat ../../VERSION)"; fi
+          echo "APP_VERSION=$A" >> "$GITHUB_ENV"
 
       - name: Install dependencies (Linux server)
         if: runner.os == 'Linux' && matrix.kind == 'server'
@@ -123,7 +132,7 @@ jobs:
             EXTRA+=(-DPUDDLE_BUILD_GUI=ON -DPUDDLE_STATIC_OPENSSL=OFF)
             EXTRA+=(-G Ninja "-DCMAKE_PREFIX_PATH=$HOME/deps")
           fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "${EXTRA[@]}" | tee configure.log
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPUDDLE_APP_VERSION="$APP_VERSION" "${EXTRA[@]}" | tee configure.log
           # libdatachannel is looked for quietly; a desktop build without it would have no calls, so stop here instead
           if [ "${{ matrix.kind }}" = desktop ]; then grep -q 'calls: with libdatachannel' configure.log; fi
 
@@ -146,6 +155,12 @@ jobs:
           fi
 
       - name: Package
+        env:
+          MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          APPSTORE_API_KEY_P8: ${{ secrets.APPSTORE_API_KEY_P8 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
         run: |
           mkdir -p out
           case "${{ matrix.name }}" in
@@ -163,8 +178,15 @@ jobs:
               mkdir -p "stage/$NAME"
               "${QT_ROOT_DIR:-$(brew --prefix qt)}/bin/macdeployqt" build/Puddle.app -qmldir=src/gui/qml || true  # noisy with Homebrew's split Qt
               # macdeployqt's own signature is invalid afterwards (macOS kills the app); re-sign ad hoc
-              codesign --force --deep -s - build/Puddle.app
-              codesign --verify --deep --strict build/Puddle.app
+              if [ -n "$MACOS_DEVELOPER_ID_P12_BASE64" ]; then
+                scripts/sign-macos.sh build/Puddle.app
+              else
+                if [ "${{ github.ref_type }}" = tag ] || [ "${{ github.ref }}" = refs/heads/master ]; then
+                  echo "::warning::No Developer ID secrets: this release's Mac app is not signed or notarized"
+                fi
+                codesign --force --deep -s - build/Puddle.app
+                codesign --verify --deep --strict build/Puddle.app
+              fi
               cp -R build/Puddle.app "stage/$NAME/"
               ditto -c -k --keepParent "stage/$NAME" "out/$NAME.zip" ;;
           esac
@@ -199,6 +221,7 @@ jobs:
       - name: Build the package
         run: |
           if [ "${{ github.ref_type }}" = tag ]; then V="$(apps/puddle/scripts/package-version.sh "${{ github.ref_name }}")"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(apps/puddle/scripts/package-version.sh "$(cat VERSION)")"
           else V="$(apps/puddle/scripts/package-version.sh)"; fi
           docker run --rm -v "$PWD:/src:ro" -v "$PWD/out:/out" -e VERSION="$V" ${{ matrix.image }} \
             /src/apps/puddle/scripts/package-linux.sh /out
@@ -232,8 +255,13 @@ jobs:
 
       - name: Version
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"; else V="dev-${GITHUB_SHA::7}"; fi
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(cat ../../VERSION)"
+          else V="dev-${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
+          # the version inside the app: a dev build is a build of the next one
+          A="${V%%-*}"; if [[ ! $A =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then A="$(cat ../../VERSION)"; fi
+          echo "APP_VERSION=$A" >> "$GITHUB_ENV"
 
       - name: libdatachannel
         uses: actions/cache@v4
@@ -259,7 +287,7 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPUDDLE_BUILD_GUI=ON -DPUDDLE_STATIC_OPENSSL=OFF \
-            -DPUDDLE_BUILD_TESTS=OFF | tee configure.log
+            -DPUDDLE_BUILD_TESTS=OFF -DPUDDLE_APP_VERSION="$APP_VERSION" | tee configure.log
           grep -q 'calls: with libdatachannel' configure.log   # a build without calls stops here
 
       - name: Build
@@ -279,55 +307,33 @@ jobs:
           path: apps/puddle/out/*
           if-no-files-found: error
 
-  # Android: the APK, signed with a throwaway debug key, so it is kept as a build artifact and left out of releases.
-  android:
-    name: android-arm64
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: apps/puddle
+  # Levee and Pond for Linux servers, amd64 and arm64: the programs of their container images (scripts/package-server.sh)
+  server-programs:
+    name: server-${{ matrix.app }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [levee, pond]
+        arch: [amd64, arm64]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Qt for Android
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.10.*'
-          host: all_os
-          target: android
-          arch: android_arm64_v8a
-          modules: qtmultimedia
-          cache: true
-      - name: Qt for the build machine
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.10.*'
-          modules: 'qtmultimedia qtshadertools'
-          set-env: false
-          cache: true
-      - name: Android SDK and NDK
+      - uses: actions/checkout@v5
+      - name: Build and package
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" > /dev/null
-      - name: Build
-        run: |
-          export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
-          export QT_ANDROID="$QT_ROOT_DIR"
-          export QT_HOST="$(dirname "$QT_ROOT_DIR")/gcc_64"
-          scripts/package-android.sh out
+          if [ "${{ github.ref_type }}" = tag ]; then V="${{ github.ref_name }}"
+          elif [ "${{ github.ref }}" = refs/heads/master ]; then V="$(cat VERSION)"
+          else V="dev-${GITHUB_SHA::7}"; fi
+          scripts/package-server.sh ${{ matrix.app }} "$V" ${{ matrix.arch }} out
       - uses: actions/upload-artifact@v4
         with:
-          name: android-arm64
-          path: apps/puddle/out/*.apk
+          name: server-${{ matrix.app }}-${{ matrix.arch }}
+          path: out/*
           if-no-files-found: error
 
   release:
     # also when a job above didn't succeed: the first step below says whether that stops the release
-    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev') }}
-    needs: [build, packages, windows]
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
+    needs: [build, packages, windows, server-programs]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -340,7 +346,7 @@ jobs:
       - name: Check what didn't succeed
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_type == 'tag' }}
+          TAG: ${{ github.ref_type == 'tag' || github.ref == 'refs/heads/master' }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
           jq -r --argjson tag "$TAG" '.jobs[] | select(.name | test("^(server|desktop|package)-")) | select(.conclusion != "success")
@@ -353,9 +359,6 @@ jobs:
           path: out
           merge-multiple: true
 
-      - name: Leave out the Android build (debug-signed, so it could not be updated in place)
-        run: rm -f out/*.apk
-
       - name: Publish a release (tag)
         if: github.ref_type == 'tag'
         env:
@@ -366,6 +369,27 @@ jobs:
           sha256sum * > SHA256SUMS
           case "$TAG" in *-*) PRE=--prerelease ;; *) PRE= ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $PRE *
+
+      - uses: actions/checkout@v5
+        if: github.ref == 'refs/heads/master'
+        with:
+          path: source
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+
+      - name: Publish a release (master)
+        if: github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(cat source/VERSION)"
+          if gh release view "$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::warning::$V is already released: raise VERSION to release again"
+            exit 0
+          fi
+          cd out
+          sha256sum * > SHA256SUMS
+          gh release create "$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$V" --generate-notes --latest *
 
       - name: Replace the dev build
         if: github.ref == 'refs/heads/dev'
@@ -383,10 +407,11 @@ jobs:
           Untested beyond the automated tests, and replaced by the next push to \`$BRANCH\`. It doesn't update itself: download it again for a newer one.
 
           - **Windows**: \`Puddle-…-windows-x64.zip\`. Unzip it anywhere and run \`Puddle.exe\`. Windows may say it "protected your PC": *More info* → *Run anyway* (the build isn't signed).
-          - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (it isn't notarized).
+          - **macOS**: \`…-macos-arm64.zip\` (Apple silicon) or \`…-macos-intel.zip\`. Unzip, then right-click \`Puddle.app\` → *Open* the first time (a dev build isn't notarized).
           - **Linux**: \`Puddle-…-linux-x86_64.AppImage\`. \`chmod +x\` it and run it.
           - **Debian 13, Fedora, Arch**: a \`.deb\`, \`.rpm\` or \`.pkg.tar.zst\`, or add the [repository](https://www.ezp2p.org/wiki/puddle/releases/#linux-package-repositories) to get updates.
           - **Linux servers**: \`puddled-…\` is the Puddle without a window (\`puddled.service\` inside runs it under systemd --user).
+          - **Levee and Pond**: \`leveed-…\` and \`pondd-…\` (amd64 and arm64), built for Debian 13; \`INSTALL.txt\` inside says what they need.
           EOF
           gh release delete "$BUILD" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           gh release create "$BUILD" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
