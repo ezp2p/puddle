@@ -24,7 +24,7 @@ computer, and ezp2p is still young.
 | **Voice channels you drop into** | Yes, in Ponds | Yes | No, calls | No, calls | Voice chats in groups | No, calls | No, calls (FaceTime) | No, calls | Yes |
 | **Roles and permissions** | Yes, in Ponds | Yes | Limited | Admins | Admin rights | Admins | No | No | Yes |
 | **Run it yourself** | Yes, every part | No | Nothing to run: it's peer-to-peer | No | No | No | No | No | No |
-| **Source code** | Public on GitHub (no licence chosen yet) | Closed | Libraries open, the app itself not published | Closed | Apps open, servers closed | Open | Closed | Open standards, run by carriers | Closed |
+| **Source code** | Open, MPL 2.0 | Closed | Libraries open, the app itself not published | Closed | Apps open, servers closed | Open | Closed | Open standards, run by carriers | Closed |
 | **Needs a computer that stays on** | Yes, or a Levee to hold messages | No | No | No | No | No | No | No | No |
 | **Status** | Early testing | Established | Established | Established | Established | Established | Established | Established | Shut down in December 2025 |
 

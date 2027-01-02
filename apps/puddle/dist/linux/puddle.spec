@@ -3,7 +3,7 @@ Name:           puddle
 Version:        %{ver}
 Release:        1%{?dist}
 Summary:        Chat that runs on your own computer
-License:        LicenseRef-Puddle
+License:        MPL-2.0 AND MIT
 URL:            https://www.ezp2p.org
 
 BuildRequires:  gcc-c++ cmake ninja-build pkgconf-pkg-config
