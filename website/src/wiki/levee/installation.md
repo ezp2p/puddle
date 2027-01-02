@@ -144,14 +144,30 @@ The call ports are UDP and are always published directly.
 
 ### Without Docker
 
-Build it (CMake, a C++20 compiler, OpenSSL 3, jsoncpp and yaml-cpp):
+On Debian or Ubuntu, install what it builds with:
+
+```sh
+sudo apt install build-essential cmake git ca-certificates libssl-dev libjsoncpp-dev libyaml-cpp-dev libyaml-dev uuid-dev zlib1g-dev libqrencode-dev
+```
+
+Then build it and write its settings:
 
 ```sh
 git clone -b dev https://github.com/ezp2p/puddle && cd puddle
-scripts/build.sh levee
-cp apps/levee/levee.yaml.example levee.yaml     # set address: and data_dir:
-build/levee/apps/levee/leveed -c levee.yaml      # prints the join link
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DEZP2P_APPS=levee -DEZP2P_BUILD_TESTS=OFF
+cmake --build build --target leveed leveectl
+cp apps/levee/levee.yaml.example levee.yaml
 ```
+
+In `levee.yaml`, set `address:` to your server's public IP address, followed by `:8443` (or whatever `port:` is), and
+`data_dir:` to a folder you can write to, such as `./data`. Open that TCP port instead of `443`. Start it:
+
+```sh
+build/apps/levee/leveed -c levee.yaml
+```
+
+It prints the join link. The other commands on this page are `build/apps/levee/leveectl -c levee.yaml` where they say
+`docker compose exec levee leveectl`.
 
 Every setting is in the [reference](/wiki/levee/reference/#levee-yaml).
 

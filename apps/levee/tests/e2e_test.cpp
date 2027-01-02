@@ -510,6 +510,28 @@ int main()
     CHECK(alice.call("POST", "/api/v1/levee/dropped/clear", "{}").status == 200);
     CHECK(alice.json("GET", "/api/v1/levee")["dropped"].size() == 0);
 
+    /* ---- blind, after everything above: nothing said or kept on either side is on the Levee or in its log, live traffic
+     * included, and neither are the secret keys her devices were given through it ---- */
+    for (const char *said : { "hello through the levee", "hi alice", "hi bob, from behind my levee", "for both computers",
+                              "is the other one on?", "yes, from the second", "a file for you", lost.c_str(), "back again",
+                              "Alice at work", "in our pool", "pool, from the second" })
+        CHECK(!levee_holds(lv, said));
+    {
+        std::ifstream keys(alice.dir + "/data/identity/keys");
+        int secrets = 0;
+        for (std::string name, hex; keys >> name >> hex;) {
+            if ((name != "signing" && name != "encryption") || hex.size() != 64)
+                continue;
+            std::string raw;
+            for (size_t i = 0; i < 64; i += 2)
+                raw.push_back((char)std::stoi(hex.substr(i, 2), nullptr, 16));
+            CHECK(!levee_holds(lv, raw));
+            CHECK(!levee_holds(lv, hex));
+            secrets++;
+        }
+        CHECK(secrets == 2); /* the file is still written as this reads it */
+    }
+
     /* ---- she leaves the Levee ---- */
     CHECK(alice.call("POST", "/api/v1/levee/leave", "{}").status == 204);
     CHECK(!alice.json("GET", "/api/v1/levee")["joined"].asBool());
